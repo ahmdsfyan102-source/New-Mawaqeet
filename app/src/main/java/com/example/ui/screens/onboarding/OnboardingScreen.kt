@@ -4,7 +4,12 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -50,6 +55,7 @@ fun OnboardingScreen(
     settings: AppSettingsEntity,
     onSearchCities: suspend (String) -> List<com.example.data.local.GeoPlaceEntity>,
     onFindNearestCity: suspend (Double, Double) -> com.example.data.local.GeoPlaceEntity?,
+    onResolveTimeZone: suspend (Double, Double, String) -> String,
     onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
     onComplete: () -> Unit
 ) {
@@ -62,22 +68,51 @@ fun OnboardingScreen(
     var gpsStatusMsg by remember { mutableStateOf<String?>(null) }
     var filteredCities by remember { mutableStateOf<List<com.example.data.local.GeoPlaceEntity>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
+    var citySearchError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(searchQuery) {
         isSearching = true
-        filteredCities = onSearchCities(searchQuery)
-        isSearching = false
+        citySearchError = null
+        try {
+            filteredCities = onSearchCities(searchQuery)
+        } catch (error: Exception) {
+            filteredCities = emptyList()
+            citySearchError = error.localizedMessage ?: "تعذر تجهيز قاعدة المدن المحلية."
+        } finally {
+            isSearching = false
+        }
     }
 
     @SuppressLint("MissingPermission")
     fun readGpsOnce() {
-        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-        val loc = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-            .firstNotNullOfOrNull { provider -> runCatching { lm?.getLastKnownLocation(provider) }.getOrNull() }
-        if (loc != null) {
+        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        if (locationManager == null) {
+            gpsStatusMsg = "خدمة الموقع غير متاحة على هذا الجهاز."
+            return
+        }
+
+        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            .filter { provider -> runCatching { locationManager.isProviderEnabled(provider) }.getOrDefault(false) }
+        if (providers.isEmpty()) {
+            gpsStatusMsg = "فعّل خدمات الموقع في الجهاز ثم أعد المحاولة."
+            return
+        }
+
+        gpsStatusMsg = "جارٍ تحديد موقعك الحالي..."
+        fun applyLocation(location: Location?) {
+            if (location == null) return
             scope.launch {
-                val nearest = onFindNearestCity(loc.latitude, loc.longitude)
-                if (nearest != null) {
+                try {
+                    val nearest = onFindNearestCity(location.latitude, location.longitude)
+                    if (nearest == null) {
+                        gpsStatusMsg = "لم نعثر على مدينة مأهولة قريبة في قاعدة GeoNames المحلية."
+                        return@launch
+                    }
+                    val selectedZone = if (settings.manualTimeZoneEnabled) {
+                        settings.timeZoneId
+                    } else {
+                        onResolveTimeZone(location.latitude, location.longitude, nearest.timeZoneId)
+                    }
                     onUpdateSettings {
                         it.copy(
                             cityNameAr = nearest.name,
@@ -86,18 +121,66 @@ fun OnboardingScreen(
                             countryNameEn = nearest.countryName,
                             adminRegion = nearest.admin1,
                             geoNameId = nearest.geoNameId,
-                            latitude = loc.latitude,
-                            longitude = loc.longitude,
-                            timeZoneId = if (it.manualTimeZoneEnabled) it.timeZoneId else nearest.timeZoneId,
+                            latitude = location.latitude,
+                            longitude = location.longitude,
+                            timeZoneId = selectedZone,
                             locationSelected = true,
+                            locationPinned = false,
                             gpsEnabled = true
                         )
                     }
-                    gpsStatusMsg = "تم تحديد الموقع: ${nearest.displayLabel()}"
+                    gpsStatusMsg = "تم تحديد الموقع والمنطقة الزمنية: ${nearest.displayLabel()} • $selectedZone"
+                } catch (error: Exception) {
+                    gpsStatusMsg = "تعذر تحديد الموقع: ${error.localizedMessage ?: "خطأ غير معروف"}"
                 }
             }
+        }
+
+        // A cached fix improves responsiveness, but request a fresh fix as well.
+        val cached = providers.mapNotNull { provider ->
+            runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull()
+        }.maxByOrNull { it.time }
+        if (cached != null) applyLocation(cached)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            fun requestProvider(index: Int) {
+                if (index >= providers.size) {
+                    if (cached == null) {
+                        gpsStatusMsg = "لم يصل موقع حديث. تحقق من خدمات الموقع ثم أعد المحاولة."
+                    }
+                    return
+                }
+                locationManager.getCurrentLocation(
+                    providers[index],
+                    null,
+                    context.mainExecutor
+                ) { freshLocation ->
+                    if (freshLocation != null) applyLocation(freshLocation)
+                    else requestProvider(index + 1)
+                }
+            }
+            requestProvider(0)
         } else {
-            gpsStatusMsg = "تعذّر الحصول على إحداثيات GPS حالياً. يمكنك البحث عن مدينتك يدوياً."
+            val listeners = mutableListOf<LocationListener>()
+            providers.forEach { provider ->
+                val listener = object : LocationListener {
+                    override fun onLocationChanged(location: Location) {
+                        listeners.forEach { runCatching { locationManager.removeUpdates(it) } }
+                        applyLocation(location)
+                    }
+                    @Deprecated("Deprecated by Android")
+                    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+                    override fun onProviderEnabled(provider: String) = Unit
+                    override fun onProviderDisabled(provider: String) = Unit
+                }
+                listeners += listener
+                runCatching {
+                    locationManager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+                }
+            }
+            if (cached == null && listeners.isEmpty()) {
+                gpsStatusMsg = "تعذر طلب تحديث موقع من الجهاز."
+            }
         }
     }
 
@@ -217,6 +300,13 @@ fun OnboardingScreen(
                                 shape = RoundedCornerShape(tokens.corners.medium),
                                 modifier = Modifier.fillMaxWidth().testTag("onboarding_city_search")
                             )
+                            citySearchError?.let { message ->
+                                Text(
+                                    "تعذر تحميل المدن: $message",
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
                             Spacer(Modifier.height(10.dp))
 
                             if (settings.locationSelected) {
@@ -254,20 +344,29 @@ fun OnboardingScreen(
                                         val selected = settings.locationSelected && settings.geoNameId == city.geoNameId
                                         MawaqeetCard(
                                             onClick = {
-                                                onUpdateSettings {
-                                                    it.copy(
-                                                        cityNameAr = city.name,
-                                                        cityNameEn = city.asciiName,
-                                                        countryNameAr = city.countryName,
-                                                        countryNameEn = city.countryName,
-                                                        adminRegion = city.admin1,
-                                                        geoNameId = city.geoNameId,
-                                                        latitude = city.latitude,
-                                                        longitude = city.longitude,
-                                                        timeZoneId = city.timeZoneId,
-                                                        locationSelected = true,
-                                                        locationPinned = true
-                                                    )
+                                                scope.launch {
+                                                    gpsStatusMsg = "جارٍ مطابقة إحداثيات المدينة مع قاعدة المناطق الزمنية..."
+                                                    val selectedZone = if (settings.manualTimeZoneEnabled) {
+                                                        settings.timeZoneId
+                                                    } else {
+                                                        onResolveTimeZone(city.latitude, city.longitude, city.timeZoneId)
+                                                    }
+                                                    onUpdateSettings {
+                                                        it.copy(
+                                                            cityNameAr = city.name,
+                                                            cityNameEn = city.asciiName,
+                                                            countryNameAr = city.countryName,
+                                                            countryNameEn = city.countryName,
+                                                            adminRegion = city.admin1,
+                                                            geoNameId = city.geoNameId,
+                                                            latitude = city.latitude,
+                                                            longitude = city.longitude,
+                                                            timeZoneId = selectedZone,
+                                                            locationSelected = true,
+                                                            locationPinned = true
+                                                        )
+                                                    }
+                                                    gpsStatusMsg = "تم اعتماد المدينة والمنطقة الزمنية: $selectedZone"
                                                 }
                                             },
                                             borderColor = if (selected) tokens.gold else null,
