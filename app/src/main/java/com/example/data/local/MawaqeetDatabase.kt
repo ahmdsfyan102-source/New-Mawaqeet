@@ -1,0 +1,582 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+@Database(
+    entities = [
+        // Core v1 tables (extended cleanly in v2)
+        AppSettingsEntity::class,
+        PrayerConfigEntity::class,
+        SunnahRawatibProgressEntity::class,
+        DhikrItemEntity::class,
+        TasbeehEntity::class,
+        TimeBlockCategoryEntity::class,
+        CalendarEventEntity::class,
+        TaskEntity::class,
+        NoteEntity::class,
+        OccasionEntity::class,
+        MedicationPersonEntity::class,
+        MedicationEntity::class,
+        MedicationDoseLogEntity::class,
+        FinancialObligationEntity::class,
+        FinancialInstallmentEntity::class,
+        FinancialPaymentEntity::class,
+        StudyEventEntity::class,
+        // v2 GeoNames offline database
+        GeoPlaceEntity::class,
+        // v2 Study (6 subsections)
+        StudySubjectEntity::class,
+        StudyItemEntity::class,
+        StudySubjectCrossRef::class,
+        StudyStatHistoryEntity::class,
+        // v2 Travel & Trips
+        TripEntity::class,
+        TripStopEntity::class,
+        TripBookingEntity::class,
+        TripTravelerEntity::class,
+        TripAttachmentEntity::class,
+        TripReminderEntity::class,
+        // v2 Notes extensions
+        NoteFolderEntity::class,
+        NoteFolderCrossRef::class,
+        NoteLabelEntity::class,
+        NoteLabelCrossRef::class,
+        NoteAttachmentEntity::class,
+        // v2 Tasks extensions
+        TaskFolderEntity::class,
+        TaskCategoryEntity::class,
+        TaskCategoryCrossRef::class,
+        TaskProjectEntity::class,
+        TaskHistoryEntity::class,
+        // v2 Sakinah
+        SakinahAppListEntity::class,
+        SakinahPresetEntity::class,
+        SakinahScheduleEntity::class,
+        SakinahActiveSessionEntity::class,
+        SakinahGeofenceEntity::class,
+        SakinahGeofenceLogEntity::class,
+        SakinahDailyLimitEntity::class,
+        // v2 Notification Groups & Local Backups
+        NotificationGroupEntity::class,
+        BackupMetadataEntity::class
+    ],
+    version = 2,
+    exportSchema = false
+)
+abstract class MawaqeetDatabase : RoomDatabase() {
+    abstract fun settingsDao(): SettingsDao
+    abstract fun dhikrDao(): DhikrDao
+    abstract fun tasbeehDao(): TasbeehDao
+    abstract fun calendarDao(): CalendarDao
+    abstract fun lifeModulesDao(): LifeModulesDao
+    abstract fun geoPlaceDao(): GeoPlaceDao
+    abstract fun studyDao(): StudyDao
+    abstract fun travelDao(): TravelDao
+    abstract fun notesExtendedDao(): NotesExtendedDao
+    abstract fun tasksExtendedDao(): TasksExtendedDao
+    abstract fun sakinahDao(): SakinahDao
+    abstract fun systemMetaDao(): SystemMetaDao
+
+    companion object {
+        const val DB_NAME = "mawaqeet_local.db"
+
+        /**
+         * Explicit non-destructive migration preserving ALL v1 user rows.
+         */
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 1. Extend app_settings with Prompt 2 columns (keeping all existing values!)
+                val settingsCols = listOf(
+                    "themeMode TEXT NOT NULL DEFAULT 'LIGHT'",
+                    "highContrast INTEGER NOT NULL DEFAULT 0",
+                    "textScaleDelta REAL NOT NULL DEFAULT 0.0",
+                    "globalSoundVolume REAL NOT NULL DEFAULT 0.85",
+                    "customSoundUri TEXT",
+                    "primaryCalendarSystem TEXT NOT NULL DEFAULT 'HIJRI'",
+                    "dateFormatPattern TEXT NOT NULL DEFAULT 'd MMMM yyyy'",
+                    "adminRegion TEXT NOT NULL DEFAULT ''",
+                    "geoNameId INTEGER NOT NULL DEFAULT 0",
+                    "globalNotifsEnabled INTEGER NOT NULL DEFAULT 1",
+                    "quietHoursEnabled INTEGER NOT NULL DEFAULT 0",
+                    "quietHoursStart TEXT NOT NULL DEFAULT '22:00'",
+                    "quietHoursEnd TEXT NOT NULL DEFAULT '06:00'",
+                    "quietHoursExemptCsv TEXT NOT NULL DEFAULT 'PRAYER,MEDICATION,SAKINAH'",
+                    "hideSensitiveNotifContent INTEGER NOT NULL DEFAULT 0",
+                    "homeGridLayout TEXT NOT NULL DEFAULT 'THREE_COL'",
+                    "homeOrderCsv TEXT NOT NULL DEFAULT '${AppSettingsEntity.DEFAULT_HOME_ORDER_CSV}'",
+                    "bottomNavCsv TEXT NOT NULL DEFAULT '${AppSettingsEntity.DEFAULT_BOTTOM_NAV_CSV}'",
+                    "lastCalendarType INTEGER NOT NULL DEFAULT 0",
+                    "defaultCalendarType INTEGER NOT NULL DEFAULT 0",
+                    "showReligiousOccasions INTEGER NOT NULL DEFAULT 1",
+                    "calendarPastRetentionMode TEXT NOT NULL DEFAULT 'RETAIN_ALL'",
+                    "calendarPastRetentionDays INTEGER NOT NULL DEFAULT 90",
+                    "timeBlockStartHour INTEGER NOT NULL DEFAULT 0",
+                    "timeBlockEndHour INTEGER NOT NULL DEFAULT 24",
+                    "retainTravelHistory INTEGER NOT NULL DEFAULT 0",
+                    "notesViewMode TEXT NOT NULL DEFAULT 'GRID'",
+                    "notesSortMode TEXT NOT NULL DEFAULT 'MODIFIED'",
+                    "showNotesTrashOnHome INTEGER NOT NULL DEFAULT 0",
+                    "tasksDefaultView TEXT NOT NULL DEFAULT 'LIST'",
+                    "tasksOverduePolicy TEXT NOT NULL DEFAULT 'KEEP_OVERDUE'",
+                    "sakinahEnabled INTEGER NOT NULL DEFAULT 1",
+                    "sakinahSessionDisplayStyle TEXT NOT NULL DEFAULT 'CARDS'",
+                    "sakinahBlockDisplayStyle TEXT NOT NULL DEFAULT 'FULLSCREEN'",
+                    "sakinahBlockPhrase TEXT NOT NULL DEFAULT 'توقف قليلاً وركّز على ما ينفعك'",
+                    "sakinahFavAppsCsv TEXT NOT NULL DEFAULT ''",
+                    "sakinahSoundEnabled INTEGER NOT NULL DEFAULT 1",
+                    "sakinahHapticEnabled INTEGER NOT NULL DEFAULT 1",
+                    "sakinahEmergencyPinHash TEXT",
+                    "appLockEnabled INTEGER NOT NULL DEFAULT 0",
+                    "appLockMethod TEXT NOT NULL DEFAULT 'PIN'",
+                    "appLockPinHash TEXT",
+                    "appLockSalt TEXT",
+                    "appLockTimeoutSeconds INTEGER NOT NULL DEFAULT 0",
+                    "recentAppsPrivacyEnabled INTEGER NOT NULL DEFAULT 0",
+                    "autoBackupEnabled INTEGER NOT NULL DEFAULT 0",
+                    "autoBackupFreq TEXT NOT NULL DEFAULT 'WEEKLY'",
+                    "autoBackupMode TEXT NOT NULL DEFAULT 'FIXED_TIME'",
+                    "autoBackupTime TEXT NOT NULL DEFAULT '03:00'",
+                    "autoBackupIntervalDays INTEGER NOT NULL DEFAULT 7",
+                    "autoBackupUri TEXT",
+                    "autoBackupMaxCount INTEGER NOT NULL DEFAULT 0",
+                    "lastBackupEpochMillis INTEGER NOT NULL DEFAULT 0",
+                    "widgetDesignKey TEXT NOT NULL DEFAULT 'CLASSIC'",
+                    "widgetTransparency REAL NOT NULL DEFAULT 0.92",
+                    "widgetAccentKey TEXT NOT NULL DEFAULT 'IDENTITY'",
+                    "supportTelegramUrl TEXT NOT NULL DEFAULT ''",
+                    "aboutVersion TEXT NOT NULL DEFAULT '1.0.0'"
+                )
+                settingsCols.forEach { col ->
+                    db.execSQL("ALTER TABLE app_settings ADD COLUMN $col")
+                }
+                db.execSQL("UPDATE app_settings SET themeMode = CASE WHEN isDarkMode = 1 THEN 'DARK' ELSE 'LIGHT' END")
+
+                // 2. Extend calendar_events
+                listOf(
+                    "sourceType TEXT NOT NULL DEFAULT 'MANUAL'",
+                    "sourceId INTEGER",
+                    "sakinahSessionId INTEGER",
+                    "sakinahCreatedForEvent INTEGER NOT NULL DEFAULT 0",
+                    "isHiddenFromCalendar INTEGER NOT NULL DEFAULT 0"
+                ).forEach { db.execSQL("ALTER TABLE calendar_events ADD COLUMN $it") }
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_calendar_events_sourceType ON calendar_events(sourceType)")
+
+                // 3. Extend tasks
+                listOf(
+                    "startEpochMillis INTEGER",
+                    "dueEpochMillis INTEGER",
+                    "originalDueDateIso TEXT",
+                    "priority TEXT NOT NULL DEFAULT 'MEDIUM'",
+                    "status TEXT NOT NULL DEFAULT 'NOT_STARTED'",
+                    "colorKey TEXT NOT NULL DEFAULT 'ROYAL_BLUE'",
+                    "parentTaskId INTEGER",
+                    "folderId INTEGER",
+                    "projectId INTEGER",
+                    "linkedAppointmentId INTEGER",
+                    "linkedStudyItemId INTEGER",
+                    "linkedTripId INTEGER",
+                    "linkedOccasionId INTEGER",
+                    "linkedSakinahPresetId INTEGER",
+                    "recurrenceType TEXT NOT NULL DEFAULT 'NONE'",
+                    "recurrenceInterval INTEGER NOT NULL DEFAULT 1",
+                    "reminderOffsetsCsv TEXT NOT NULL DEFAULT ''",
+                    "trashDeletedAtMillis INTEGER",
+                    "sortOrder INTEGER NOT NULL DEFAULT 0"
+                ).forEach { db.execSQL("ALTER TABLE tasks ADD COLUMN $it") }
+                db.execSQL("UPDATE tasks SET status = CASE WHEN isCompleted = 1 THEN 'COMPLETED' ELSE 'NOT_STARTED' END")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_tasks_parentTaskId ON tasks(parentTaskId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_tasks_trashDeletedAtMillis ON tasks(trashDeletedAtMillis)")
+
+                // 4. Extend notes
+                listOf(
+                    "richSpansJson TEXT NOT NULL DEFAULT ''",
+                    "tableJson TEXT NOT NULL DEFAULT ''",
+                    "drawingJson TEXT NOT NULL DEFAULT ''",
+                    "colorKey TEXT NOT NULL DEFAULT 'DEFAULT'",
+                    "isPinned INTEGER NOT NULL DEFAULT 0",
+                    "isArchived INTEGER NOT NULL DEFAULT 0",
+                    "sortOrder INTEGER NOT NULL DEFAULT 0",
+                    "isLocked INTEGER NOT NULL DEFAULT 0",
+                    "passwordSalt TEXT",
+                    "passwordHash TEXT",
+                    "lockedCipherText TEXT",
+                    "lockVisibilityMode TEXT NOT NULL DEFAULT 'TITLE_ONLY'",
+                    "trashDeletedAtMillis INTEGER",
+                    "createdAtMillis INTEGER NOT NULL DEFAULT 0"
+                ).forEach { db.execSQL("ALTER TABLE notes ADD COLUMN $it") }
+                db.execSQL("UPDATE notes SET createdAtMillis = updatedAtMillis WHERE createdAtMillis = 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_notes_isPinned ON notes(isPinned)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_notes_isArchived ON notes(isArchived)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_notes_trashDeletedAtMillis ON notes(trashDeletedAtMillis)")
+
+                // 5. GeoNames table & indexes
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS geonames_places (
+                        geoNameId INTEGER NOT NULL PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        asciiName TEXT NOT NULL,
+                        countryName TEXT NOT NULL,
+                        countryIso TEXT NOT NULL,
+                        admin1 TEXT NOT NULL,
+                        admin2 TEXT NOT NULL,
+                        latitude REAL NOT NULL,
+                        longitude REAL NOT NULL,
+                        featureClass TEXT NOT NULL,
+                        featureCode TEXT NOT NULL,
+                        population INTEGER NOT NULL,
+                        timeZoneId TEXT NOT NULL,
+                        alternateNames TEXT NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_geonames_places_name ON geonames_places(name)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_geonames_places_asciiName ON geonames_places(asciiName)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_geonames_places_countryIso ON geonames_places(countryIso)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_geonames_places_population ON geonames_places(population)")
+
+                // 6. Study tables
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS study_subjects (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        colorKey TEXT NOT NULL,
+                        iconKey TEXT NOT NULL,
+                        emoji TEXT NOT NULL,
+                        notes TEXT NOT NULL,
+                        createdAtMillis INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS study_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        itemType TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        location TEXT NOT NULL,
+                        startEpochMillis INTEGER NOT NULL,
+                        endEpochMillis INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        scoreText TEXT NOT NULL,
+                        maxScoreText TEXT NOT NULL,
+                        colorKey TEXT NOT NULL,
+                        calendarEventId INTEGER,
+                        sakinahPresetId INTEGER,
+                        createdAtMillis INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_study_items_itemType ON study_items(itemType)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_study_items_startEpochMillis ON study_items(startEpochMillis)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_study_items_calendarEventId ON study_items(calendarEventId)")
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS study_subject_cross_ref (
+                        studyItemId INTEGER NOT NULL,
+                        subjectId INTEGER NOT NULL,
+                        PRIMARY KEY(studyItemId, subjectId)
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_study_subject_cross_ref_subjectId ON study_subject_cross_ref(subjectId)")
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS study_stat_history (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        itemType TEXT NOT NULL,
+                        titleSnapshot TEXT NOT NULL,
+                        subjectNamesSnapshot TEXT NOT NULL,
+                        durationMinutes INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        scoreValue REAL,
+                        recordedAtMillis INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_study_stat_history_itemType ON study_stat_history(itemType)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_study_stat_history_recordedAtMillis ON study_stat_history(recordedAtMillis)")
+
+                // 7. Travel tables
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS trips (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        title TEXT NOT NULL,
+                        tripType TEXT NOT NULL,
+                        origin TEXT NOT NULL,
+                        destination TEXT NOT NULL,
+                        startEpochMillis INTEGER NOT NULL,
+                        endEpochMillis INTEGER NOT NULL,
+                        notes TEXT NOT NULL,
+                        budgetTickets REAL NOT NULL,
+                        budgetAccommodation REAL NOT NULL,
+                        budgetTransport REAL NOT NULL,
+                        budgetOther REAL NOT NULL,
+                        currencyCode TEXT NOT NULL,
+                        calendarEventId INTEGER,
+                        isArchived INTEGER NOT NULL,
+                        trashDeletedAtMillis INTEGER,
+                        createdAtMillis INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_trips_startEpochMillis ON trips(startEpochMillis)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_trips_trashDeletedAtMillis ON trips(trashDeletedAtMillis)")
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS trip_stops (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        tripId INTEGER NOT NULL,
+                        name TEXT NOT NULL,
+                        arrivalEpochMillis INTEGER NOT NULL,
+                        departureEpochMillis INTEGER NOT NULL,
+                        locationNotes TEXT NOT NULL,
+                        sortOrder INTEGER NOT NULL,
+                        calendarEventId INTEGER
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_trip_stops_tripId ON trip_stops(tripId)")
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS trip_bookings (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        tripId INTEGER NOT NULL,
+                        bookingType TEXT NOT NULL,
+                        providerName TEXT NOT NULL,
+                        referenceCode TEXT NOT NULL,
+                        details TEXT NOT NULL,
+                        cost REAL NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_trip_bookings_tripId ON trip_bookings(tripId)")
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS trip_travelers (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        tripId INTEGER NOT NULL,
+                        fullName TEXT NOT NULL,
+                        roleOrNote TEXT NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_trip_travelers_tripId ON trip_travelers(tripId)")
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS trip_attachments (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        tripId INTEGER NOT NULL,
+                        displayName TEXT NOT NULL,
+                        localPath TEXT NOT NULL,
+                        mimeType TEXT NOT NULL,
+                        sizeBytes INTEGER NOT NULL,
+                        addedAtMillis INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_trip_attachments_tripId ON trip_attachments(tripId)")
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS trip_reminders (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        tripId INTEGER NOT NULL,
+                        minutesBefore INTEGER NOT NULL,
+                        label TEXT NOT NULL,
+                        isEnabled INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_trip_reminders_tripId ON trip_reminders(tripId)")
+
+                // 8. Notes extended tables
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS note_folders (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        parentFolderId INTEGER,
+                        colorKey TEXT NOT NULL,
+                        sortOrder INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_note_folders_parentFolderId ON note_folders(parentFolderId)")
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS note_folder_cross_ref (
+                        noteId INTEGER NOT NULL,
+                        folderId INTEGER NOT NULL,
+                        PRIMARY KEY(noteId, folderId)
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_note_folder_cross_ref_folderId ON note_folder_cross_ref(folderId)")
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS note_labels (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        colorKey TEXT NOT NULL
+                    )"""
+                )
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS note_label_cross_ref (
+                        noteId INTEGER NOT NULL,
+                        labelId INTEGER NOT NULL,
+                        PRIMARY KEY(noteId, labelId)
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_note_label_cross_ref_labelId ON note_label_cross_ref(labelId)")
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS note_attachments (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        noteId INTEGER NOT NULL,
+                        attachmentType TEXT NOT NULL,
+                        displayName TEXT NOT NULL,
+                        localPath TEXT NOT NULL,
+                        mimeType TEXT NOT NULL,
+                        sizeBytes INTEGER NOT NULL,
+                        durationMs INTEGER NOT NULL,
+                        addedAtMillis INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_note_attachments_noteId ON note_attachments(noteId)")
+
+                // 9. Tasks extended tables
+                db.execSQL("CREATE TABLE IF NOT EXISTS task_folders (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, colorKey TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS task_categories (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, colorKey TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS task_category_cross_ref (taskId INTEGER NOT NULL, categoryId INTEGER NOT NULL, PRIMARY KEY(taskId, categoryId))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_task_category_cross_ref_categoryId ON task_category_cross_ref(categoryId)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS task_projects (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL, colorKey TEXT NOT NULL)")
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS task_history (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        taskId INTEGER NOT NULL,
+                        titleSnapshot TEXT NOT NULL,
+                        action TEXT NOT NULL,
+                        details TEXT NOT NULL,
+                        recordedAtMillis INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_task_history_taskId ON task_history(taskId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_task_history_recordedAtMillis ON task_history(recordedAtMillis)")
+
+                // 10. Sakinah tables
+                db.execSQL("CREATE TABLE IF NOT EXISTS sakinah_app_lists (packageName TEXT NOT NULL, appLabel TEXT NOT NULL, listScope TEXT NOT NULL, isAllowed INTEGER NOT NULL, PRIMARY KEY(packageName, listScope))")
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS sakinah_presets (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        iconKey TEXT NOT NULL,
+                        colorKey TEXT NOT NULL,
+                        durationMinutes INTEGER NOT NULL,
+                        mode TEXT NOT NULL,
+                        customMessage TEXT NOT NULL,
+                        soundEnabled INTEGER NOT NULL,
+                        hapticEnabled INTEGER NOT NULL,
+                        blockedPackagesCsv TEXT NOT NULL,
+                        allowedPackagesCsv TEXT NOT NULL,
+                        sortOrder INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS sakinah_schedules (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        title TEXT NOT NULL,
+                        startMinutesOfDay INTEGER NOT NULL,
+                        endMinutesOfDay INTEGER NOT NULL,
+                        weekdaysCsv TEXT NOT NULL,
+                        mode TEXT NOT NULL,
+                        presetId INTEGER,
+                        isPaused INTEGER NOT NULL,
+                        skippedDateIso TEXT,
+                        sourceType TEXT NOT NULL,
+                        linkedEventId INTEGER,
+                        createdAtMillis INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS sakinah_active_sessions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        title TEXT NOT NULL,
+                        sourceType TEXT NOT NULL,
+                        mode TEXT NOT NULL,
+                        startEpochMillis INTEGER NOT NULL,
+                        endEpochMillis INTEGER,
+                        isActive INTEGER NOT NULL,
+                        endReason TEXT NOT NULL,
+                        linkedEventId INTEGER,
+                        blockedPackagesCsv TEXT NOT NULL,
+                        allowedPackagesCsv TEXT NOT NULL,
+                        customMessage TEXT NOT NULL
+                    )"""
+                )
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS sakinah_geofences (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        iconKey TEXT NOT NULL,
+                        colorKey TEXT NOT NULL,
+                        latitude REAL NOT NULL,
+                        longitude REAL NOT NULL,
+                        radiusMeters REAL NOT NULL,
+                        triggerType TEXT NOT NULL,
+                        extensionMinutes INTEGER NOT NULL,
+                        extensionAnchor TEXT NOT NULL,
+                        mode TEXT NOT NULL,
+                        blockedPackagesCsv TEXT NOT NULL,
+                        allowedPackagesCsv TEXT NOT NULL,
+                        isEnabled INTEGER NOT NULL,
+                        lastConfirmedInside INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS sakinah_geofence_logs (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        geofenceId INTEGER NOT NULL,
+                        geofenceName TEXT NOT NULL,
+                        eventType TEXT NOT NULL,
+                        details TEXT NOT NULL,
+                        timestampMillis INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sakinah_geofence_logs_timestampMillis ON sakinah_geofence_logs(timestampMillis)")
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS sakinah_daily_limits (
+                        targetKey TEXT NOT NULL PRIMARY KEY,
+                        displayLabel TEXT NOT NULL,
+                        limitMinutes INTEGER NOT NULL,
+                        usedMinutesToday INTEGER NOT NULL,
+                        isEnabled INTEGER NOT NULL,
+                        isLockedToday INTEGER NOT NULL,
+                        isExceptionAllowed INTEGER NOT NULL,
+                        lastResetDateIso TEXT NOT NULL
+                    )"""
+                )
+
+                // 11. System meta tables
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS notification_groups (
+                        groupKey TEXT NOT NULL PRIMARY KEY,
+                        labelAr TEXT NOT NULL,
+                        inheritGlobal INTEGER NOT NULL,
+                        enabledOverride INTEGER NOT NULL,
+                        soundOverride INTEGER NOT NULL,
+                        hapticOverride INTEGER NOT NULL,
+                        alertModeOverride TEXT NOT NULL
+                    )"""
+                )
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS backup_metadata (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        displayName TEXT NOT NULL,
+                        uriString TEXT NOT NULL,
+                        sizeBytes INTEGER NOT NULL,
+                        isEncrypted INTEGER NOT NULL,
+                        schemaVersion INTEGER NOT NULL,
+                        createdAtMillis INTEGER NOT NULL,
+                        status TEXT NOT NULL
+                    )"""
+                )
+            }
+        }
+
+        @Volatile
+        private var INSTANCE: MawaqeetDatabase? = null
+
+        fun getInstance(context: Context): MawaqeetDatabase {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    MawaqeetDatabase::class.java,
+                    DB_NAME
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
+            }
+        }
+    }
+}

@@ -1,0 +1,734 @@
+package com.example.ui.screens.settings
+
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.example.data.local.*
+import com.example.domain.prayer.CalculationMethod
+import com.example.domain.prayer.Madhhab
+import com.example.platform.AudioPreviewPlayer
+import com.example.ui.components.MawaqeetCard
+import com.example.ui.screens.home.HomeAndNavRegistry
+import com.example.ui.theme.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.TimeZone
+
+private data class SettingsCardDef(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val searchKeywords: List<String>
+)
+
+private val thirteenCards = listOf(
+    SettingsCardDef("support", "1. الدعم والمساعدة", "قنوات التواصل الرسمية (بدون تقارير سحابية)", Icons.Rounded.SupportAgent, listOf("دعم", "مساعدة", "تواصل", "تيليجرام", "telegram", "support")),
+    SettingsCardDef("appearance", "2. المظهر والخطوط وإمكانية الوصول", "السمة، التباين العالي، الخطوط الفورية، حجم النص، التباعد", Icons.Rounded.Palette, listOf("مظهر", "لون", "تغيير لون", "ثيم", "ليلي", "نهاري", "داكن", "خط", "خطوط", "تكبير الكلام", "تصغير", "حجم النص", "تباين", "تباعد", "زجاجي", "ظلال", "إمكانية الوصول")),
+    SettingsCardDef("time_date", "3. الوقت والتاريخ والتقويم", "12/24 ساعة، الهجري والميلادي، تعديل التاريخ، المدن (GeoNames)", Icons.Rounded.Schedule, listOf("وقت", "ساعة", "الساعة", "تاريخ", "تقويم", "هجري", "ميلادي", "مدينة", "موقع", "منطقة زمنية", "بداية الأسبوع", "حساب", "مذهب", "تعديل")),
+    SettingsCardDef("notifications", "4. الإشعارات والتنبيهات", "المفتاح العام، 10 مجموعات تنبيه، أوقات الهدوء، الخصوصية", Icons.Rounded.Notifications, listOf("إشعار", "تنبيه", "اشعارات", "هدوء", "إخفاء المحتوى", "مجموعات")),
+    SettingsCardDef("sound", "5. الصوت والاهتزاز", "تفعيل الصوت والاهتزاز، مستوى الصوت، التجربة", Icons.Rounded.VolumeUp, listOf("صوت", "اهتزاز", "نغمة", "أذان", "مستوى الصوت", "كتم")),
+    SettingsCardDef("home_nav", "6. الرئيسية والتنقل", "تخطيط الشبكة، ترتيب الأقسام التسعة، الشريط السفلي (4-6)", Icons.Rounded.DashboardCustomize, listOf("رئيسية", "ترتيب", "شبكة", "أقسام", "شريط سفلي", "تنقل", "عمودين", "ثلاثة")),
+    SettingsCardDef("widgets", "7. الويدجات", "3 تصاميم حقيقية مع معاينة مباشرة، الشفافية، اللون", Icons.Rounded.Widgets, listOf("ويدجت", "widget", "شاشة رئيسية", "شفافية", "تصميم")),
+    SettingsCardDef("permissions", "8. الأذونات", "حالة أذونات النظام الحالية مع روابط الفتح المباشر", Icons.Rounded.AdminPanelSettings, listOf("إذن", "أذونات", "صلاحية", "موقع", "ظهور", "بطارية")),
+    SettingsCardDef("privacy_lock", "9. قفل التطبيق والخصوصية", "رمز PIN محلي، القفل عند الخلفية، إخفاء التطبيق في الأخيرة", Icons.Rounded.Lock, listOf("قفل", "خصوصية", "رمز", "pin", "بصمة", "تطبيقات حديثة", "حماية", "أمان")),
+    SettingsCardDef("backup", "10. النسخ الاحتياطي والاستعادة", "نسخ محلي (SAF)، تشفير اختياري، فحص واستعادة", Icons.Rounded.Backup, listOf("نسخ", "احتياطي", "استعادة", "تشفير", "ملف", "backup", "restore")),
+    SettingsCardDef("trash", "11. سلة المهملات والبيانات المحذوفة", "الملاحظات والمهام والرحلات المحذوفة واستعادتها", Icons.Rounded.DeleteSweep, listOf("سلة", "مهملات", "محذوف", "استرجاع", "trash")),
+    SettingsCardDef("reset", "12. إعادة الضبط", "3 مستويات آمنة تحافظ على النسخ الاحتياطية الخارجية", Icons.Rounded.RestartAlt, listOf("ضبط", "مصنع", "مسح", "تصفير", "إعادة", "reset")),
+    SettingsCardDef("about", "13. حول مواقيت", "الإصدار 1.0.0، حجم البيانات المحلية، مسح الذاكرة المؤقتة", Icons.Rounded.Info, listOf("حول", "إصدار", "معلومات", "بيانات", "كاش", "مساحة"))
+)
+
+private const val REQUIRED_SETTINGS_FOOTER = "صممه الفقير إلى عفو ربه سفيان بن أحمد بن شمس الدين"
+
+/**
+ * Complete 13-card Settings hub with smart intent-aware Arabic search, immediate font/scale/contrast
+ * application (Prompt 2 override — zero restart required), Room GeoNames city search, and the
+ * exact required footer placed on the Settings Home page (NOT inside About).
+ */
+@Composable
+fun SettingsScreen(
+    settings: AppSettingsEntity,
+    notificationGroups: List<NotificationGroupEntity>,
+    notes: List<NoteEntity>,
+    tasks: List<TaskEntity>,
+    trashedTrips: List<TripEntity>,
+    backupHistory: List<BackupMetadataEntity>,
+    db: MawaqeetDatabase,
+    onSelectFontImmediate: (String) -> Unit,
+    onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
+    onSearchCities: suspend (String) -> List<GeoPlaceEntity>,
+    onUpsertNotificationGroup: (NotificationGroupEntity) -> Unit,
+    onRecordBackupMetadata: (BackupMetadataEntity) -> Unit,
+    onRestoreNotes: (List<Long>) -> Unit,
+    onDeleteNotePermanent: (NoteEntity) -> Unit,
+    onRestoreTask: (TaskEntity) -> Unit,
+    onDeleteTaskPermanent: (TaskEntity) -> Unit,
+    onRestoreTrip: (TripEntity, Boolean) -> Unit,
+    onDeleteTripPermanent: (TripEntity, Boolean, Boolean) -> Unit,
+    onResetSettingsOnly: () -> Unit,
+    onFullResetPreservingBackups: () -> Unit
+) {
+    val tokens = LocalMawaqeetTokens.current
+    var activeSubPage by remember { mutableStateOf<String?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    if (activeSubPage != null) {
+        BackHandler { activeSubPage = null }
+        when (activeSubPage) {
+            "support" -> SupportSubPage(settings, onBack = { activeSubPage = null })
+            "appearance" -> AppearanceSubPage(settings, onSelectFontImmediate, onUpdateSettings, onBack = { activeSubPage = null })
+            "time_date" -> TimeAndGeoSubPage(settings, onUpdateSettings, onSearchCities, onBack = { activeSubPage = null })
+            "notifications" -> NotificationsSubPage(settings, notificationGroups, onUpdateSettings, onUpsertNotificationGroup, onBack = { activeSubPage = null })
+            "sound" -> SoundSubPage(settings, onUpdateSettings, onBack = { activeSubPage = null })
+            "home_nav" -> HomeAndNavSubPage(settings, onUpdateSettings, onBack = { activeSubPage = null })
+            "widgets" -> WidgetsSubPage(settings, onUpdateSettings, onBack = { activeSubPage = null })
+            "permissions" -> PermissionsSubPage(onBack = { activeSubPage = null })
+            "privacy_lock" -> PrivacyLockSubPage(settings, onUpdateSettings, onBack = { activeSubPage = null })
+            "backup" -> BackupSubPage(settings, backupHistory, db, onUpdateSettings, onRecordBackupMetadata, onBack = { activeSubPage = null })
+            "trash" -> TrashHubScreen(
+                notes = notes,
+                tasks = tasks,
+                trashedTrips = trashedTrips,
+                onRestoreNotes = onRestoreNotes,
+                onDeleteNotePermanent = onDeleteNotePermanent,
+                onRestoreTask = onRestoreTask,
+                onDeleteTaskPermanent = onDeleteTaskPermanent,
+                onRestoreTrip = onRestoreTrip,
+                onDeleteTripPermanent = onDeleteTripPermanent,
+                onBack = { activeSubPage = null }
+            )
+            "reset" -> ResetSubPage(onResetSettingsOnly, onFullResetPreservingBackups, onBack = { activeSubPage = null })
+            "about" -> AboutSubPage(settings, onBack = { activeSubPage = null })
+        }
+        return
+    }
+
+    val filteredCards = remember(searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) thirteenCards
+        else thirteenCards.filter { c ->
+            c.title.lowercase().contains(q) ||
+                c.subtitle.lowercase().contains(q) ||
+                c.searchKeywords.any { kw -> kw.lowercase().contains(q) || q.contains(kw.lowercase()) }
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = tokens.spacing.screenPadding),
+        contentPadding = PaddingValues(top = 6.dp, bottom = 108.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Smart intent-aware Arabic search bar
+        item {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("ابحث في الإعدادات (مثل: تكبير الكلام، صوت، قفل، نسخ)...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotBlank()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Rounded.Clear, contentDescription = "مسح")
+                        }
+                    }
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("settings_search_input")
+            )
+        }
+
+        if (filteredCards.isEmpty()) {
+            item {
+                MawaqeetCard {
+                    Text("لا توجد إعدادات مطابقة لبحثك.", style = MaterialTheme.typography.bodyMedium, color = tokens.secondaryText)
+                }
+            }
+        } else {
+            items(filteredCards, key = { it.id }) { card ->
+                MawaqeetCard(
+                    onClick = { activeSubPage = card.id },
+                    contentPadding = 14.dp,
+                    modifier = Modifier.fillMaxWidth().testTag("settings_card_${card.id}")
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(tokens.gold.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(card.icon, contentDescription = null, tint = tokens.goldText)
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(card.title, style = MaterialTheme.typography.titleSmall)
+                            Text(card.subtitle, style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
+                        }
+                        Icon(Icons.Rounded.ChevronLeft, contentDescription = null, tint = tokens.secondaryText)
+                    }
+                }
+            }
+        }
+
+        // Exact required footer on general Settings Home page (NOT inside About)
+        item {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = REQUIRED_SETTINGS_FOOTER,
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.goldText,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("settings_required_footer")
+            )
+        }
+    }
+}
+
+@Composable
+internal fun SubPageHeader(title: String, onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+        IconButton(onClick = onBack) { Icon(Icons.Rounded.ChevronRight, contentDescription = "رجوع") }
+        Text(title, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
+private fun SupportSubPage(settings: AppSettingsEntity, onBack: () -> Unit) {
+    val tokens = LocalMawaqeetTokens.current
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { SubPageHeader("الدعم والمساعدة", onBack) }
+        item {
+            MawaqeetCard {
+                Text("مواقيت تطبيق محلي بالكامل بدون حسابات أو تقارير أخطاء سحابية.", style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    if (settings.supportTelegramUrl.isBlank()) "لم يُضبط رابط تيليجرام رسمي بعد."
+                    else "قناة الدعم: ${settings.supportTelegramUrl}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.secondaryText
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppearanceSubPage(
+    settings: AppSettingsEntity,
+    onSelectFontImmediate: (String) -> Unit,
+    onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
+    onBack: () -> Unit
+) {
+    val tokens = LocalMawaqeetTokens.current
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { SubPageHeader("المظهر والخطوط وإمكانية الوصول", onBack) }
+
+        // Live preview card
+        item {
+            MawaqeetCard(borderColor = tokens.gold.copy(alpha = 0.5f)) {
+                Text("معاينة فورية للمظهر والخط", style = MaterialTheme.typography.labelMedium, color = tokens.goldText)
+                Text("الحمد لله رب العالمين — 05:30 ص", style = MaterialTheme.typography.titleLarge)
+                Text("تُطبَّق تغييرات الخط وحجم النص والتباين والتباعد فوراً دون إعادة تشغيل التطبيق.", style = MaterialTheme.typography.bodyMedium, color = tokens.secondaryText)
+            }
+        }
+
+        // Theme Mode (Light / Dark / System)
+        item {
+            MawaqeetCard {
+                Text("نمط المظهر", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ThemeMode.entries.forEach { m ->
+                        val active = settings.themeMode == m.key
+                        FilterChip(
+                            selected = active,
+                            onClick = { onUpdateSettings { it.copy(themeMode = m.key, isDarkMode = (m == ThemeMode.DARK)) } },
+                            label = { Text(m.labelAr) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Card Style & High Contrast
+        item {
+            MawaqeetCard {
+                Text("نمط البطاقات", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CardStyleMode.entries.forEach { cs ->
+                        FilterChip(selected = settings.cardStyle == cs.key, onClick = { onUpdateSettings { it.copy(cardStyle = cs.key) } }, label = { Text(cs.labelAr) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("وضع التباين العالي (WCAG)", style = MaterialTheme.typography.titleSmall)
+                        Text("يعزز تباين النصوص والحدود ويقلل الشفافية لأقصى وضوح.", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+                    }
+                    Switch(checked = settings.highContrast, onCheckedChange = { onUpdateSettings { s -> s.copy(highContrast = it) } })
+                }
+            }
+        }
+
+        // Immediate Fonts (Prompt 2 override)
+        item {
+            MawaqeetCard {
+                Text("الخط العربي (يُطبَّق فوراً)", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
+                AppFontOption.entries.forEach { fontOpt ->
+                    val active = settings.fontKey == fontOpt.key
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (active) tokens.selectedContainer else androidx.compose.ui.graphics.Color.Transparent)
+                            .clickable { onSelectFontImmediate(fontOpt.key) }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(fontOpt.labelAr, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = fontOpt.family), modifier = Modifier.weight(1f))
+                        if (active) Icon(Icons.Rounded.CheckCircle, contentDescription = "محدد", tint = tokens.goldText)
+                    }
+                }
+            }
+        }
+
+        // Text Size presets + fine slider
+        item {
+            MawaqeetCard {
+                Text("حجم النص", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextSizeMode.entries.forEach { tsz ->
+                        FilterChip(selected = settings.textSizeMode == tsz.key, onClick = { onUpdateSettings { it.copy(textSizeMode = tsz.key) } }, label = { Text(tsz.labelAr, maxLines = 1) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("ضبط دقيق: ${if (settings.textScaleDelta >= 0) "+" else ""}${(settings.textScaleDelta * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+                Slider(
+                    value = settings.textScaleDelta,
+                    onValueChange = { d -> onUpdateSettings { it.copy(textScaleDelta = d) } },
+                    valueRange = -0.10f..0.20f
+                )
+            }
+        }
+
+        // Spacing + Reset Appearance
+        item {
+            MawaqeetCard {
+                Text("التباعد والهوامش", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SpacingMode.entries.forEach { sp ->
+                        FilterChip(selected = settings.spacingMode == sp.key, onClick = { onUpdateSettings { it.copy(spacingMode = sp.key) } }, label = { Text(sp.labelAr) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = {
+                        onUpdateSettings {
+                            it.copy(
+                                themeMode = "LIGHT", isDarkMode = false, highContrast = false,
+                                cardStyle = "SOFT_SHADOWS", fontKey = "CAIRO", textSizeMode = "MEDIUM",
+                                textScaleDelta = 0f, spacingMode = "BALANCED"
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) { Text("إعادة ضبط المظهر فقط") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimeAndGeoSubPage(
+    settings: AppSettingsEntity,
+    onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
+    onSearchCities: suspend (String) -> List<GeoPlaceEntity>,
+    onBack: () -> Unit
+) {
+    val tokens = LocalMawaqeetTokens.current
+    var cityQuery by remember { mutableStateOf("") }
+    var cityResults by remember { mutableStateOf<List<GeoPlaceEntity>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    val timeZones = remember { listOf("Asia/Riyadh", "Africa/Cairo", "Asia/Dubai", "Asia/Amman", "Asia/Kuwait", "Africa/Casablanca", "Europe/London", "Europe/Paris", "America/New_York", "Asia/Jakarta") }
+
+    LaunchedEffect(cityQuery) {
+        searching = true
+        delay(180L)
+        cityResults = onSearchCities(cityQuery)
+        searching = false
+    }
+
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { SubPageHeader("الوقت والتاريخ والتقويم والموقع", onBack) }
+
+        item {
+            MawaqeetCard {
+                Text("نظام الساعة والتاريخ الأساسي", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    FilterChip(selected = !settings.use24Hour, onClick = { onUpdateSettings { it.copy(use24Hour = false) } }, label = { Text("12 ساعة") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                    FilterChip(selected = settings.use24Hour, onClick = { onUpdateSettings { it.copy(use24Hour = true) } }, label = { Text("24 ساعة") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    FilterChip(selected = settings.primaryCalendarSystem == "HIJRI", onClick = { onUpdateSettings { it.copy(primaryCalendarSystem = "HIJRI") } }, label = { Text("الهجري أولاً") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                    FilterChip(selected = settings.primaryCalendarSystem == "GREGORIAN", onClick = { onUpdateSettings { it.copy(primaryCalendarSystem = "GREGORIAN") } }, label = { Text("الميلادي أولاً") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("تعديل التاريخ الهجري: ${if (settings.hijriOffset > 0) "+" else ""}${settings.hijriOffset} يوم", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                    listOf(-1, 0, 1).forEach { off ->
+                        FilterChip(selected = settings.hijriOffset == off, onClick = { onUpdateSettings { it.copy(hijriOffset = off) } }, label = { Text(if (off > 0) "+$off" else "$off") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("بداية الأسبوع", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                    listOf(6 to "السبت", 7 to "الأحد", 1 to "الإثنين").forEach { (d, lbl) ->
+                        FilterChip(selected = settings.weekStartDay == d, onClick = { onUpdateSettings { it.copy(weekStartDay = d) } }, label = { Text(lbl) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                    }
+                }
+            }
+        }
+
+        // Current city & GeoNames offline search
+        item {
+            MawaqeetCard {
+                Text("الموقع والمدينة (قاعدة GeoNames العالمية دون إنترنت)", style = MaterialTheme.typography.titleSmall)
+                Text("المدينة الحالية: ${settings.cityNameAr.ifBlank { settings.cityNameEn }.ifBlank { "غير محددة" }} • ${settings.timeZoneId}", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("تثبيت المدينة يدوياً", modifier = Modifier.weight(1f))
+                    Switch(checked = settings.locationPinned, onCheckedChange = { onUpdateSettings { s -> s.copy(locationPinned = it) } })
+                }
+                OutlinedTextField(
+                    value = cityQuery,
+                    onValueChange = { cityQuery = it },
+                    label = { Text("ابحث عن مدينة في العالم (عربي أو إنجليزي)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                )
+                if (searching) LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                cityResults.take(15).forEach { place ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable {
+                                onUpdateSettings {
+                                    it.copy(
+                                        cityNameAr = place.name,
+                                        cityNameEn = place.asciiName,
+                                        countryNameAr = place.countryName,
+                                        countryNameEn = place.countryName,
+                                        adminRegion = place.admin1,
+                                        geoNameId = place.geoNameId,
+                                        latitude = place.latitude,
+                                        longitude = place.longitude,
+                                        timeZoneId = place.timeZoneId.ifBlank { it.timeZoneId },
+                                        locationSelected = true
+                                    )
+                                }
+                            }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.LocationCity, contentDescription = null, tint = tokens.goldText, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(place.displayLabel(), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                            Text("${place.timeZoneId} • ${if (place.population > 0) "سكان: ${place.population}" else ""}", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Manual Timezone & Prayer Method
+        item {
+            MawaqeetCard {
+                Text("طريقة الحساب والمذهب والمنطقة الزمنية", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(CalculationMethod.entries) { m ->
+                        FilterChip(selected = settings.calculationMethod == m.name, onClick = { onUpdateSettings { it.copy(calculationMethod = m.name) } }, label = { Text(m.labelAr) }, modifier = Modifier.heightIn(min = 48.dp))
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    Madhhab.entries.forEach { md ->
+                        FilterChip(selected = settings.madhhab == md.name, onClick = { onUpdateSettings { it.copy(madhhab = md.name) } }, label = { Text(md.labelAr) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(timeZones) { tz ->
+                        FilterChip(selected = settings.timeZoneId == tz, onClick = { onUpdateSettings { it.copy(timeZoneId = tz, manualTimeZoneEnabled = true) } }, label = { Text(tz) }, modifier = Modifier.heightIn(min = 48.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationsSubPage(
+    settings: AppSettingsEntity,
+    groups: List<NotificationGroupEntity>,
+    onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
+    onUpsertGroup: (NotificationGroupEntity) -> Unit,
+    onBack: () -> Unit
+) {
+    val tokens = LocalMawaqeetTokens.current
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { SubPageHeader("الإشعارات والتنبيهات", onBack) }
+        item {
+            MawaqeetCard {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("تفعيل جميع الإشعارات", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    Switch(checked = settings.globalNotifsEnabled, onCheckedChange = { onUpdateSettings { s -> s.copy(globalNotifsEnabled = it) } })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("إخفاء المحتوى الحساس على شاشة القفل", modifier = Modifier.weight(1f))
+                    Switch(checked = settings.hideSensitiveNotifContent, onCheckedChange = { onUpdateSettings { s -> s.copy(hideSensitiveNotifContent = it) } })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("أوقات الهدوء (${settings.quietHoursStart} - ${settings.quietHoursEnd})", modifier = Modifier.weight(1f))
+                    Switch(checked = settings.quietHoursEnabled, onCheckedChange = { onUpdateSettings { s -> s.copy(quietHoursEnabled = it) } })
+                }
+            }
+        }
+        items(groups, key = { it.groupKey }) { g ->
+            MawaqeetCard(contentPadding = 12.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(g.labelAr, style = MaterialTheme.typography.titleSmall)
+                        Text(if (g.inheritGlobal) "يرث الإعدادات العامة" else "إعداد مخصّص", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+                    }
+                    Switch(checked = g.enabledOverride, onCheckedChange = { onUpsertGroup(g.copy(inheritGlobal = false, enabledOverride = it)) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SoundSubPage(
+    settings: AppSettingsEntity,
+    onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val tokens = LocalMawaqeetTokens.current
+    val player = remember(context) { AudioPreviewPlayer(context) }
+    DisposableEffect(Unit) { onDispose { player.stop() } }
+
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { SubPageHeader("الصوت والاهتزاز", onBack) }
+        item {
+            MawaqeetCard {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("تفعيل الأصوات", modifier = Modifier.weight(1f))
+                    Switch(checked = settings.soundsEnabled, onCheckedChange = { onUpdateSettings { s -> s.copy(soundsEnabled = it) } })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("تفعيل الاهتزاز", modifier = Modifier.weight(1f))
+                    Switch(checked = settings.hapticsEnabled, onCheckedChange = { onUpdateSettings { s -> s.copy(hapticsEnabled = it) } })
+                }
+                Text("مستوى الصوت: ${(settings.globalSoundVolume * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
+                Slider(value = settings.globalSoundVolume, onValueChange = { v -> onUpdateSettings { it.copy(globalSoundVolume = v) } })
+                Spacer(Modifier.height(6.dp))
+                Button(onClick = { player.playPreview("SOFT_BELL", settings.globalSoundVolume) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("تجربة الصوت")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeAndNavSubPage(
+    settings: AppSettingsEntity,
+    onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
+    onBack: () -> Unit
+) {
+    val tokens = LocalMawaqeetTokens.current
+    val currentHome = remember(settings.homeOrderCsv) { HomeAndNavRegistry.resolveHomeOrder(settings.homeOrderCsv) }
+    val currentNavRoutes = remember(settings.bottomNavCsv) { HomeAndNavRegistry.resolveBottomNav(settings.bottomNavCsv).map { it.route } }
+
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { SubPageHeader("الرئيسية والتنقل", onBack) }
+        item {
+            MawaqeetCard {
+                Text("تخطيط شبكة الرئيسية (9 أقسام)", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    FilterChip(selected = settings.homeGridLayout == "THREE_COL", onClick = { onUpdateSettings { it.copy(homeGridLayout = "THREE_COL") } }, label = { Text("3×3") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                    FilterChip(selected = settings.homeGridLayout == "TWO_COL", onClick = { onUpdateSettings { it.copy(homeGridLayout = "TWO_COL") } }, label = { Text("عمودان (التاسع وسط)") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("إظهار اختصار سلة المهملات بالرئيسية", modifier = Modifier.weight(1f))
+                    Switch(checked = settings.showNotesTrashOnHome, onCheckedChange = { onUpdateSettings { s -> s.copy(showNotesTrashOnHome = it) } })
+                }
+            }
+        }
+        item {
+            MawaqeetCard {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("ترتيب الأقسام التسعة", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { onUpdateSettings { it.copy(homeOrderCsv = AppSettingsEntity.DEFAULT_HOME_ORDER_CSV) } }) { Text("إعادة الترتيب") }
+                }
+                currentHome.forEachIndexed { idx, sec ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Icon(sec.icon, contentDescription = null, tint = tokens.goldText, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("${idx + 1}. ${sec.labelAr}", modifier = Modifier.weight(1f))
+                        IconButton(enabled = idx > 0, onClick = {
+                            val list = currentHome.map { it.route }.toMutableList()
+                            val tmp = list[idx - 1]; list[idx - 1] = list[idx]; list[idx] = tmp
+                            onUpdateSettings { it.copy(homeOrderCsv = list.joinToString(",")) }
+                        }) { Icon(Icons.Rounded.ArrowUpward, contentDescription = "لأعلى") }
+                        IconButton(enabled = idx < currentHome.lastIndex, onClick = {
+                            val list = currentHome.map { it.route }.toMutableList()
+                            val tmp = list[idx + 1]; list[idx + 1] = list[idx]; list[idx] = tmp
+                            onUpdateSettings { it.copy(homeOrderCsv = list.joinToString(",")) }
+                        }) { Icon(Icons.Rounded.ArrowDownward, contentDescription = "لأسفل") }
+                    }
+                }
+            }
+        }
+        item {
+            MawaqeetCard {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("الشريط السفلي (4 إلى 6 عناصر — الرئيسية ثابتة)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { onUpdateSettings { it.copy(bottomNavCsv = AppSettingsEntity.DEFAULT_BOTTOM_NAV_CSV) } }) { Text("إعادة") }
+                }
+                HomeAndNavRegistry.allNavCandidates.forEach { cand ->
+                    val checked = cand.route in currentNavRoutes
+                    val isHome = cand.route == "home"
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Checkbox(
+                            checked = checked,
+                            enabled = !isHome && (if (checked) currentNavRoutes.size > 4 else currentNavRoutes.size < 6),
+                            onCheckedChange = { add ->
+                                val next = currentNavRoutes.toMutableList()
+                                if (add && cand.route !in next) next.add(cand.route)
+                                if (!add && !isHome) next.remove(cand.route)
+                                onUpdateSettings { it.copy(bottomNavCsv = next.joinToString(",")) }
+                            }
+                        )
+                        Text(cand.labelAr + if (isHome) " (ثابتة)" else "", modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WidgetsSubPage(
+    settings: AppSettingsEntity,
+    onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
+    onBack: () -> Unit
+) {
+    val tokens = LocalMawaqeetTokens.current
+    val designs = listOf(
+        "CLASSIC" to "كلاسيكي مع حلقة التقدم",
+        "MINIMAL" to "مبسّط (الوقت والصلاة القادمة)",
+        "DETAILED" to "مفصّل (مع الهجري والعد التنازلي)"
+    )
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { SubPageHeader("الويدجات (3 تصاميم مع معاينة مباشرة)", onBack) }
+        item {
+            MawaqeetCard {
+                Text("الشفافية: ${(settings.widgetTransparency * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
+                Slider(value = settings.widgetTransparency, onValueChange = { v -> onUpdateSettings { it.copy(widgetTransparency = v) } }, valueRange = 0.50f..1.0f)
+                Spacer(Modifier.height(6.dp))
+                Text("لون التمييز", style = MaterialTheme.typography.labelMedium)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    item {
+                        FilterChip(selected = settings.widgetAccentKey == "IDENTITY", onClick = { onUpdateSettings { it.copy(widgetAccentKey = "IDENTITY") } }, label = { Text("الهوية") }, modifier = Modifier.heightIn(min = 48.dp))
+                    }
+                    items(ApprovedAccentColors) { c ->
+                        val sel = settings.widgetAccentKey == c.key
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(c.resolve(tokens.isDark))
+                                .border(if (sel) 2.5.dp else 0.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                .clickable { onUpdateSettings { it.copy(widgetAccentKey = c.key) } }
+                        )
+                    }
+                }
+            }
+        }
+        items(designs) { (key, title) ->
+            val selected = settings.widgetDesignKey == key
+            MawaqeetCard(
+                onClick = { onUpdateSettings { it.copy(widgetDesignKey = key) } },
+                borderColor = if (selected) tokens.gold else null,
+                tintColor = if (selected) tokens.selectedContainer else null
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(title, style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.height(4.dp))
+                        // Live Compose preview of the actual widget layout
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surface.copy(alpha = settings.widgetTransparency))
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(if (key == "DETAILED") "05:30 م • 15 رمضان" else "05:30 م", style = MaterialTheme.typography.titleMedium)
+                                Text("القادمة: المغرب 06:12 م", style = MaterialTheme.typography.labelSmall, color = tokens.goldText)
+                                if (key != "MINIMAL") Text("المتبقي: 00:42:10", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+                            }
+                            if (key != "MINIMAL") {
+                                Box(
+                                    modifier = Modifier.size(44.dp).clip(CircleShape).border(4.dp, tokens.gold, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) { Text("78%", style = MaterialTheme.typography.labelSmall) }
+                            }
+                        }
+                    }
+                    if (selected) Icon(Icons.Rounded.CheckCircle, contentDescription = "محدد", tint = tokens.goldText, modifier = Modifier.padding(start = 8.dp))
+                }
+            }
+        }
+    }
+}

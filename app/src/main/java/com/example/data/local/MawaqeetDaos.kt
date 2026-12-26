@@ -1,0 +1,266 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Delete
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface SettingsDao {
+    @Query("SELECT * FROM app_settings WHERE id = 1")
+    fun observeSettings(): Flow<AppSettingsEntity?>
+
+    @Query("SELECT * FROM app_settings WHERE id = 1")
+    suspend fun getSettingsOnce(): AppSettingsEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSettings(settings: AppSettingsEntity)
+
+    @Query("SELECT * FROM prayer_configs")
+    fun observePrayerConfigs(): Flow<List<PrayerConfigEntity>>
+
+    @Query("SELECT * FROM prayer_configs WHERE prayerKey = :key")
+    suspend fun getPrayerConfigOnce(key: String): PrayerConfigEntity?
+
+    @Query("SELECT * FROM prayer_configs")
+    suspend fun getAllPrayerConfigsOnce(): List<PrayerConfigEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPrayerConfig(config: PrayerConfigEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllPrayerConfigsIgnore(configs: List<PrayerConfigEntity>)
+
+    @Query("SELECT * FROM sunnah_rawatib_progress WHERE id = 1")
+    fun observeSunnahProgress(): Flow<SunnahRawatibProgressEntity?>
+
+    @Query("SELECT * FROM sunnah_rawatib_progress WHERE id = 1")
+    suspend fun getSunnahProgressOnce(): SunnahRawatibProgressEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSunnahProgress(progress: SunnahRawatibProgressEntity)
+}
+
+@Dao
+interface DhikrDao {
+    @Query("SELECT * FROM dhikr_items WHERE categoryKey = :category ORDER BY sortOrder ASC, id ASC")
+    fun observeByCategory(category: String): Flow<List<DhikrItemEntity>>
+
+    @Query("SELECT * FROM dhikr_items WHERE categoryKey = 'WADHKURU' AND isEnabled = 1 ORDER BY sortOrder ASC, id ASC")
+    suspend fun getEnabledFloatingDhikrsOnce(): List<DhikrItemEntity>
+
+    @Query("SELECT * FROM dhikr_items ORDER BY sortOrder ASC, id ASC")
+    fun observeAll(): Flow<List<DhikrItemEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: DhikrItemEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(items: List<DhikrItemEntity>)
+
+    @Update
+    suspend fun update(item: DhikrItemEntity)
+
+    @Delete
+    suspend fun delete(item: DhikrItemEntity)
+
+    @Query("UPDATE dhikr_items SET remainingCount = :remaining WHERE id = :id")
+    suspend fun updateRemaining(id: Long, remaining: Int)
+
+    @Query("UPDATE dhikr_items SET remainingCount = targetCount WHERE categoryKey = :category")
+    suspend fun resetCategoryCounts(category: String)
+}
+
+@Dao
+interface TasbeehDao {
+    @Query("SELECT * FROM tasbeeh_items ORDER BY sortOrder ASC, id ASC")
+    fun observeAll(): Flow<List<TasbeehEntity>>
+
+    @Query("SELECT * FROM tasbeeh_items WHERE id = :id")
+    suspend fun getById(id: Long): TasbeehEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: TasbeehEntity): Long
+
+    @Update
+    suspend fun update(item: TasbeehEntity)
+
+    @Delete
+    suspend fun delete(item: TasbeehEntity)
+
+    @Query("UPDATE tasbeeh_items SET soundEnabled = :sound, hapticEnabled = :haptic, targetCount = :target WHERE id IN (:ids)")
+    suspend fun updateGroupSettings(ids: List<Long>, sound: Boolean, haptic: Boolean, target: Int)
+}
+
+@Dao
+interface CalendarDao {
+    @Query("SELECT * FROM time_block_categories ORDER BY name ASC")
+    fun observeCategories(): Flow<List<TimeBlockCategoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCategory(cat: TimeBlockCategoryEntity): Long
+
+    @Delete
+    suspend fun deleteCategory(cat: TimeBlockCategoryEntity)
+
+    @Query("UPDATE time_block_categories SET colorKey = :colorKey WHERE id = :categoryId")
+    suspend fun updateCategoryColor(categoryId: Long, colorKey: String)
+
+    @Query("UPDATE calendar_events SET effectiveColorKey = :colorKey, colorOverrideKey = NULL WHERE categoryId = :categoryId")
+    suspend fun updateEventsColorForCategory(categoryId: Long, colorKey: String)
+
+    @Query("SELECT * FROM calendar_events WHERE isDeletedOccurrence = 0 ORDER BY startEpochMillis ASC")
+    fun observeAllEvents(): Flow<List<CalendarEventEntity>>
+
+    @Query("SELECT * FROM calendar_events WHERE isDeletedOccurrence = 0 AND isTimeBlock = 0 ORDER BY startEpochMillis ASC")
+    fun observeAppointments(): Flow<List<CalendarEventEntity>>
+
+    @Query("SELECT * FROM calendar_events WHERE isDeletedOccurrence = 0 ORDER BY startEpochMillis ASC")
+    suspend fun getAllEventsOnce(): List<CalendarEventEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertEvent(event: CalendarEventEntity): Long
+
+    @Update
+    suspend fun updateEvent(event: CalendarEventEntity)
+
+    @Delete
+    suspend fun deleteEvent(event: CalendarEventEntity)
+
+    @Query("DELETE FROM calendar_events WHERE recurrenceSeriesId = :seriesId AND startEpochMillis >= :fromMillis")
+    suspend fun deleteFutureOccurrences(seriesId: String, fromMillis: Long)
+
+    @Query("UPDATE calendar_events SET title = :title, description = :desc, location = :location, effectiveColorKey = :colorKey, reminderMinutesBefore = :remMin WHERE recurrenceSeriesId = :seriesId")
+    suspend fun updateWholeSeries(
+        seriesId: String,
+        title: String,
+        desc: String,
+        location: String,
+        colorKey: String,
+        remMin: Int
+    )
+
+    @Query("SELECT * FROM tasks ORDER BY isCompleted ASC, dueDateIso ASC, id DESC")
+    fun observeTasks(): Flow<List<TaskEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTask(task: TaskEntity): Long
+
+    @Update
+    suspend fun updateTask(task: TaskEntity)
+
+    @Delete
+    suspend fun deleteTask(task: TaskEntity)
+
+    @Query("SELECT * FROM notes ORDER BY updatedAtMillis DESC")
+    fun observeNotes(): Flow<List<NoteEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertNote(note: NoteEntity): Long
+
+    @Delete
+    suspend fun deleteNote(note: NoteEntity)
+}
+
+@Dao
+interface LifeModulesDao {
+    // Occasions
+    @Query("SELECT * FROM occasions ORDER BY dateIso ASC")
+    fun observeOccasions(): Flow<List<OccasionEntity>>
+
+    @Query("SELECT * FROM occasions")
+    suspend fun getOccasionsOnce(): List<OccasionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertOccasion(item: OccasionEntity): Long
+
+    @Delete
+    suspend fun deleteOccasion(item: OccasionEntity)
+
+    // Medications
+    @Query("SELECT * FROM medication_people ORDER BY name ASC")
+    fun observePeople(): Flow<List<MedicationPersonEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPerson(person: MedicationPersonEntity): Long
+
+    @Delete
+    suspend fun deletePerson(person: MedicationPersonEntity)
+
+    @Query("SELECT * FROM medications ORDER BY name ASC")
+    fun observeMedications(): Flow<List<MedicationEntity>>
+
+    @Query("SELECT * FROM medications WHERE id = :id")
+    suspend fun getMedicationOnce(id: Long): MedicationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMedication(med: MedicationEntity): Long
+
+    @Update
+    suspend fun updateMedication(med: MedicationEntity)
+
+    @Delete
+    suspend fun deleteMedication(med: MedicationEntity)
+
+    @Query("SELECT * FROM medication_doses ORDER BY scheduledEpochMillis ASC")
+    fun observeDoseLogs(): Flow<List<MedicationDoseLogEntity>>
+
+    @Query("SELECT * FROM medication_doses WHERE medicationId = :medId ORDER BY scheduledEpochMillis DESC")
+    fun observeDoseLogsForMed(medId: Long): Flow<List<MedicationDoseLogEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDoseLog(log: MedicationDoseLogEntity): Long
+
+    @Query("DELETE FROM medication_doses WHERE medicationId = :medId AND status != 'PENDING'")
+    suspend fun clearHistoryForMed(medId: Long)
+
+    // Financial Obligations
+    @Query("SELECT * FROM financial_obligations ORDER BY dueDateEpochMillis ASC")
+    fun observeObligations(): Flow<List<FinancialObligationEntity>>
+
+    @Query("SELECT * FROM financial_obligations WHERE id = :id")
+    suspend fun getObligationOnce(id: Long): FinancialObligationEntity?
+
+    @Query("SELECT DISTINCT partyName FROM financial_obligations WHERE partyName != '' ORDER BY partyName ASC")
+    fun observeDistinctPartyNames(): Flow<List<String>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertObligation(item: FinancialObligationEntity): Long
+
+    @Update
+    suspend fun updateObligation(item: FinancialObligationEntity)
+
+    @Delete
+    suspend fun deleteObligation(item: FinancialObligationEntity)
+
+    @Query("SELECT * FROM financial_installments WHERE obligationId = :obligationId ORDER BY installmentNumber ASC")
+    fun observeInstallmentsFor(obligationId: Long): Flow<List<FinancialInstallmentEntity>>
+
+    @Query("SELECT * FROM financial_installments ORDER BY dueDateEpochMillis ASC")
+    fun observeAllInstallments(): Flow<List<FinancialInstallmentEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertInstallments(items: List<FinancialInstallmentEntity>)
+
+    @Query("DELETE FROM financial_installments WHERE obligationId = :obligationId")
+    suspend fun deleteInstallmentsFor(obligationId: Long)
+
+    @Query("SELECT * FROM financial_payments WHERE obligationId = :obligationId ORDER BY paidAtMillis DESC")
+    fun observePaymentsFor(obligationId: Long): Flow<List<FinancialPaymentEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPayment(payment: FinancialPaymentEntity): Long
+
+    // Study Events
+    @Query("SELECT * FROM study_events ORDER BY dateEpochMillis ASC")
+    fun observeStudyEvents(): Flow<List<StudyEventEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStudyEvent(item: StudyEventEntity): Long
+
+    @Delete
+    suspend fun deleteStudyEvent(item: StudyEventEntity)
+}

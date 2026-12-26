@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">مواقيت</string>
+    <string name="widget_description">بطاقة الوقت الحالي والصلاة القادمة مع حلقة التقدم الدائرية</string>
+    <string name="notif_channel_prayer">إشعارات الصلاة والأذان</string>
+    <string name="notif_channel_medication">تذكيرات الدواء</string>
+    <string name="notif_channel_appointments">المواعيد</string>
+    <string name="notif_channel_occasions">المناسبات</string>
+    <string name="notif_channel_financial">الالتزامات المالية</string>
+    <string name="notif_channel_adhkar">واذكروا الله</string>
+</resources>

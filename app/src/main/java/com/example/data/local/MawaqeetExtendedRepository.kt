@@ -1,0 +1,427 @@
+package com.example.data.local
+
+import androidx.room.withTransaction
+import kotlinx.coroutines.flow.Flow
+import java.util.Calendar
+import java.util.TimeZone
+
+/**
+ * Extended offline repository handling GeoNames search, Study (6 subsections),
+ * Travel & Trips, Notes workspace, Tasks workspace, Sakinah, Notification Groups,
+ * Backups, Trash management, and 3-level Reset.
+ */
+class MawaqeetExtendedRepository(private val db: MawaqeetDatabase) {
+    private val geoDao = db.geoPlaceDao()
+    private val studyDao = db.studyDao()
+    private val travelDao = db.travelDao()
+    private val notesExtDao = db.notesExtendedDao()
+    private val tasksExtDao = db.tasksExtendedDao()
+    private val sakinahDao = db.sakinahDao()
+    private val sysDao = db.systemMetaDao()
+    private val calDao = db.calendarDao()
+    private val settingsDao = db.settingsDao()
+
+    // Streams
+    val studySubjectsFlow: Flow<List<StudySubjectEntity>> = studyDao.observeSubjects()
+    val studyItemsFlow: Flow<List<StudyItemEntity>> = studyDao.observeItems()
+    val studyCrossRefsFlow: Flow<List<StudySubjectCrossRef>> = studyDao.observeCrossRefs()
+    val studyStatHistoryFlow: Flow<List<StudyStatHistoryEntity>> = studyDao.observeStatHistory()
+
+    val tripsFlow: Flow<List<TripEntity>> = travelDao.observeTrips()
+    val trashedTripsFlow: Flow<List<TripEntity>> = travelDao.observeTrashedTrips()
+    val tripStopsFlow: Flow<List<TripStopEntity>> = travelDao.observeAllStops()
+    val tripBookingsFlow: Flow<List<TripBookingEntity>> = travelDao.observeAllBookings()
+    val tripTravelersFlow: Flow<List<TripTravelerEntity>> = travelDao.observeAllTravelers()
+    val tripAttachmentsFlow: Flow<List<TripAttachmentEntity>> = travelDao.observeAllAttachments()
+    val tripRemindersFlow: Flow<List<TripReminderEntity>> = travelDao.observeAllReminders()
+
+    val noteFoldersFlow: Flow<List<NoteFolderEntity>> = notesExtDao.observeFolders()
+    val noteFolderRefsFlow: Flow<List<NoteFolderCrossRef>> = notesExtDao.observeFolderRefs()
+    val noteLabelsFlow: Flow<List<NoteLabelEntity>> = notesExtDao.observeLabels()
+    val noteLabelRefsFlow: Flow<List<NoteLabelCrossRef>> = notesExtDao.observeLabelRefs()
+    val noteAttachmentsFlow: Flow<List<NoteAttachmentEntity>> = notesExtDao.observeAttachments()
+
+    val taskFoldersFlow: Flow<List<TaskFolderEntity>> = tasksExtDao.observeFolders()
+    val taskCategoriesFlow: Flow<List<TaskCategoryEntity>> = tasksExtDao.observeCategories()
+    val taskCategoryRefsFlow: Flow<List<TaskCategoryCrossRef>> = tasksExtDao.observeCategoryRefs()
+    val taskProjectsFlow: Flow<List<TaskProjectEntity>> = tasksExtDao.observeProjects()
+    val taskHistoryFlow: Flow<List<TaskHistoryEntity>> = tasksExtDao.observeHistory()
+
+    val sakinahAppListsFlow: Flow<List<SakinahAppListEntity>> = sakinahDao.observeAppLists()
+    val sakinahPresetsFlow: Flow<List<SakinahPresetEntity>> = sakinahDao.observePresets()
+    val sakinahSchedulesFlow: Flow<List<SakinahScheduleEntity>> = sakinahDao.observeSchedules()
+    val sakinahSessionsFlow: Flow<List<SakinahActiveSessionEntity>> = sakinahDao.observeSessions()
+    val sakinahGeofencesFlow: Flow<List<SakinahGeofenceEntity>> = sakinahDao.observeGeofences()
+    val sakinahGeofenceLogsFlow: Flow<List<SakinahGeofenceLogEntity>> = sakinahDao.observeGeofenceLogs()
+    val sakinahDailyLimitsFlow: Flow<List<SakinahDailyLimitEntity>> = sakinahDao.observeDailyLimits()
+
+    val notificationGroupsFlow: Flow<List<NotificationGroupEntity>> = sysDao.observeNotificationGroups()
+    val backupsFlow: Flow<List<BackupMetadataEntity>> = sysDao.observeBackups()
+
+    suspend fun ensureDefaults() {
+        val defaultGroups = listOf(
+            NotificationGroupEntity("PRAYER", "الصلاة والأذان"),
+            NotificationGroupEntity("ADHKAR", "الأذكار وواذكروا الله"),
+            NotificationGroupEntity("APPOINTMENTS", "المواعيد العادية"),
+            NotificationGroupEntity("OCCASIONS", "المناسبات"),
+            NotificationGroupEntity("MEDICATION", "الأدوية والجرعات"),
+            NotificationGroupEntity("FINANCIAL", "الالتزامات المالية"),
+            NotificationGroupEntity("STUDY", "الدراسة والاختبارات"),
+            NotificationGroupEntity("TRAVEL", "السفر والرحلات"),
+            NotificationGroupEntity("TASKS", "المهام"),
+            NotificationGroupEntity("SAKINAH", "سكينة والتركيز")
+        )
+        sysDao.insertDefaultGroupsIgnore(defaultGroups)
+    }
+
+    suspend fun runDailyMaintenance(timeZoneId: String) {
+        val today = MawaqeetRepository.todayIso(timeZoneId)
+        val now = System.currentTimeMillis()
+        // Auto-purge 30-day expired notes Trash
+        notesExtDao.purgeExpiredTrash(now - 30L * 86_400_000L)
+        // Auto-clean 7-day geofence logs
+        sakinahDao.purgeOldGeofenceLogs(now - 7L * 86_400_000L)
+        // Midnight reset for Sakinah daily usage limits
+        sakinahDao.resetDailyLimitsForNewDay(today)
+        // Apply overdue tasks policy (ONLY move if user explicitly opted into AUTO_MOVE_NEXT_DAY)
+        val s = settingsDao.getSettingsOnce()
+        if (s?.tasksOverduePolicy == "AUTO_MOVE_NEXT_DAY") {
+            tasksExtDao.moveOverdueTasksToDate(today, today)
+        }
+        // Apply calendar past retention policy ONLY if AUTO_DELETE
+        if (s?.calendarPastRetentionMode == "AUTO_DELETE" && (s.calendarPastRetentionDays > 0)) {
+            val cutoff = now - s.calendarPastRetentionDays.toLong() * 86_400_000L
+            calDao.getAllEventsOnce()
+                .filter { it.recurrenceType == "NONE" && it.endEpochMillis < cutoff }
+                .forEach { calDao.deleteEvent(it) }
+        }
+    }
+
+    // ==================== GEONAMES OFFLINE SEARCH ====================
+    suspend fun searchGeoPlaces(query: String, limit: Int = 50): List<GeoPlaceEntity> {
+        val q = query.trim()
+        if (q.isEmpty()) return geoDao.topPlaces(limit)
+        val prefix = geoDao.searchByPrefix(q, limit)
+        if (prefix.size >= 12) return prefix
+        val broad = geoDao.searchBroad(q, limit)
+        return (prefix + broad).distinctBy { it.geoNameId }.take(limit)
+    }
+
+    suspend fun findNearestGeoPlace(lat: Double, lon: Double): GeoPlaceEntity? {
+        val deltas = listOf(1.0, 3.0, 10.0, 40.0)
+        for (d in deltas) {
+            val hit = geoDao.findNearestInBox(lat, lon, lat - d, lat + d, lon - d, lon + d)
+            if (hit != null) return hit
+        }
+        return geoDao.topPlaces(1).firstOrNull()
+    }
+
+    suspend fun geoPlaceCount(): Int = geoDao.countPlaces()
+    suspend fun geoCountryCount(): Int = geoDao.countCountries()
+    suspend fun geoNonCapitalCount(): Int = geoDao.countNonCapitals()
+
+    // ==================== STUDY (BIDIRECTIONAL CALENDAR SYNC) ====================
+    suspend fun upsertSubject(subject: StudySubjectEntity): Long = studyDao.upsertSubject(subject)
+
+    suspend fun deleteSubject(subject: StudySubjectEntity, deleteLinkedItems: Boolean) {
+        db.withTransaction {
+            val linkedIds = studyDao.getItemIdsForSubject(subject.id)
+            studyDao.clearLinksForSubject(subject.id)
+            if (deleteLinkedItems && linkedIds.isNotEmpty()) {
+                val all = studyDao.getItemsOnce().filter { it.id in linkedIds }
+                all.forEach { item ->
+                    item.calendarEventId?.let { cid ->
+                        calDao.getAllEventsOnce().firstOrNull { it.id == cid }?.let { calDao.deleteEvent(it) }
+                    }
+                }
+                studyDao.deleteItemsByIds(linkedIds)
+            }
+            studyDao.deleteSubject(subject)
+        }
+    }
+
+    suspend fun upsertStudyItemWithCalendar(item: StudyItemEntity, subjectIds: List<Long>): Long {
+        return db.withTransaction {
+            val calSourceType = when (item.itemType) {
+                "EXAM" -> "EXAM"
+                "ASSIGNMENT" -> "ASSIGNMENT"
+                "SESSION" -> "STUDY_SESSION"
+                "PROJECT" -> "PROJECT"
+                else -> "LESSON"
+            }
+            val calEventId = calDao.upsertEvent(
+                CalendarEventEntity(
+                    id = item.calendarEventId ?: 0L,
+                    title = item.title,
+                    description = item.description,
+                    location = item.location,
+                    startEpochMillis = item.startEpochMillis,
+                    endEpochMillis = item.endEpochMillis.coerceAtLeast(item.startEpochMillis + 30 * 60_000L),
+                    isTimeBlock = (item.itemType == "LESSON" || item.itemType == "SESSION"),
+                    effectiveColorKey = item.colorKey,
+                    sourceType = calSourceType,
+                    sourceId = item.id.takeIf { it > 0L },
+                    sakinahSessionId = item.sakinahPresetId
+                )
+            )
+            val savedId = studyDao.upsertItem(item.copy(calendarEventId = calEventId))
+            val realId = if (item.id == 0L) savedId else item.id
+            // Keep canonical sourceId synced
+            calDao.getAllEventsOnce().firstOrNull { it.id == calEventId }?.let { ev ->
+                if (ev.sourceId != realId) calDao.updateEvent(ev.copy(sourceId = realId))
+            }
+            studyDao.clearLinksForItem(realId)
+            if (subjectIds.isNotEmpty()) {
+                studyDao.insertCrossRefs(subjectIds.distinct().map { StudySubjectCrossRef(realId, it) })
+            }
+            if (item.status == "COMPLETED") {
+                val mins = ((item.endEpochMillis - item.startEpochMillis) / 60_000L).toInt().coerceAtLeast(0)
+                studyDao.insertStatHistory(
+                    StudyStatHistoryEntity(
+                        itemType = item.itemType,
+                        titleSnapshot = item.title,
+                        durationMinutes = mins,
+                        status = item.status,
+                        scoreValue = item.scoreText.toDoubleOrNull()
+                    )
+                )
+            }
+            realId
+        }
+    }
+
+    suspend fun deleteStudyItem(item: StudyItemEntity, deleteStatsHistory: Boolean) {
+        db.withTransaction {
+            item.calendarEventId?.let { cid ->
+                calDao.getAllEventsOnce().firstOrNull { it.id == cid }?.let { calDao.deleteEvent(it) }
+            }
+            studyDao.clearLinksForItem(item.id)
+            if (deleteStatsHistory) {
+                studyDao.deleteStatHistoryMatching(item.title, item.itemType)
+            }
+            studyDao.deleteItem(item)
+        }
+    }
+
+    // ==================== TRAVEL & TRIPS ====================
+    suspend fun upsertTripWithCalendar(trip: TripEntity): Long {
+        return db.withTransaction {
+            val calId = calDao.upsertEvent(
+                CalendarEventEntity(
+                    id = trip.calendarEventId ?: 0L,
+                    title = "رحلة: ${trip.title}",
+                    description = trip.notes,
+                    location = trip.destination,
+                    startEpochMillis = trip.startEpochMillis,
+                    endEpochMillis = trip.endEpochMillis.coerceAtLeast(trip.startEpochMillis + 3_600_000L),
+                    isTimeBlock = false,
+                    effectiveColorKey = "PETROL_BLUE",
+                    sourceType = "TRIP",
+                    sourceId = trip.id.takeIf { it > 0L }
+                )
+            )
+            val savedId = travelDao.upsertTrip(trip.copy(calendarEventId = calId))
+            val realId = if (trip.id == 0L) savedId else trip.id
+            calDao.getAllEventsOnce().firstOrNull { it.id == calId }?.let { ev ->
+                if (ev.sourceId != realId) calDao.updateEvent(ev.copy(sourceId = realId))
+            }
+            realId
+        }
+    }
+
+    suspend fun deleteTrip(trip: TripEntity, deleteLinkedTasks: Boolean, softTrash: Boolean = true) {
+        db.withTransaction {
+            if (softTrash) {
+                travelDao.upsertTrip(trip.copy(trashDeletedAtMillis = System.currentTimeMillis()))
+            } else {
+                trip.calendarEventId?.let { cid ->
+                    calDao.getAllEventsOnce().firstOrNull { it.id == cid }?.let { calDao.deleteEvent(it) }
+                }
+                travelDao.deleteTrip(trip)
+            }
+            if (deleteLinkedTasks) {
+                val now = System.currentTimeMillis()
+                db.openHelper.writableDatabase.execSQL(
+                    "UPDATE tasks SET trashDeletedAtMillis = ? WHERE linkedTripId = ?",
+                    arrayOf(now, trip.id)
+                )
+            }
+        }
+    }
+
+    suspend fun restoreTrip(trip: TripEntity, restoreLinkedTasks: Boolean) {
+        db.withTransaction {
+            travelDao.upsertTrip(trip.copy(trashDeletedAtMillis = null))
+            if (restoreLinkedTasks) {
+                db.openHelper.writableDatabase.execSQL(
+                    "UPDATE tasks SET trashDeletedAtMillis = NULL WHERE linkedTripId = ?",
+                    arrayOf(trip.id)
+                )
+            }
+        }
+    }
+
+    suspend fun upsertTripStop(stop: TripStopEntity) = travelDao.upsertStop(stop)
+    suspend fun deleteTripStop(stop: TripStopEntity) = travelDao.deleteStop(stop)
+    suspend fun upsertTripBooking(b: TripBookingEntity) = travelDao.upsertBooking(b)
+    suspend fun deleteTripBooking(b: TripBookingEntity) = travelDao.deleteBooking(b)
+    suspend fun upsertTripTraveler(t: TripTravelerEntity) = travelDao.upsertTraveler(t)
+    suspend fun deleteTripTraveler(t: TripTravelerEntity) = travelDao.deleteTraveler(t)
+    suspend fun upsertTripAttachment(a: TripAttachmentEntity) = travelDao.upsertAttachment(a)
+    suspend fun deleteTripAttachment(a: TripAttachmentEntity) = travelDao.deleteAttachment(a)
+    suspend fun upsertTripReminder(r: TripReminderEntity) = travelDao.upsertReminder(r)
+    suspend fun deleteTripReminder(r: TripReminderEntity) = travelDao.deleteReminder(r)
+
+    // ==================== NOTES EXTENSIONS ====================
+    suspend fun upsertNoteFolder(f: NoteFolderEntity) = notesExtDao.upsertFolder(f)
+    suspend fun deleteNoteFolder(folder: NoteFolderEntity, trashNotesInside: Boolean) {
+        db.withTransaction {
+            val noteIds = notesExtDao.getNoteIdsInFolder(folder.id)
+            notesExtDao.clearRefsForFolder(folder.id)
+            if (trashNotesInside && noteIds.isNotEmpty()) {
+                notesExtDao.moveNotesToTrash(noteIds, System.currentTimeMillis())
+            }
+            notesExtDao.deleteFolder(folder)
+        }
+    }
+    suspend fun toggleNoteFolder(noteId: Long, folderId: Long, add: Boolean) {
+        if (add) notesExtDao.insertFolderRef(NoteFolderCrossRef(noteId, folderId))
+        else notesExtDao.removeFolderRef(noteId, folderId)
+    }
+    suspend fun upsertNoteLabel(l: NoteLabelEntity) = notesExtDao.upsertLabel(l)
+    suspend fun deleteNoteLabel(l: NoteLabelEntity) = notesExtDao.deleteLabel(l)
+    suspend fun toggleNoteLabel(noteId: Long, labelId: Long, add: Boolean) {
+        if (add) notesExtDao.insertLabelRef(NoteLabelCrossRef(noteId, labelId))
+        else notesExtDao.removeLabelRef(noteId, labelId)
+    }
+    suspend fun upsertNoteAttachment(a: NoteAttachmentEntity) = notesExtDao.upsertAttachment(a)
+    suspend fun deleteNoteAttachment(a: NoteAttachmentEntity) = notesExtDao.deleteAttachment(a)
+    suspend fun trashNotes(ids: List<Long>) { if (ids.isNotEmpty()) notesExtDao.moveNotesToTrash(ids, System.currentTimeMillis()) }
+    suspend fun restoreNotes(ids: List<Long>) { if (ids.isNotEmpty()) notesExtDao.restoreNotesFromTrash(ids) }
+
+    // ==================== TASKS EXTENSIONS (3-OPTION PARENT DELETE) ====================
+    suspend fun upsertTaskFolder(f: TaskFolderEntity) = tasksExtDao.upsertFolder(f)
+    suspend fun upsertTaskCategory(c: TaskCategoryEntity) = tasksExtDao.upsertCategory(c)
+    suspend fun upsertTaskProject(p: TaskProjectEntity) = tasksExtDao.upsertProject(p)
+    suspend fun logTaskHistory(taskId: Long, title: String, action: String, details: String = "") {
+        tasksExtDao.insertHistory(TaskHistoryEntity(taskId = taskId, titleSnapshot = title, action = action, details = details))
+    }
+
+    /**
+     * Delete parent task with the 3 approved user choices:
+     * - "PROMOTE": move children up 1 level to parent's parentTaskId
+     * - "INDEPENDENT": detach children (parentTaskId = null)
+     * - "DELETE_ALL": recursively move/delete descendants
+     */
+    suspend fun deleteParentTask(task: TaskEntity, policy: String, softTrash: Boolean = true) {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            when (policy) {
+                "PROMOTE" -> tasksExtDao.reparentChildren(task.id, task.parentTaskId)
+                "INDEPENDENT" -> tasksExtDao.reparentChildren(task.id, null)
+                "DELETE_ALL" -> {
+                    val queue = ArrayDeque<Long>()
+                    queue.addAll(tasksExtDao.getChildrenOnce(task.id).map { it.id })
+                    while (queue.isNotEmpty()) {
+                        val cid = queue.removeFirst()
+                        queue.addAll(tasksExtDao.getChildrenOnce(cid).map { it.id })
+                        if (softTrash) tasksExtDao.trashTask(cid, now)
+                        else tasksExtDao.getTaskByIdOnce(cid)?.let { calDao.deleteTask(it) }
+                    }
+                }
+            }
+            if (softTrash) tasksExtDao.trashTask(task.id, now) else calDao.deleteTask(task)
+        }
+    }
+
+    suspend fun restoreTask(task: TaskEntity) = tasksExtDao.restoreTask(task.id)
+
+    // ==================== SAKINAH ====================
+    suspend fun upsertSakinahAppEntry(item: SakinahAppListEntity) = sakinahDao.upsertAppListEntry(item)
+    suspend fun deleteSakinahAppEntry(item: SakinahAppListEntity) = sakinahDao.deleteAppListEntry(item)
+    suspend fun upsertSakinahPreset(preset: SakinahPresetEntity) = sakinahDao.upsertPreset(preset)
+    suspend fun deleteSakinahPreset(preset: SakinahPresetEntity) = sakinahDao.deletePreset(preset)
+    suspend fun upsertSakinahSchedule(sched: SakinahScheduleEntity) = sakinahDao.upsertSchedule(sched)
+    suspend fun deleteSakinahSchedule(sched: SakinahScheduleEntity) = sakinahDao.deleteSchedule(sched)
+    suspend fun startSakinahSession(session: SakinahActiveSessionEntity): Long = sakinahDao.upsertSession(session)
+    suspend fun stopSakinahSession(id: Long, reason: String) = sakinahDao.finishSession(id, reason, System.currentTimeMillis())
+    suspend fun upsertSakinahGeofence(g: SakinahGeofenceEntity) = sakinahDao.upsertGeofence(g)
+    suspend fun deleteSakinahGeofence(g: SakinahGeofenceEntity) = sakinahDao.deleteGeofence(g)
+    suspend fun logGeofenceEvent(gId: Long, name: String, type: String, details: String = "") {
+        sakinahDao.insertGeofenceLog(SakinahGeofenceLogEntity(geofenceId = gId, geofenceName = name, eventType = type, details = details))
+    }
+    suspend fun upsertDailyLimit(limit: SakinahDailyLimitEntity) = sakinahDao.upsertDailyLimit(limit)
+    suspend fun deleteDailyLimit(limit: SakinahDailyLimitEntity) = sakinahDao.deleteDailyLimit(limit)
+
+    // ==================== NOTIFICATION GROUPS & BACKUPS ====================
+    suspend fun upsertNotificationGroup(group: NotificationGroupEntity) = sysDao.upsertNotificationGroup(group)
+    suspend fun recordBackupMetadata(meta: BackupMetadataEntity) = sysDao.insertBackup(meta)
+
+    // ==================== 3-LEVEL RESET (ALWAYS PRESERVES EXTERNAL BACKUPS) ====================
+    suspend fun resetSettingsOnlyKeepingData() {
+        db.withTransaction {
+            val cur = settingsDao.getSettingsOnce() ?: AppSettingsEntity()
+            settingsDao.upsertSettings(
+                AppSettingsEntity(
+                    onboardingCompleted = cur.onboardingCompleted,
+                    onboardingStep = cur.onboardingStep,
+                    cityNameAr = cur.cityNameAr,
+                    cityNameEn = cur.cityNameEn,
+                    countryNameAr = cur.countryNameAr,
+                    countryNameEn = cur.countryNameEn,
+                    adminRegion = cur.adminRegion,
+                    geoNameId = cur.geoNameId,
+                    latitude = cur.latitude,
+                    longitude = cur.longitude,
+                    locationSelected = cur.locationSelected,
+                    timeZoneId = cur.timeZoneId
+                )
+            )
+        }
+    }
+
+    suspend fun fullResetPreservingGeoNamesAndExternalBackups() {
+        db.withTransaction {
+            val tables = listOf(
+                "calendar_events", "time_block_categories", "tasks", "task_folders",
+                "task_categories", "task_category_cross_ref", "task_projects", "task_history",
+                "notes", "note_folders", "note_folder_cross_ref", "note_labels", "note_label_cross_ref", "note_attachments",
+                "occasions", "medication_people", "medications", "medication_doses",
+                "financial_obligations", "financial_installments", "financial_payments",
+                "study_events", "study_subjects", "study_items", "study_subject_cross_ref", "study_stat_history",
+                "trips", "trip_stops", "trip_bookings", "trip_travelers", "trip_attachments", "trip_reminders",
+                "sakinah_app_lists", "sakinah_presets", "sakinah_schedules", "sakinah_active_sessions",
+                "sakinah_geofences", "sakinah_geofence_logs", "sakinah_daily_limits",
+                "tasbeeh_items", "dhikr_items", "notification_groups"
+            )
+            val sdb = db.openHelper.writableDatabase
+            tables.forEach { sdb.execSQL("DELETE FROM $it") }
+            settingsDao.upsertSettings(AppSettingsEntity())
+        }
+    }
+
+    companion object {
+        /** Detects overlap between two weekly minute-of-day Sakinah schedules. */
+        fun schedulesOverlap(a: SakinahScheduleEntity, b: SakinahScheduleEntity): Boolean {
+            if (a.id == b.id && a.id != 0L) return false
+            if (a.isPaused || b.isPaused) return false
+            val daysA = a.weekdaysCsv.split(',').filter { it.isNotBlank() }.toSet()
+            val daysB = b.weekdaysCsv.split(',').filter { it.isNotBlank() }.toSet()
+            if (daysA.intersect(daysB).isEmpty()) return false
+            return a.startMinutesOfDay < b.endMinutesOfDay && b.startMinutesOfDay < a.endMinutesOfDay
+        }
+
+        /** Next 00:00 midnight timestamp in the app's configured timezone. */
+        fun nextMidnightMillis(nowMillis: Long, timeZoneId: String): Long {
+            val c = Calendar.getInstance(TimeZone.getTimeZone(timeZoneId)).apply {
+                timeInMillis = nowMillis
+                add(Calendar.DAY_OF_MONTH, 1)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            return c.timeInMillis
+        }
+    }
+}

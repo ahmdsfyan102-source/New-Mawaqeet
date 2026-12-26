@@ -1,0 +1,372 @@
+package com.example.ui
+
+import android.app.Application
+import android.content.Intent
+import android.provider.Settings
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.MawaqeetApp
+import com.example.data.local.*
+import com.example.platform.FloatingDhikrService
+import com.example.platform.MawaqeetPrayerWidget
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as MawaqeetApp
+    val repository: MawaqeetRepository = app.container.repository
+    val extRepository: MawaqeetExtendedRepository = app.container.extendedRepository
+    val scheduler = app.container.reminderScheduler
+
+    private val _isLoaded = MutableStateFlow(false)
+    val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
+
+    private val _nowMillis = MutableStateFlow(System.currentTimeMillis())
+    val nowMillis: StateFlow<Long> = _nowMillis.asStateFlow()
+
+    val isImportingGeoNames: StateFlow<Boolean> = GeoNamesImporter.isImporting
+    val geoImportedCount: StateFlow<Int> = GeoNamesImporter.importedCount
+
+    val settings: StateFlow<AppSettingsEntity> = repository.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettingsEntity())
+
+    val prayerConfigs: StateFlow<List<PrayerConfigEntity>> = repository.prayerConfigsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val sunnahProgress: StateFlow<SunnahRawatibProgressEntity> = repository.sunnahProgressFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SunnahRawatibProgressEntity())
+
+    val allDhikrs: StateFlow<List<DhikrItemEntity>> = repository.allDhikrsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val tasbeehList: StateFlow<List<TasbeehEntity>> = repository.tasbeehListFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val timeBlockCategories: StateFlow<List<TimeBlockCategoryEntity>> = repository.timeBlockCategoriesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val calendarEvents: StateFlow<List<CalendarEventEntity>> = repository.calendarEventsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val tasks: StateFlow<List<TaskEntity>> = repository.tasksFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val notes: StateFlow<List<NoteEntity>> = repository.notesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val occasions: StateFlow<List<OccasionEntity>> = repository.occasionsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val medicationPeople: StateFlow<List<MedicationPersonEntity>> = repository.medicationPeopleFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val medications: StateFlow<List<MedicationEntity>> = repository.medicationsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val doseLogs: StateFlow<List<MedicationDoseLogEntity>> = repository.doseLogsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val obligations: StateFlow<List<FinancialObligationEntity>> = repository.obligationsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allInstallments: StateFlow<List<FinancialInstallmentEntity>> = repository.allInstallmentsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val distinctParties: StateFlow<List<String>> = repository.distinctPartiesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Extended Study
+    val studySubjects: StateFlow<List<StudySubjectEntity>> = extRepository.studySubjectsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val studyItems: StateFlow<List<StudyItemEntity>> = extRepository.studyItemsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val studyCrossRefs: StateFlow<List<StudySubjectCrossRef>> = extRepository.studyCrossRefsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val studyStatHistory: StateFlow<List<StudyStatHistoryEntity>> = extRepository.studyStatHistoryFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Extended Travel
+    val trips: StateFlow<List<TripEntity>> = extRepository.tripsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val trashedTrips: StateFlow<List<TripEntity>> = extRepository.trashedTripsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val tripStops: StateFlow<List<TripStopEntity>> = extRepository.tripStopsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val tripBookings: StateFlow<List<TripBookingEntity>> = extRepository.tripBookingsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val tripTravelers: StateFlow<List<TripTravelerEntity>> = extRepository.tripTravelersFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val tripAttachments: StateFlow<List<TripAttachmentEntity>> = extRepository.tripAttachmentsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val tripReminders: StateFlow<List<TripReminderEntity>> = extRepository.tripRemindersFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Extended Notes
+    val noteFolders: StateFlow<List<NoteFolderEntity>> = extRepository.noteFoldersFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val noteFolderRefs: StateFlow<List<NoteFolderCrossRef>> = extRepository.noteFolderRefsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val noteLabels: StateFlow<List<NoteLabelEntity>> = extRepository.noteLabelsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val noteLabelRefs: StateFlow<List<NoteLabelCrossRef>> = extRepository.noteLabelRefsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val noteAttachments: StateFlow<List<NoteAttachmentEntity>> = extRepository.noteAttachmentsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Extended Tasks
+    val taskFolders: StateFlow<List<TaskFolderEntity>> = extRepository.taskFoldersFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val taskCategories: StateFlow<List<TaskCategoryEntity>> = extRepository.taskCategoriesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val taskProjects: StateFlow<List<TaskProjectEntity>> = extRepository.taskProjectsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val taskHistory: StateFlow<List<TaskHistoryEntity>> = extRepository.taskHistoryFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Extended Sakinah
+    val sakinahAppLists: StateFlow<List<SakinahAppListEntity>> = extRepository.sakinahAppListsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val sakinahPresets: StateFlow<List<SakinahPresetEntity>> = extRepository.sakinahPresetsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val sakinahSchedules: StateFlow<List<SakinahScheduleEntity>> = extRepository.sakinahSchedulesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val sakinahSessions: StateFlow<List<SakinahActiveSessionEntity>> = extRepository.sakinahSessionsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val sakinahGeofences: StateFlow<List<SakinahGeofenceEntity>> = extRepository.sakinahGeofencesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val sakinahGeofenceLogs: StateFlow<List<SakinahGeofenceLogEntity>> = extRepository.sakinahGeofenceLogsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val sakinahDailyLimits: StateFlow<List<SakinahDailyLimitEntity>> = extRepository.sakinahDailyLimitsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // System Meta
+    val notificationGroups: StateFlow<List<NotificationGroupEntity>> = extRepository.notificationGroupsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val backupHistory: StateFlow<List<BackupMetadataEntity>> = extRepository.backupsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    init {
+        viewModelScope.launch {
+            repository.ensureInitialized()
+            extRepository.ensureDefaults()
+            val s = repository.getSettingsOnce()
+            repository.checkSunnahDayRollover(s.timeZoneId)
+            _isLoaded.value = true
+            reschedulePrayers()
+        }
+        viewModelScope.launch {
+            while (true) {
+                _nowMillis.value = System.currentTimeMillis()
+                delay(1000L)
+            }
+        }
+    }
+
+    // GeoNames offline async search
+    suspend fun searchGeoPlaces(query: String, limit: Int = 50): List<GeoPlaceEntity> =
+        withContext(Dispatchers.IO) { extRepository.searchGeoPlaces(query, limit) }
+
+    suspend fun findNearestGeoPlace(lat: Double, lon: Double): GeoPlaceEntity? =
+        withContext(Dispatchers.IO) { extRepository.findNearestGeoPlace(lat, lon) }
+
+    fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) {
+        viewModelScope.launch {
+            repository.updateSettings(transform)
+            reschedulePrayers()
+            MawaqeetPrayerWidget.requestRefresh(app)
+        }
+    }
+
+    /** Font changes now apply IMMEDIATELY without restarting the app (Prompt 2 override). */
+    fun selectFontImmediate(fontKey: String) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(fontKey = fontKey) }
+        }
+    }
+
+    fun completeOnboarding() {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(onboardingCompleted = true, onboardingStep = 4) }
+            reschedulePrayers()
+            MawaqeetPrayerWidget.requestRefresh(app)
+        }
+    }
+
+    fun savePrayerConfig(config: PrayerConfigEntity) {
+        viewModelScope.launch {
+            repository.upsertPrayerConfig(config)
+            reschedulePrayers()
+            MawaqeetPrayerWidget.requestRefresh(app)
+        }
+    }
+
+    private fun reschedulePrayers() {
+        viewModelScope.launch {
+            val s = repository.getSettingsOnce()
+            val cfgs = repository.getAllPrayerConfigsOnce()
+            scheduler.schedulePrayerReminders(s, cfgs)
+        }
+    }
+
+    fun tapSunnahCell(cellKey: String) = viewModelScope.launch {
+        repository.tapSunnahCell(cellKey, settings.value.timeZoneId)
+    }
+
+    fun toggleFloatingDhikrService(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(overlayEnabled = enabled) }
+            val intent = Intent(app, FloatingDhikrService::class.java)
+            if (enabled && Settings.canDrawOverlays(app)) {
+                runCatching {
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                        app.startForegroundService(intent)
+                    } else app.startService(intent)
+                }
+            } else {
+                runCatching { app.stopService(intent) }
+            }
+        }
+    }
+
+    // Dhikr & Tasbeeh
+    fun decrementDhikr(item: DhikrItemEntity) = viewModelScope.launch { repository.decrementDhikr(item) }
+    fun upsertDhikr(item: DhikrItemEntity) = viewModelScope.launch { repository.upsertDhikr(item) }
+    fun updateDhikr(item: DhikrItemEntity) = viewModelScope.launch { repository.updateDhikr(item) }
+    fun upsertTasbeeh(item: TasbeehEntity) = viewModelScope.launch { repository.upsertTasbeeh(item) }
+    fun deleteTasbeeh(item: TasbeehEntity) = viewModelScope.launch { repository.deleteTasbeeh(item) }
+    fun incrementTasbeeh(id: Long, delta: Int) = viewModelScope.launch { repository.incrementTasbeeh(id, delta) }
+    fun resetTasbeehRound(id: Long) = viewModelScope.launch { repository.resetTasbeehRound(id) }
+    fun resetTasbeehAll(id: Long) = viewModelScope.launch { repository.resetTasbeehAll(id) }
+    fun applyTasbeehGroup(ids: List<Long>, sound: Boolean, haptic: Boolean, target: Int) =
+        viewModelScope.launch { repository.applyTasbeehGroupSettings(ids, sound, haptic, target) }
+
+    // Calendar & Time Blocks
+    fun upsertCategory(cat: TimeBlockCategoryEntity) = viewModelScope.launch { repository.upsertCategory(cat) }
+    fun deleteCategory(cat: TimeBlockCategoryEntity) = viewModelScope.launch { repository.deleteCategory(cat) }
+    fun changeBlockColorSingle(event: CalendarEventEntity, colorKey: String) =
+        viewModelScope.launch { repository.changeBlockColorSingle(event, colorKey) }
+    fun changeCategoryAndAllBlocksColor(categoryId: Long, colorKey: String) =
+        viewModelScope.launch { repository.changeCategoryAndAllBlocksColor(categoryId, colorKey) }
+    fun upsertEvent(event: CalendarEventEntity) = viewModelScope.launch {
+        val id = repository.upsertEvent(event)
+        if (event.reminderEnabled) {
+            val trigger = event.startEpochMillis - event.reminderMinutesBefore * 60_000L
+            scheduler.scheduleSingleReminder(
+                requestCode = 40000 + id.toInt(),
+                triggerMillis = trigger,
+                section = "APPOINTMENT",
+                title = event.title,
+                subtitle = event.location.ifBlank { "موعد مسجل" },
+                alertMode = event.alertMode,
+                shakeEnabled = event.shakeToDismiss,
+                autoVibrate = event.autoVibrate,
+                snoozeAllowed = true
+            )
+        }
+    }
+    fun deleteEvent(event: CalendarEventEntity) = viewModelScope.launch {
+        repository.deleteEvent(event)
+        scheduler.cancelAlarm(40000 + event.id.toInt())
+    }
+    fun deleteFutureOccurrences(seriesId: String, fromMillis: Long) =
+        viewModelScope.launch { repository.deleteFutureOccurrences(seriesId, fromMillis) }
+    fun updateWholeSeries(event: CalendarEventEntity) =
+        viewModelScope.launch { repository.updateWholeSeries(event) }
+
+    // Occasions, Medications, Financial
+    fun upsertOccasion(item: OccasionEntity) = viewModelScope.launch { repository.upsertOccasion(item) }
+    fun deleteOccasion(item: OccasionEntity) = viewModelScope.launch { repository.deleteOccasion(item) }
+    fun upsertPerson(person: MedicationPersonEntity) = viewModelScope.launch { repository.upsertPerson(person) }
+    fun upsertMedication(med: MedicationEntity) = viewModelScope.launch { repository.upsertMedication(med) }
+    fun deleteMedication(med: MedicationEntity) = viewModelScope.launch { repository.deleteMedication(med) }
+    fun recordDoseAction(log: MedicationDoseLogEntity, status: String) =
+        viewModelScope.launch { repository.recordDoseAction(log, status) }
+    fun saveObligation(ob: FinancialObligationEntity, installments: List<FinancialInstallmentEntity>) =
+        viewModelScope.launch { repository.saveObligationWithInstallments(ob, installments) }
+    fun recordPayment(obligationId: Long, amount: Double, method: String, notes: String) =
+        viewModelScope.launch { repository.recordPartialPayment(obligationId, amount, method, notes) }
+    fun deleteObligation(ob: FinancialObligationEntity) = viewModelScope.launch { repository.deleteObligation(ob) }
+
+    // Study
+    fun upsertStudySubject(s: StudySubjectEntity) = viewModelScope.launch { extRepository.upsertSubject(s) }
+    fun deleteStudySubject(s: StudySubjectEntity, deleteLinked: Boolean) =
+        viewModelScope.launch { extRepository.deleteSubject(s, deleteLinked) }
+    fun upsertStudyItem(item: StudyItemEntity, subjectIds: List<Long>) =
+        viewModelScope.launch { extRepository.upsertStudyItemWithCalendar(item, subjectIds) }
+    fun deleteStudyItem(item: StudyItemEntity, deleteStats: Boolean) =
+        viewModelScope.launch { extRepository.deleteStudyItem(item, deleteStats) }
+
+    // Travel
+    fun upsertTrip(t: TripEntity) = viewModelScope.launch { extRepository.upsertTripWithCalendar(t) }
+    fun deleteTrip(t: TripEntity, deleteLinkedTasks: Boolean, softTrash: Boolean = true) =
+        viewModelScope.launch { extRepository.deleteTrip(t, deleteLinkedTasks, softTrash) }
+    fun restoreTrip(t: TripEntity, restoreLinkedTasks: Boolean) =
+        viewModelScope.launch { extRepository.restoreTrip(t, restoreLinkedTasks) }
+    fun upsertTripStop(s: TripStopEntity) = viewModelScope.launch { extRepository.upsertTripStop(s) }
+    fun deleteTripStop(s: TripStopEntity) = viewModelScope.launch { extRepository.deleteTripStop(s) }
+    fun upsertTripBooking(b: TripBookingEntity) = viewModelScope.launch { extRepository.upsertTripBooking(b) }
+    fun deleteTripBooking(b: TripBookingEntity) = viewModelScope.launch { extRepository.deleteTripBooking(b) }
+    fun upsertTripTraveler(t: TripTravelerEntity) = viewModelScope.launch { extRepository.upsertTripTraveler(t) }
+    fun deleteTripTraveler(t: TripTravelerEntity) = viewModelScope.launch { extRepository.deleteTripTraveler(t) }
+    fun upsertTripAttachment(a: TripAttachmentEntity) = viewModelScope.launch { extRepository.upsertTripAttachment(a) }
+    fun deleteTripAttachment(a: TripAttachmentEntity) = viewModelScope.launch { extRepository.deleteTripAttachment(a) }
+    fun upsertTripReminder(r: TripReminderEntity) = viewModelScope.launch { extRepository.upsertTripReminder(r) }
+    fun deleteTripReminder(r: TripReminderEntity) = viewModelScope.launch { extRepository.deleteTripReminder(r) }
+
+    // Notes
+    fun upsertNote(note: NoteEntity) = viewModelScope.launch { repository.upsertNote(note) }
+    fun deleteNotePermanent(note: NoteEntity) = viewModelScope.launch { repository.deleteNote(note) }
+    fun trashNotes(ids: List<Long>) = viewModelScope.launch { extRepository.trashNotes(ids) }
+    fun restoreNotes(ids: List<Long>) = viewModelScope.launch { extRepository.restoreNotes(ids) }
+    fun upsertNoteFolder(f: NoteFolderEntity) = viewModelScope.launch { extRepository.upsertNoteFolder(f) }
+    fun deleteNoteFolder(f: NoteFolderEntity, trashNotes: Boolean) =
+        viewModelScope.launch { extRepository.deleteNoteFolder(f, trashNotes) }
+    fun toggleNoteFolder(noteId: Long, folderId: Long, add: Boolean) =
+        viewModelScope.launch { extRepository.toggleNoteFolder(noteId, folderId, add) }
+    fun upsertNoteLabel(l: NoteLabelEntity) = viewModelScope.launch { extRepository.upsertNoteLabel(l) }
+    fun deleteNoteLabel(l: NoteLabelEntity) = viewModelScope.launch { extRepository.deleteNoteLabel(l) }
+    fun toggleNoteLabel(noteId: Long, labelId: Long, add: Boolean) =
+        viewModelScope.launch { extRepository.toggleNoteLabel(noteId, labelId, add) }
+    fun upsertNoteAttachment(a: NoteAttachmentEntity) = viewModelScope.launch { extRepository.upsertNoteAttachment(a) }
+    fun deleteNoteAttachment(a: NoteAttachmentEntity) = viewModelScope.launch { extRepository.deleteNoteAttachment(a) }
+
+    // Tasks
+    fun upsertTask(task: TaskEntity) = viewModelScope.launch {
+        val id = repository.upsertTask(task)
+        if (task.isCompleted) extRepository.logTaskHistory(if (task.id == 0L) id else task.id, task.title, "COMPLETED")
+    }
+    fun deleteTaskPermanent(task: TaskEntity) = viewModelScope.launch { repository.deleteTask(task) }
+    fun deleteParentTask(task: TaskEntity, policy: String, softTrash: Boolean = true) =
+        viewModelScope.launch { extRepository.deleteParentTask(task, policy, softTrash) }
+    fun restoreTask(task: TaskEntity) = viewModelScope.launch { extRepository.restoreTask(task) }
+    fun upsertTaskFolder(f: TaskFolderEntity) = viewModelScope.launch { extRepository.upsertTaskFolder(f) }
+    fun upsertTaskCategory(c: TaskCategoryEntity) = viewModelScope.launch { extRepository.upsertTaskCategory(c) }
+    fun upsertTaskProject(p: TaskProjectEntity) = viewModelScope.launch { extRepository.upsertTaskProject(p) }
+
+    // Sakinah
+    fun upsertSakinahAppEntry(e: SakinahAppListEntity) = viewModelScope.launch { extRepository.upsertSakinahAppEntry(e) }
+    fun deleteSakinahAppEntry(e: SakinahAppListEntity) = viewModelScope.launch { extRepository.deleteSakinahAppEntry(e) }
+    fun upsertSakinahPreset(p: SakinahPresetEntity) = viewModelScope.launch { extRepository.upsertSakinahPreset(p) }
+    fun deleteSakinahPreset(p: SakinahPresetEntity) = viewModelScope.launch { extRepository.deleteSakinahPreset(p) }
+    fun upsertSakinahSchedule(s: SakinahScheduleEntity) = viewModelScope.launch { extRepository.upsertSakinahSchedule(s) }
+    fun deleteSakinahSchedule(s: SakinahScheduleEntity) = viewModelScope.launch { extRepository.deleteSakinahSchedule(s) }
+    fun startSakinahSession(s: SakinahActiveSessionEntity) = viewModelScope.launch { extRepository.startSakinahSession(s) }
+    fun stopSakinahSession(id: Long, reason: String) = viewModelScope.launch { extRepository.stopSakinahSession(id, reason) }
+    fun upsertSakinahGeofence(g: SakinahGeofenceEntity) = viewModelScope.launch { extRepository.upsertSakinahGeofence(g) }
+    fun deleteSakinahGeofence(g: SakinahGeofenceEntity) = viewModelScope.launch { extRepository.deleteSakinahGeofence(g) }
+    fun upsertDailyLimit(l: SakinahDailyLimitEntity) = viewModelScope.launch { extRepository.upsertDailyLimit(l) }
+    fun deleteDailyLimit(l: SakinahDailyLimitEntity) = viewModelScope.launch { extRepository.deleteDailyLimit(l) }
+
+    // System Meta & Reset
+    fun upsertNotificationGroup(g: NotificationGroupEntity) = viewModelScope.launch { extRepository.upsertNotificationGroup(g) }
+    fun recordBackupMetadata(m: BackupMetadataEntity) = viewModelScope.launch { extRepository.recordBackupMetadata(m) }
+    fun resetSettingsOnly() = viewModelScope.launch { extRepository.resetSettingsOnlyKeepingData() }
+    fun fullResetPreservingBackups() = viewModelScope.launch {
+        extRepository.fullResetPreservingGeoNamesAndExternalBackups()
+        repository.ensureInitialized()
+        extRepository.ensureDefaults()
+    }
+}

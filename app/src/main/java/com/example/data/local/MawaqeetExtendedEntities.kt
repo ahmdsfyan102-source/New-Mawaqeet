@@ -1,0 +1,389 @@
+package com.example.data.local
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+// ==================== GEONAMES OFFLINE WORLDWIDE DATABASE ====================
+
+@Entity(
+    tableName = "geonames_places",
+    indices = [
+        Index("name"),
+        Index("asciiName"),
+        Index("countryIso"),
+        Index("population")
+    ]
+)
+data class GeoPlaceEntity(
+    @PrimaryKey val geoNameId: Long,
+    val name: String,
+    val asciiName: String,
+    val countryName: String,
+    val countryIso: String,
+    val admin1: String,
+    val admin2: String,
+    val latitude: Double,
+    val longitude: Double,
+    val featureClass: String,
+    val featureCode: String,
+    val population: Long,
+    val timeZoneId: String,
+    val alternateNames: String = ""
+) {
+    fun displayLabel(): String {
+        val region = admin1.takeIf { it.isNotBlank() && it != name }
+        return listOfNotNull(name, region, countryName).joinToString(" — ")
+    }
+}
+
+// ==================== STUDY (6 SUBSECTIONS — NO TIMETABLE, NO ATTACHMENTS) ====================
+
+@Entity(tableName = "study_subjects")
+data class StudySubjectEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val colorKey: String = "EMERALD",
+    val iconKey: String = "BOOK",
+    val emoji: String = "",
+    val notes: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "study_items",
+    indices = [Index("itemType"), Index("startEpochMillis"), Index("calendarEventId")]
+)
+data class StudyItemEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val itemType: String, // LESSON | EXAM | ASSIGNMENT | SESSION | PROJECT
+    val title: String,
+    val description: String = "",
+    val location: String = "",
+    val startEpochMillis: Long,
+    val endEpochMillis: Long,
+    val status: String = "UPCOMING", // UPCOMING | IN_PROGRESS | COMPLETED | CANCELLED
+    val scoreText: String = "",
+    val maxScoreText: String = "",
+    val colorKey: String = "ROYAL_BLUE",
+    val calendarEventId: Long? = null,
+    val sakinahPresetId: Long? = null,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "study_subject_cross_ref",
+    primaryKeys = ["studyItemId", "subjectId"],
+    indices = [Index("subjectId")]
+)
+data class StudySubjectCrossRef(
+    val studyItemId: Long,
+    val subjectId: Long
+)
+
+@Entity(tableName = "study_stat_history", indices = [Index("itemType"), Index("recordedAtMillis")])
+data class StudyStatHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val itemType: String, // LESSON | EXAM | ASSIGNMENT | SESSION | PROJECT
+    val titleSnapshot: String,
+    val subjectNamesSnapshot: String = "",
+    val durationMinutes: Int = 0,
+    val status: String = "COMPLETED",
+    val scoreValue: Double? = null,
+    val recordedAtMillis: Long = System.currentTimeMillis()
+)
+
+// ==================== TRAVEL & TRIPS ====================
+
+@Entity(tableName = "trips", indices = [Index("startEpochMillis"), Index("trashDeletedAtMillis")])
+data class TripEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val tripType: String = "PLANE", // PLANE | TRAIN | BUS | CAR | ENTERTAINMENT | DAY_TRIP | LOCAL | LONG_DISTANCE | ACCOMMODATION
+    val origin: String = "",
+    val destination: String = "",
+    val startEpochMillis: Long,
+    val endEpochMillis: Long,
+    val notes: String = "",
+    val budgetTickets: Double = 0.0,
+    val budgetAccommodation: Double = 0.0,
+    val budgetTransport: Double = 0.0,
+    val budgetOther: Double = 0.0,
+    val currencyCode: String = "SAR",
+    val calendarEventId: Long? = null,
+    val isArchived: Boolean = false,
+    val trashDeletedAtMillis: Long? = null,
+    val createdAtMillis: Long = System.currentTimeMillis()
+) {
+    val totalBudget: Double get() = budgetTickets + budgetAccommodation + budgetTransport + budgetOther
+}
+
+@Entity(tableName = "trip_stops", indices = [Index("tripId")])
+data class TripStopEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val tripId: Long,
+    val name: String,
+    val arrivalEpochMillis: Long,
+    val departureEpochMillis: Long,
+    val locationNotes: String = "",
+    val sortOrder: Int = 0,
+    val calendarEventId: Long? = null
+)
+
+@Entity(tableName = "trip_bookings", indices = [Index("tripId")])
+data class TripBookingEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val tripId: Long,
+    val bookingType: String = "FLIGHT", // FLIGHT | HOTEL | TRAIN | CAR | TICKET | OTHER
+    val providerName: String = "",
+    val referenceCode: String = "",
+    val details: String = "",
+    val cost: Double = 0.0
+)
+
+@Entity(tableName = "trip_travelers", indices = [Index("tripId")])
+data class TripTravelerEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val tripId: Long,
+    val fullName: String,
+    val roleOrNote: String = ""
+)
+
+@Entity(tableName = "trip_attachments", indices = [Index("tripId")])
+data class TripAttachmentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val tripId: Long,
+    val displayName: String,
+    val localPath: String,
+    val mimeType: String = "",
+    val sizeBytes: Long = 0L,
+    val addedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "trip_reminders", indices = [Index("tripId")])
+data class TripReminderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val tripId: Long,
+    val minutesBefore: Int,
+    val label: String = "",
+    val isEnabled: Boolean = true
+)
+
+// ==================== NOTES EXTENSIONS (NO NOTE REMINDERS, NO OCR/STT) ====================
+
+@Entity(tableName = "note_folders", indices = [Index("parentFolderId")])
+data class NoteFolderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val parentFolderId: Long? = null,
+    val colorKey: String = "ROYAL_BLUE",
+    val sortOrder: Int = 0
+)
+
+@Entity(
+    tableName = "note_folder_cross_ref",
+    primaryKeys = ["noteId", "folderId"],
+    indices = [Index("folderId")]
+)
+data class NoteFolderCrossRef(
+    val noteId: Long,
+    val folderId: Long
+)
+
+@Entity(tableName = "note_labels")
+data class NoteLabelEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val colorKey: String = "EMERALD"
+)
+
+@Entity(
+    tableName = "note_label_cross_ref",
+    primaryKeys = ["noteId", "labelId"],
+    indices = [Index("labelId")]
+)
+data class NoteLabelCrossRef(
+    val noteId: Long,
+    val labelId: Long
+)
+
+@Entity(tableName = "note_attachments", indices = [Index("noteId")])
+data class NoteAttachmentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val noteId: Long,
+    val attachmentType: String, // IMAGE | VIDEO | AUDIO | DOCUMENT
+    val displayName: String,
+    val localPath: String,
+    val mimeType: String = "",
+    val sizeBytes: Long = 0L,
+    val durationMs: Long = 0L,
+    val addedAtMillis: Long = System.currentTimeMillis()
+)
+
+// ==================== TASKS EXTENSIONS (NO ATTACHMENTS) ====================
+
+@Entity(tableName = "task_folders")
+data class TaskFolderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val colorKey: String = "ROYAL_BLUE"
+)
+
+@Entity(tableName = "task_categories")
+data class TaskCategoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val colorKey: String = "EMERALD"
+)
+
+@Entity(
+    tableName = "task_category_cross_ref",
+    primaryKeys = ["taskId", "categoryId"],
+    indices = [Index("categoryId")]
+)
+data class TaskCategoryCrossRef(
+    val taskId: Long,
+    val categoryId: Long
+)
+
+@Entity(tableName = "task_projects")
+data class TaskProjectEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val description: String = "",
+    val colorKey: String = "TURQUOISE"
+)
+
+@Entity(tableName = "task_history", indices = [Index("taskId"), Index("recordedAtMillis")])
+data class TaskHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val taskId: Long,
+    val titleSnapshot: String,
+    val action: String, // COMPLETED | POSTPONED | RESTORED | CANCELLED | STATUS_CHANGED
+    val details: String = "",
+    val recordedAtMillis: Long = System.currentTimeMillis()
+)
+
+// ==================== SAKINAH (FOCUS & DEVICE USAGE) ====================
+
+@Entity(tableName = "sakinah_app_lists", primaryKeys = ["packageName", "listScope"])
+data class SakinahAppListEntity(
+    val packageName: String,
+    val appLabel: String,
+    val listScope: String, // GENERAL_BLOCKED | GENERAL_ALLOWED | PRESET_<id>_BLOCK | PRESET_<id>_ALLOW | GEOFENCE_<id>_BLOCK
+    val isAllowed: Boolean = false
+)
+
+@Entity(tableName = "sakinah_presets")
+data class SakinahPresetEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val iconKey: String = "SELF_IMPROVEMENT",
+    val colorKey: String = "EMERALD",
+    val durationMinutes: Int = 30, // 0 = open-ended
+    val mode: String = "NORMAL", // NORMAL | STRICT
+    val customMessage: String = "وقتك أمانة — استمر في تركيزك",
+    val soundEnabled: Boolean = true,
+    val hapticEnabled: Boolean = true,
+    val blockedPackagesCsv: String = "",
+    val allowedPackagesCsv: String = "",
+    val sortOrder: Int = 0
+)
+
+@Entity(tableName = "sakinah_schedules")
+data class SakinahScheduleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val startMinutesOfDay: Int, // 0..1439
+    val endMinutesOfDay: Int,
+    val weekdaysCsv: String = "1,2,3,4,5,6,7", // java.time 1=Mon..7=Sun
+    val mode: String = "NORMAL", // NORMAL | STRICT
+    val presetId: Long? = null,
+    val isPaused: Boolean = false,
+    val skippedDateIso: String? = null,
+    val sourceType: String = "INDEPENDENT", // INDEPENDENT | IMMEDIATE | CALENDAR_EVENT
+    val linkedEventId: Long? = null,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "sakinah_active_sessions")
+data class SakinahActiveSessionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val sourceType: String = "IMMEDIATE", // IMMEDIATE | SCHEDULED | GEOFENCE | DAILY_LIMIT | CALENDAR_EVENT
+    val mode: String = "NORMAL", // NORMAL | STRICT
+    val startEpochMillis: Long,
+    val endEpochMillis: Long?, // null = open-ended
+    val isActive: Boolean = true,
+    val endReason: String = "", // COMPLETED | MANUAL_STOP | REBOOT_EXPIRED | OVERRIDDEN
+    val linkedEventId: Long? = null,
+    val blockedPackagesCsv: String = "",
+    val allowedPackagesCsv: String = "",
+    val customMessage: String = "توقف قليلاً وركّز على ما ينفعك"
+)
+
+@Entity(tableName = "sakinah_geofences")
+data class SakinahGeofenceEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val iconKey: String = "LOCATION",
+    val colorKey: String = "PETROL_BLUE",
+    val latitude: Double,
+    val longitude: Double,
+    val radiusMeters: Double = 200.0,
+    val triggerType: String = "ENTER", // ENTER | EXIT
+    val extensionMinutes: Int = 0,
+    val extensionAnchor: String = "ON_ENTER", // ON_ENTER | ON_EXIT
+    val mode: String = "NORMAL",
+    val blockedPackagesCsv: String = "",
+    val allowedPackagesCsv: String = "",
+    val isEnabled: Boolean = true,
+    val lastConfirmedInside: Boolean = false
+)
+
+@Entity(tableName = "sakinah_geofence_logs", indices = [Index("timestampMillis")])
+data class SakinahGeofenceLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val geofenceId: Long,
+    val geofenceName: String,
+    val eventType: String, // ENTER | EXIT | UNCERTAIN_GPS | EXTENSION_STARTED | EXTENSION_ENDED
+    val details: String = "",
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "sakinah_daily_limits")
+data class SakinahDailyLimitEntity(
+    @PrimaryKey val targetKey: String, // "GENERAL_PHONE" or app packageName
+    val displayLabel: String,
+    val limitMinutes: Int,
+    val usedMinutesToday: Int = 0,
+    val isEnabled: Boolean = true,
+    val isLockedToday: Boolean = false, // Locked once active until 00:00 reset
+    val isExceptionAllowed: Boolean = false,
+    val lastResetDateIso: String = ""
+)
+
+// ==================== NOTIFICATION GROUPS & LOCAL BACKUP METADATA ====================
+
+@Entity(tableName = "notification_groups")
+data class NotificationGroupEntity(
+    @PrimaryKey val groupKey: String, // PRAYER | ADHKAR | APPOINTMENTS | OCCASIONS | MEDICATION | FINANCIAL | STUDY | TRAVEL | TASKS | SAKINAH
+    val labelAr: String,
+    val inheritGlobal: Boolean = true,
+    val enabledOverride: Boolean = true,
+    val soundOverride: Boolean = true,
+    val hapticOverride: Boolean = true,
+    val alertModeOverride: String = "POPUP" // FULLSCREEN | POPUP
+)
+
+@Entity(tableName = "backup_metadata")
+data class BackupMetadataEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val displayName: String,
+    val uriString: String,
+    val sizeBytes: Long,
+    val isEncrypted: Boolean,
+    val schemaVersion: Int,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val status: String = "SUCCESS" // SUCCESS | FAILED
+)

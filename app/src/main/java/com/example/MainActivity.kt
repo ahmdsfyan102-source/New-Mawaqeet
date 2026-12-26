@@ -1,0 +1,588 @@
+package com.example
+
+import android.app.Activity
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.platform.LocalCrypto
+import com.example.ui.MainViewModel
+import com.example.ui.components.MawaqeetCard
+import com.example.ui.components.MawaqeetFloatingBottomBar
+import com.example.ui.components.MawaqeetScreenBackground
+import com.example.ui.components.MawaqeetTopBar
+import com.example.ui.screens.adhkar.AdhkarHubScreen
+import com.example.ui.screens.adhkar.AdhkarListScreen
+import com.example.ui.screens.adhkar.WadhkuruAllahScreen
+import com.example.ui.screens.appointments.*
+import com.example.ui.screens.calendar.CalendarScreen
+import com.example.ui.screens.home.HomeAndNavRegistry
+import com.example.ui.screens.home.HomeScreen
+import com.example.ui.screens.notes.NotesScreen
+import com.example.ui.screens.onboarding.OnboardingScreen
+import com.example.ui.screens.prayer.*
+import com.example.ui.screens.sakinah.SakinahScreen
+import com.example.ui.screens.settings.SettingsScreen
+import com.example.ui.screens.settings.TrashHubScreen
+import com.example.ui.screens.study.StudyScreen
+import com.example.ui.screens.tasbeeh.TasbeehScreen
+import com.example.ui.screens.tasks.TasksScreen
+import com.example.ui.theme.*
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            MawaqeetRootApp()
+        }
+    }
+}
+
+@Composable
+private fun MawaqeetRootApp(vm: MainViewModel = viewModel()) {
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val db = remember(context) { (context.applicationContext as MawaqeetApp).container.database }
+
+    val isLoaded by vm.isLoaded.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val nowMillis by vm.nowMillis.collectAsStateWithLifecycle()
+    val prayerConfigs by vm.prayerConfigs.collectAsStateWithLifecycle()
+    val sunnahProgress by vm.sunnahProgress.collectAsStateWithLifecycle()
+    val allDhikrs by vm.allDhikrs.collectAsStateWithLifecycle()
+    val tasbeehList by vm.tasbeehList.collectAsStateWithLifecycle()
+    val categories by vm.timeBlockCategories.collectAsStateWithLifecycle()
+    val events by vm.calendarEvents.collectAsStateWithLifecycle()
+    val tasks by vm.tasks.collectAsStateWithLifecycle()
+    val notes by vm.notes.collectAsStateWithLifecycle()
+    val occasions by vm.occasions.collectAsStateWithLifecycle()
+    val medPeople by vm.medicationPeople.collectAsStateWithLifecycle()
+    val medications by vm.medications.collectAsStateWithLifecycle()
+    val doseLogs by vm.doseLogs.collectAsStateWithLifecycle()
+    val obligations by vm.obligations.collectAsStateWithLifecycle()
+    val distinctParties by vm.distinctParties.collectAsStateWithLifecycle()
+
+    // Extended v2 flows
+    val studySubjects by vm.studySubjects.collectAsStateWithLifecycle()
+    val studyItems by vm.studyItems.collectAsStateWithLifecycle()
+    val studyCrossRefs by vm.studyCrossRefs.collectAsStateWithLifecycle()
+    val studyStatHistory by vm.studyStatHistory.collectAsStateWithLifecycle()
+    val trips by vm.trips.collectAsStateWithLifecycle()
+    val trashedTrips by vm.trashedTrips.collectAsStateWithLifecycle()
+    val tripStops by vm.tripStops.collectAsStateWithLifecycle()
+    val tripBookings by vm.tripBookings.collectAsStateWithLifecycle()
+    val tripTravelers by vm.tripTravelers.collectAsStateWithLifecycle()
+    val tripAttachments by vm.tripAttachments.collectAsStateWithLifecycle()
+    val tripReminders by vm.tripReminders.collectAsStateWithLifecycle()
+    val noteFolders by vm.noteFolders.collectAsStateWithLifecycle()
+    val noteFolderRefs by vm.noteFolderRefs.collectAsStateWithLifecycle()
+    val noteLabels by vm.noteLabels.collectAsStateWithLifecycle()
+    val noteLabelRefs by vm.noteLabelRefs.collectAsStateWithLifecycle()
+    val noteAttachments by vm.noteAttachments.collectAsStateWithLifecycle()
+    val taskFolders by vm.taskFolders.collectAsStateWithLifecycle()
+    val taskCategories by vm.taskCategories.collectAsStateWithLifecycle()
+    val taskProjects by vm.taskProjects.collectAsStateWithLifecycle()
+    val taskHistory by vm.taskHistory.collectAsStateWithLifecycle()
+    val sakinahAppLists by vm.sakinahAppLists.collectAsStateWithLifecycle()
+    val sakinahPresets by vm.sakinahPresets.collectAsStateWithLifecycle()
+    val sakinahSchedules by vm.sakinahSchedules.collectAsStateWithLifecycle()
+    val sakinahSessions by vm.sakinahSessions.collectAsStateWithLifecycle()
+    val sakinahGeofences by vm.sakinahGeofences.collectAsStateWithLifecycle()
+    val sakinahGeofenceLogs by vm.sakinahGeofenceLogs.collectAsStateWithLifecycle()
+    val sakinahDailyLimits by vm.sakinahDailyLimits.collectAsStateWithLifecycle()
+    val notificationGroups by vm.notificationGroups.collectAsStateWithLifecycle()
+    val backupHistory by vm.backupHistory.collectAsStateWithLifecycle()
+
+    // Independent FLAG_SECURE toggle: only active when BOTH appLockEnabled AND recentAppsPrivacyEnabled are true
+    LaunchedEffect(settings.appLockEnabled, settings.recentAppsPrivacyEnabled) {
+        activity?.window?.let { win ->
+            if (settings.appLockEnabled && settings.recentAppsPrivacyEnabled) {
+                win.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+            } else {
+                win.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
+
+    var sessionUnlocked by remember { mutableStateOf(false) }
+
+    // Font, text size, spacing, contrast, and ThemeMode ALL apply IMMEDIATELY without restarting (Prompt 2)
+    MawaqeetTheme(
+        isDark = settings.isDarkMode,
+        themeMode = ThemeMode.fromKey(settings.themeMode, settings.isDarkMode),
+        highContrast = settings.highContrast,
+        cardStyle = CardStyleMode.fromKey(settings.cardStyle),
+        spacing = SpacingMode.fromKey(settings.spacingMode),
+        textSize = TextSizeMode.fromKey(settings.textSizeMode),
+        textScaleDelta = settings.textScaleDelta,
+        activeFont = AppFontOption.fromKey(settings.fontKey),
+        hapticsEnabled = settings.hapticsEnabled,
+        soundsEnabled = settings.soundsEnabled,
+        use24Hour = settings.use24Hour,
+        hijriOffset = settings.hijriOffset,
+        primaryCalendarSystem = settings.primaryCalendarSystem,
+        dateFormatPattern = settings.dateFormatPattern,
+        timeZoneId = settings.timeZoneId
+    ) {
+        if (!isLoaded) {
+            MawaqeetScreenBackground {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+            return@MawaqeetTheme
+        }
+
+        if (!settings.onboardingCompleted) {
+            OnboardingScreen(
+                settings = settings,
+                onSearchCities = { q -> vm.searchGeoPlaces(q) },
+                onFindNearestCity = { lat, lon -> vm.findNearestGeoPlace(lat, lon) },
+                onUpdateSettings = vm::updateSettings,
+                onComplete = vm::completeOnboarding
+            )
+            return@MawaqeetTheme
+        }
+
+        // Local App Lock Gate (when enabled with stored PBKDF2 PIN hash)
+        if (settings.appLockEnabled && !settings.appLockPinHash.isNullOrBlank() && !sessionUnlocked) {
+            AppLockGate(
+                settings = settings,
+                onUnlocked = { sessionUnlocked = true }
+            )
+            return@MawaqeetTheme
+        }
+
+        val navController = rememberNavController()
+        val backEntry by navController.currentBackStackEntryAsState()
+        val route = backEntry?.destination?.route ?: "home"
+        val isHome = route == "home"
+
+        val pageTitle = when {
+            route == "home" -> "مواقيت"
+            route == "prayer_hub" -> "الصلاة"
+            route == "obligatory_prayers" -> "الصلوات المكتوبة"
+            route == "sunnah_rawatib" -> "السنن الرواتب"
+            route == "eclipse_prayer" -> "صلاة الخسوف والكسوف"
+            route == "istikhara_prayer" -> "صلاة الاستخارة"
+            route == "duha_prayer" -> "صلاة الضحى"
+            route == "adhkar_hub" -> "الأذكار"
+            route.startsWith("adhkar_list/") -> backEntry?.arguments?.getString("title") ?: "الأذكار"
+            route == "wadhkuru_allah" -> "واذكروا الله"
+            route == "tasbeeh" -> "السبحة"
+            route == "calendar" -> "التقويم"
+            route == "tasks" -> "المهام"
+            route == "notes" -> "الملاحظات"
+            route == "sakinah" -> "سكينة"
+            route == "settings" -> "الإعدادات"
+            route == "trash_hub" -> "سلة المهملات"
+            route == "appointments_hub" -> "المواعيد"
+            route == "normal_appointments" -> "المواعيد"
+            route == "occasions" -> "المناسبات"
+            route == "medication" -> "الدواء"
+            route == "financial" -> "الالتزامات المالية"
+            route == "study" -> "الدراسة"
+            route == "travel" -> "السفر والرحلات"
+            else -> "مواقيت"
+        }
+
+        val bottomNavItems = remember(settings.bottomNavCsv) {
+            HomeAndNavRegistry.resolveBottomNav(settings.bottomNavCsv)
+        }
+
+        val bgVariant = when (route) {
+            "home" -> 0
+            "calendar", "settings" -> 1
+            else -> 2
+        }
+
+        MawaqeetScreenBackground(variant = bgVariant) {
+            Scaffold(
+                containerColor = Color.Transparent,
+                topBar = {
+                    val isDarkCurrent = LocalMawaqeetTokens.current.isDark
+                    MawaqeetTopBar(
+                        title = pageTitle,
+                        showBack = !isHome,
+                        onBack = { navController.popBackStack() },
+                        isDark = isDarkCurrent,
+                        onToggleDark = {
+                            val nextDark = !isDarkCurrent
+                            vm.updateSettings {
+                                it.copy(isDarkMode = nextDark, themeMode = if (nextDark) "DARK" else "LIGHT")
+                            }
+                        }
+                    )
+                }
+            ) { innerPadding ->
+                NavHost(
+                    navController = navController,
+                    startDestination = "home",
+                    modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding())
+                ) {
+                    composable("home") {
+                        HomeScreen(
+                            settings = settings,
+                            prayerConfigs = prayerConfigs,
+                            nowMillis = nowMillis,
+                            onOpenObligatoryPrayers = { navController.navigate("obligatory_prayers") },
+                            onNavigateSection = { dest -> navController.navigate(dest) },
+                            bottomBarHeight = innerPadding
+                        )
+                    }
+                    composable("prayer_hub") {
+                        PrayerHubScreen(onOpenDestination = { navController.navigate(it) })
+                    }
+                    composable("obligatory_prayers") {
+                        ObligatoryPrayersScreen(
+                            settings = settings,
+                            prayerConfigs = prayerConfigs,
+                            nowMillis = nowMillis,
+                            onSaveConfig = vm::savePrayerConfig,
+                            onTogglePrayerSnooze = { enabled -> vm.updateSettings { it.copy(prayerSnoozeEnabled = enabled) } }
+                        )
+                    }
+                    composable("sunnah_rawatib") {
+                        SunnahRawatibScreen(progress = sunnahProgress, onTapCell = vm::tapSunnahCell)
+                    }
+                    composable("eclipse_prayer") { PrayerArticleScreen("صلاة الخسوف والكسوف") }
+                    composable("istikhara_prayer") { PrayerArticleScreen("صلاة الاستخارة") }
+                    composable("duha_prayer") { PrayerArticleScreen("صلاة الضحى") }
+
+                    composable("adhkar_hub") {
+                        AdhkarHubScreen(
+                            onOpenCategory = { key, title -> navController.navigate("adhkar_list/$key/$title") },
+                            onOpenWadhkuru = { navController.navigate("wadhkuru_allah") }
+                        )
+                    }
+                    composable(
+                        route = "adhkar_list/{key}/{title}",
+                        arguments = listOf(
+                            navArgument("key") { type = NavType.StringType },
+                            navArgument("title") { type = NavType.StringType }
+                        )
+                    ) { entry ->
+                        val k = entry.arguments?.getString("key") ?: "MORNING"
+                        val t = entry.arguments?.getString("title") ?: "الأذكار"
+                        AdhkarListScreen(
+                            categoryKey = k,
+                            categoryTitle = t,
+                            allDhikrs = allDhikrs,
+                            onDecrement = vm::decrementDhikr,
+                            onAddDhikr = vm::upsertDhikr
+                        )
+                    }
+                    composable("wadhkuru_allah") {
+                        WadhkuruAllahScreen(
+                            settings = settings,
+                            allDhikrs = allDhikrs,
+                            onUpdateSettings = vm::updateSettings,
+                            onToggleOverlayService = vm::toggleFloatingDhikrService,
+                            onUpsertDhikr = vm::upsertDhikr,
+                            onUpdateDhikr = vm::updateDhikr
+                        )
+                    }
+                    composable("tasbeeh") {
+                        TasbeehScreen(
+                            settings = settings,
+                            tasbeehList = tasbeehList,
+                            onUpdateSettings = vm::updateSettings,
+                            onUpsert = vm::upsertTasbeeh,
+                            onDelete = vm::deleteTasbeeh,
+                            onCountDelta = vm::incrementTasbeeh,
+                            onResetRound = vm::resetTasbeehRound,
+                            onResetAll = vm::resetTasbeehAll,
+                            onApplyGroup = vm::applyTasbeehGroup
+                        )
+                    }
+                    composable("calendar") {
+                        CalendarScreen(
+                            settings = settings,
+                            events = events,
+                            categories = categories,
+                            tasks = tasks.filter { it.trashDeletedAtMillis == null },
+                            onUpdateSettings = vm::updateSettings,
+                            onUpsertEvent = vm::upsertEvent,
+                            onDeleteEvent = vm::deleteEvent,
+                            onUpsertCategory = vm::upsertCategory,
+                            onDeleteCategory = vm::deleteCategory,
+                            onChangeBlockColorSingle = vm::changeBlockColorSingle,
+                            onChangeCategoryAndAllBlocksColor = vm::changeCategoryAndAllBlocksColor,
+                            onToggleTask = { t -> vm.upsertTask(t.copy(isCompleted = !t.isCompleted)) }
+                        )
+                    }
+                    composable("tasks") {
+                        TasksScreen(
+                            settings = settings,
+                            tasks = tasks,
+                            folders = taskFolders,
+                            categories = taskCategories,
+                            projects = taskProjects,
+                            history = taskHistory,
+                            onUpdateSettings = vm::updateSettings,
+                            onUpsertTask = vm::upsertTask,
+                            onDeleteParentTask = vm::deleteParentTask,
+                            onRestoreTask = vm::restoreTask,
+                            onDeleteTaskPermanent = vm::deleteTaskPermanent,
+                            onUpsertFolder = vm::upsertTaskFolder,
+                            onUpsertProject = vm::upsertTaskProject
+                        )
+                    }
+                    composable("notes") {
+                        NotesScreen(
+                            settings = settings,
+                            notes = notes,
+                            folders = noteFolders,
+                            folderRefs = noteFolderRefs,
+                            labels = noteLabels,
+                            labelRefs = noteLabelRefs,
+                            attachments = noteAttachments,
+                            onUpdateSettings = vm::updateSettings,
+                            onUpsertNote = vm::upsertNote,
+                            onDeleteNotePermanent = vm::deleteNotePermanent,
+                            onTrashNotes = vm::trashNotes,
+                            onRestoreNotes = vm::restoreNotes,
+                            onUpsertFolder = vm::upsertNoteFolder,
+                            onDeleteFolder = vm::deleteNoteFolder,
+                            onToggleNoteFolder = vm::toggleNoteFolder,
+                            onUpsertLabel = vm::upsertNoteLabel,
+                            onDeleteLabel = vm::deleteNoteLabel,
+                            onToggleNoteLabel = vm::toggleNoteLabel,
+                            onUpsertAttachment = vm::upsertNoteAttachment,
+                            onDeleteAttachment = vm::deleteNoteAttachment
+                        )
+                    }
+                    composable("sakinah") {
+                        SakinahScreen(
+                            settings = settings,
+                            appLists = sakinahAppLists,
+                            presets = sakinahPresets,
+                            schedules = sakinahSchedules,
+                            sessions = sakinahSessions,
+                            geofences = sakinahGeofences,
+                            geofenceLogs = sakinahGeofenceLogs,
+                            dailyLimits = sakinahDailyLimits,
+                            nowMillis = nowMillis,
+                            onUpdateSettings = vm::updateSettings,
+                            onUpsertAppEntry = vm::upsertSakinahAppEntry,
+                            onDeleteAppEntry = vm::deleteSakinahAppEntry,
+                            onUpsertPreset = vm::upsertSakinahPreset,
+                            onDeletePreset = vm::deleteSakinahPreset,
+                            onUpsertSchedule = vm::upsertSakinahSchedule,
+                            onDeleteSchedule = vm::deleteSakinahSchedule,
+                            onStartSession = vm::startSakinahSession,
+                            onStopSession = vm::stopSakinahSession,
+                            onUpsertGeofence = vm::upsertSakinahGeofence,
+                            onDeleteGeofence = vm::deleteSakinahGeofence,
+                            onUpsertDailyLimit = vm::upsertDailyLimit,
+                            onDeleteDailyLimit = vm::deleteDailyLimit
+                        )
+                    }
+                    composable("settings") {
+                        SettingsScreen(
+                            settings = settings,
+                            notificationGroups = notificationGroups,
+                            notes = notes,
+                            tasks = tasks,
+                            trashedTrips = trashedTrips,
+                            backupHistory = backupHistory,
+                            db = db,
+                            onSelectFontImmediate = vm::selectFontImmediate,
+                            onUpdateSettings = vm::updateSettings,
+                            onSearchCities = { q -> vm.searchGeoPlaces(q) },
+                            onUpsertNotificationGroup = vm::upsertNotificationGroup,
+                            onRecordBackupMetadata = vm::recordBackupMetadata,
+                            onRestoreNotes = vm::restoreNotes,
+                            onDeleteNotePermanent = vm::deleteNotePermanent,
+                            onRestoreTask = vm::restoreTask,
+                            onDeleteTaskPermanent = vm::deleteTaskPermanent,
+                            onRestoreTrip = vm::restoreTrip,
+                            onDeleteTripPermanent = vm::deleteTrip,
+                            onResetSettingsOnly = vm::resetSettingsOnly,
+                            onFullResetPreservingBackups = vm::fullResetPreservingBackups
+                        )
+                    }
+                    composable("trash_hub") {
+                        TrashHubScreen(
+                            notes = notes,
+                            tasks = tasks,
+                            trashedTrips = trashedTrips,
+                            onRestoreNotes = vm::restoreNotes,
+                            onDeleteNotePermanent = vm::deleteNotePermanent,
+                            onRestoreTask = vm::restoreTask,
+                            onDeleteTaskPermanent = vm::deleteTaskPermanent,
+                            onRestoreTrip = vm::restoreTrip,
+                            onDeleteTripPermanent = vm::deleteTrip,
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+                    composable("appointments_hub") {
+                        AppointmentsHubScreen(onOpenSubsection = { navController.navigate(it) })
+                    }
+                    composable("normal_appointments") {
+                        NormalAppointmentsScreen(
+                            settings = settings,
+                            events = events,
+                            nowMillis = nowMillis,
+                            onUpdateSettings = vm::updateSettings,
+                            onUpsert = vm::upsertEvent,
+                            onDelete = vm::deleteEvent,
+                            onDeleteFuture = vm::deleteFutureOccurrences,
+                            onUpdateSeries = vm::updateWholeSeries
+                        )
+                    }
+                    composable("occasions") {
+                        OccasionsScreen(
+                            settings = settings,
+                            occasions = occasions,
+                            onUpdateSettings = vm::updateSettings,
+                            onUpsert = vm::upsertOccasion,
+                            onDelete = vm::deleteOccasion
+                        )
+                    }
+                    composable("medication") {
+                        MedicationScreen(
+                            medications = medications,
+                            people = medPeople,
+                            doseLogs = doseLogs,
+                            onUpsertPerson = vm::upsertPerson,
+                            onUpsertMed = vm::upsertMedication,
+                            onDeleteMed = vm::deleteMedication,
+                            onRecordDose = vm::recordDoseAction
+                        )
+                    }
+                    composable("financial") {
+                        FinancialScreen(
+                            settings = settings,
+                            obligations = obligations,
+                            distinctParties = distinctParties,
+                            nowMillis = nowMillis,
+                            onUpdateSettings = vm::updateSettings,
+                            onSaveObligation = vm::saveObligation,
+                            onRecordPayment = vm::recordPayment,
+                            onDeleteObligation = vm::deleteObligation
+                        )
+                    }
+                    composable("study") {
+                        StudyScreen(
+                            settings = settings,
+                            subjects = studySubjects,
+                            studyItems = studyItems,
+                            crossRefs = studyCrossRefs,
+                            statHistory = studyStatHistory,
+                            calendarEvents = events,
+                            sakinahPresets = sakinahPresets,
+                            nowMillis = nowMillis,
+                            onUpsertSubject = vm::upsertStudySubject,
+                            onDeleteSubject = vm::deleteStudySubject,
+                            onUpsertItem = vm::upsertStudyItem,
+                            onDeleteItem = vm::deleteStudyItem
+                        )
+                    }
+                    composable("travel") {
+                        TravelScreen(
+                            settings = settings,
+                            trips = trips,
+                            trashedTrips = trashedTrips,
+                            stops = tripStops,
+                            bookings = tripBookings,
+                            travelers = tripTravelers,
+                            attachments = tripAttachments,
+                            reminders = tripReminders,
+                            tasks = tasks,
+                            nowMillis = nowMillis,
+                            onUpdateSettings = vm::updateSettings,
+                            onUpsertTrip = vm::upsertTrip,
+                            onDeleteTrip = vm::deleteTrip,
+                            onRestoreTrip = vm::restoreTrip,
+                            onUpsertStop = vm::upsertTripStop,
+                            onDeleteStop = vm::deleteTripStop,
+                            onUpsertBooking = vm::upsertTripBooking,
+                            onDeleteBooking = vm::deleteTripBooking,
+                            onUpsertTraveler = vm::upsertTripTraveler,
+                            onDeleteTraveler = vm::deleteTripTraveler,
+                            onUpsertAttachment = vm::upsertTripAttachment,
+                            onDeleteAttachment = vm::deleteTripAttachment,
+                            onUpsertReminder = vm::upsertTripReminder,
+                            onDeleteReminder = vm::deleteTripReminder,
+                            onUpsertTask = vm::upsertTask
+                        )
+                    }
+                }
+            }
+
+            // Customizable Floating navigation bar (4-6 items, Home fixed)
+            MawaqeetFloatingBottomBar(
+                items = bottomNavItems,
+                currentRoute = route,
+                onNavigate = { target ->
+                    if (route != target) {
+                        navController.navigate(target) {
+                            launchSingleTop = true
+                        }
+                    }
+                },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppLockGate(settings: com.example.data.local.AppSettingsEntity, onUnlocked: () -> Unit) {
+    val tokens = LocalMawaqeetTokens.current
+    var pin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    MawaqeetScreenBackground {
+        Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            MawaqeetCard(modifier = Modifier.fillMaxWidth().widthIn(max = 360.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = tokens.goldText, modifier = Modifier.size(40.dp))
+                    Text("التطبيق مقفل", style = MaterialTheme.typography.titleLarge)
+                    OutlinedTextField(
+                        value = pin,
+                        onValueChange = { pin = it.filter(Char::isDigit).take(8); error = null },
+                        label = { Text("أدخل رمز PIN") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (error != null) Text(error!!, color = tokens.errorColor, style = MaterialTheme.typography.bodySmall)
+                    Button(
+                        enabled = pin.length >= 4,
+                        onClick = {
+                            if (LocalCrypto.verifyPassword(pin, settings.appLockSalt, settings.appLockPinHash)) {
+                                onUnlocked()
+                            } else {
+                                error = "رمز PIN غير صحيح."
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) { Text("فتح التطبيق") }
+                }
+            }
+        }
+    }
+}

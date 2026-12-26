@@ -1,0 +1,6 @@
+{
+  "name": "مواقيت",
+  "description": "تطبيق مواقيت الأصلي للصلوات والأذكار والتسبيح والتقويم والمواعيد والأدوية والالتزامات المالية — يعمل محلياً دون اتصال عبر قاعدة بيانات Room",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

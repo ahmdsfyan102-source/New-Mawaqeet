@@ -1,0 +1,998 @@
+package com.example.ui.screens.calendar
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.local.*
+import com.example.domain.calendar.HijriCalendar
+import com.example.domain.calendar.ReligiousOccasions
+import com.example.domain.calendar.TimeBlockLayoutEngine
+import com.example.domain.format.FormatUtils
+import com.example.domain.recurrence.RecurrenceEngine
+import com.example.ui.components.CircularTimePickerDialog
+import com.example.ui.components.MawaqeetCard
+import com.example.ui.theme.*
+import java.util.Calendar
+import java.util.TimeZone
+
+@Composable
+fun CalendarScreen(
+    settings: AppSettingsEntity,
+    events: List<CalendarEventEntity>,
+    categories: List<TimeBlockCategoryEntity>,
+    tasks: List<TaskEntity>,
+    onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
+    onUpsertEvent: (CalendarEventEntity) -> Unit,
+    onDeleteEvent: (CalendarEventEntity) -> Unit,
+    onUpsertCategory: (TimeBlockCategoryEntity) -> Unit,
+    onDeleteCategory: (TimeBlockCategoryEntity) -> Unit,
+    onChangeBlockColorSingle: (CalendarEventEntity, String) -> Unit,
+    onChangeCategoryAndAllBlocksColor: (Long, String) -> Unit,
+    onToggleTask: (TaskEntity) -> Unit
+) {
+    val tokens = LocalMawaqeetTokens.current
+    val tz = remember(settings.timeZoneId) { TimeZone.getTimeZone(settings.timeZoneId) }
+
+    // 0 = Traditional Calendar, 1 = Time Blocks (each remembers its OWN independent Month/Week/Day/Year mode!)
+    var activeType by remember(settings.lastCalendarType) { mutableIntStateOf(settings.lastCalendarType.coerceIn(0, 1)) }
+    val activeViewMode = if (activeType == 0) settings.traditionalCalendarView else settings.timeBlockCalendarView
+
+    var anchorMillis by remember { mutableLongStateOf(startOfDay(System.currentTimeMillis(), tz)) }
+    var selectedDayMillis by remember { mutableLongStateOf(startOfDay(System.currentTimeMillis(), tz)) }
+    var showAddBlockDialog by remember { mutableStateOf(false) }
+    var showCategoriesDialog by remember { mutableStateOf(false) }
+    var showCalendarSettings by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var sourceFilter by remember { mutableStateOf("ALL") }
+    var editingBlock by remember { mutableStateOf<CalendarEventEntity?>(null) }
+    var colorScopePending by remember { mutableStateOf<Pair<CalendarEventEntity, String>?>(null) }
+
+    val expandedRangeStart = remember(anchorMillis) { anchorMillis - 45L * 86_400_000L }
+    val expandedRangeEnd = remember(anchorMillis) { anchorMillis + 45L * 86_400_000L }
+    val expandedEvents = remember(events, expandedRangeStart, expandedRangeEnd, settings.timeZoneId, searchQuery, sourceFilter) {
+        RecurrenceEngine.expandEventsInRange(events, expandedRangeStart, expandedRangeEnd, settings.timeZoneId)
+            .filter { !it.isHiddenFromCalendar }
+            .filter { sourceFilter == "ALL" || it.sourceType == sourceFilter }
+            .filter { searchQuery.isBlank() || it.title.contains(searchQuery, ignoreCase = true) || it.description.contains(searchQuery, ignoreCase = true) }
+    }
+
+    val anchorCal = remember(anchorMillis, tz) { Calendar.getInstance(tz).apply { timeInMillis = anchorMillis } }
+    val monthHeaderText = remember(anchorMillis, settings.timeZoneId, settings.hijriOffset, settings.primaryCalendarSystem, activeViewMode) {
+        val gMonth = HijriCalendar.gregorianMonthNamesAr[anchorCal.get(Calendar.MONTH)]
+        val gYear = anchorCal.get(Calendar.YEAR)
+        val hijri = HijriCalendar.fromEpochMillis(anchorMillis, settings.timeZoneId, settings.hijriOffset)
+        if (activeViewMode == "YEAR") {
+            if (settings.primaryCalendarSystem == "HIJRI") "${hijri.year} هـ • $gYear م" else "$gYear م • ${hijri.year} هـ"
+        } else if (settings.primaryCalendarSystem == "HIJRI") {
+            "${hijri.monthNameAr} ${hijri.year} هـ • $gMonth $gYear"
+        } else {
+            "$gMonth $gYear • ${hijri.monthNameAr} ${hijri.year} هـ"
+        }
+    }
+
+    if (showCategoriesDialog) {
+        TimeBlockCategoriesDialog(
+            categories = categories,
+            isDark = tokens.isDark,
+            onDismiss = { showCategoriesDialog = false },
+            onAdd = { name, colKey -> onUpsertCategory(TimeBlockCategoryEntity(name = name, colorKey = colKey)) },
+            onDelete = onDeleteCategory
+        )
+    }
+
+    if (showAddBlockDialog || editingBlock != null) {
+        TimeBlockEditorDialog(
+            initialDayMillis = selectedDayMillis,
+            existing = editingBlock,
+            categories = categories,
+            use24Hour = settings.use24Hour,
+            isDark = tokens.isDark,
+            tz = tz,
+            onDismiss = { showAddBlockDialog = false; editingBlock = null },
+            onSave = { ev, chosenColorKey, colorChangedFromCategory ->
+                if (colorChangedFromCategory && editingBlock != null && editingBlock!!.categoryId != null) {
+                    colorScopePending = ev to chosenColorKey
+                } else {
+                    onUpsertEvent(ev)
+                }
+                showAddBlockDialog = false
+                editingBlock = null
+            },
+            onDelete = if (editingBlock != null) {
+                { onDeleteEvent(editingBlock!!); editingBlock = null }
+            } else null
+        )
+    }
+
+    if (colorScopePending != null) {
+        val (pendingEvent, newColor) = colorScopePending!!
+        AlertDialog(
+            onDismissRequest = { colorScopePending = null },
+            title = { Text("نطاق تغيير اللون") },
+            text = { Text("هل تريد تطبيق اللون الجديد على هذه الكتلة فقط أم على جميع الكتل في هذا التصنيف؟") },
+            confirmButton = {
+                Button(onClick = {
+                    pendingEvent.categoryId?.let { cid ->
+                        onChangeCategoryAndAllBlocksColor(cid, newColor)
+                    }
+                    colorScopePending = null
+                }) { Text("جميع الكتل في التصنيف") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = {
+                    onChangeBlockColorSingle(pendingEvent, newColor)
+                    colorScopePending = null
+                }) { Text("هذه الكتلة فقط") }
+            }
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = tokens.spacing.screenPadding)
+    ) {
+        if (showCalendarSettings) {
+            CalendarSettingsDialog(
+                settings = settings,
+                onDismiss = { showCalendarSettings = false },
+                onUpdateSettings = onUpdateSettings
+            )
+        }
+
+        // Two separate calendar types (remembered persistently)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = activeType == 0,
+                onClick = {
+                    activeType = 0
+                    onUpdateSettings { it.copy(lastCalendarType = 0) }
+                },
+                label = { Text("التقويم التقليدي") },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("calendar_type_traditional")
+            )
+            FilterChip(
+                selected = activeType == 1,
+                onClick = {
+                    activeType = 1
+                    onUpdateSettings { it.copy(lastCalendarType = 1) }
+                },
+                label = { Text("الكتل الزمنية") },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("calendar_type_timeblocks")
+            )
+        }
+
+        // Search & Source Filter Bar
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("بحث في المواعيد والكتل...") },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            trailingIcon = {
+                Row {
+                    if (searchQuery.isNotBlank()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Rounded.Clear, contentDescription = "مسح البحث")
+                        }
+                    }
+                    IconButton(onClick = { showCalendarSettings = true }) {
+                        Icon(Icons.Rounded.Tune, contentDescription = "إعدادات التقويم")
+                    }
+                }
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
+        )
+
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val filters = listOf(
+                "ALL" to "الكل",
+                "MANUAL" to "يدوي",
+                "LESSON" to "دروس",
+                "EXAM" to "اختبارات",
+                "STUDY_SESSION" to "مذاكرة",
+                "TRIP" to "سفر"
+            )
+            items(filters) { (key, lbl) ->
+                FilterChip(
+                    selected = sourceFilter == key,
+                    onClick = { sourceFilter = key },
+                    label = { Text(lbl) },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                )
+            }
+        }
+
+        // Independent Year / Month / Week / Day View Mode selector
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf("YEAR" to "سنوي", "MONTH" to "شهري", "WEEK" to "أسبوعي", "DAY" to "يومي").forEach { (key, lbl) ->
+                FilterChip(
+                    selected = activeViewMode == key,
+                    onClick = {
+                        onUpdateSettings {
+                            if (activeType == 0) it.copy(traditionalCalendarView = key)
+                            else it.copy(timeBlockCalendarView = key)
+                        }
+                    },
+                    label = { Text(lbl, maxLines = 1) },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(
+                onClick = {
+                    val today = startOfDay(System.currentTimeMillis(), tz)
+                    anchorMillis = today
+                    selectedDayMillis = today
+                },
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) { Text("اليوم") }
+            if (activeType == 1) {
+                IconButton(onClick = { showCategoriesDialog = true }) {
+                    Icon(Icons.Rounded.Category, contentDescription = "تصنيفات الكتل")
+                }
+            }
+        }
+
+        // Period Navigation
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = {
+                anchorMillis = shiftAnchor(anchorMillis, activeViewMode, -1, tz)
+                if (activeViewMode == "DAY") selectedDayMillis = anchorMillis
+            }) { Icon(Icons.Rounded.ChevronRight, contentDescription = "السابق") }
+            Text(monthHeaderText, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            IconButton(onClick = {
+                anchorMillis = shiftAnchor(anchorMillis, activeViewMode, +1, tz)
+                if (activeViewMode == "DAY") selectedDayMillis = anchorMillis
+            }) { Icon(Icons.Rounded.ChevronLeft, contentDescription = "التالي") }
+        }
+
+        if (activeViewMode == "YEAR") {
+            YearOverviewBody(
+                anchorMillis = anchorMillis,
+                tz = tz,
+                onPickMonth = { monthIdx ->
+                    val c = Calendar.getInstance(tz).apply {
+                        timeInMillis = anchorMillis
+                        set(Calendar.MONTH, monthIdx)
+                        set(Calendar.DAY_OF_MONTH, 1)
+                    }
+                    anchorMillis = startOfDay(c.timeInMillis, tz)
+                    selectedDayMillis = anchorMillis
+                    onUpdateSettings {
+                        if (activeType == 0) it.copy(traditionalCalendarView = "MONTH")
+                        else it.copy(timeBlockCalendarView = "MONTH")
+                    }
+                },
+                modifier = Modifier.weight(1f)
+            )
+        } else if (activeType == 0) {
+            // Traditional Calendar
+            TraditionalCalendarBody(
+                viewMode = activeViewMode,
+                anchorMillis = anchorMillis,
+                selectedDayMillis = selectedDayMillis,
+                weekStartDay = settings.weekStartDay,
+                hijriOffset = settings.hijriOffset,
+                showReligiousOccasions = settings.showReligiousOccasions,
+                events = expandedEvents,
+                tasks = tasks,
+                tz = tz,
+                use24Hour = settings.use24Hour,
+                isDark = tokens.isDark,
+                onSelectDay = { selectedDayMillis = it },
+                onClickEvent = { editingBlock = it },
+                onToggleTask = onToggleTask,
+                onAddBlock = { showAddBlockDialog = true },
+                modifier = Modifier.weight(1f)
+            )
+        } else {
+            // Time Blocks Calendar with Intelligent Overlap Column Packing & WCAG-checked foreground contrast
+            TimeBlocksBody(
+                viewMode = activeViewMode,
+                selectedDayMillis = selectedDayMillis,
+                weekStartDay = settings.weekStartDay,
+                startHour = settings.timeBlockStartHour.coerceIn(0, 22),
+                endHour = settings.timeBlockEndHour.coerceIn(1, 24),
+                events = expandedEvents,
+                tz = tz,
+                use24Hour = settings.use24Hour,
+                isDark = tokens.isDark,
+                onSelectDay = { selectedDayMillis = it },
+                onClickEvent = { editingBlock = it },
+                onAddBlock = { showAddBlockDialog = true },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TraditionalCalendarBody(
+    viewMode: String,
+    anchorMillis: Long,
+    selectedDayMillis: Long,
+    weekStartDay: Int,
+    hijriOffset: Int,
+    showReligiousOccasions: Boolean,
+    events: List<CalendarEventEntity>,
+    tasks: List<TaskEntity>,
+    tz: TimeZone,
+    use24Hour: Boolean,
+    isDark: Boolean,
+    onSelectDay: (Long) -> Unit,
+    onClickEvent: (CalendarEventEntity) -> Unit,
+    onToggleTask: (TaskEntity) -> Unit,
+    onAddBlock: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalMawaqeetTokens.current
+    val dayOrder = remember(weekStartDay) {
+        val base = listOf(1, 2, 3, 4, 5, 6, 7) // java.time 1=Mon..7=Sun
+        val startIdx = base.indexOf(weekStartDay).coerceAtLeast(0)
+        base.drop(startIdx) + base.take(startIdx)
+    }
+
+    val displayedDays = remember(anchorMillis, viewMode, weekStartDay, tz) {
+        when (viewMode) {
+            "DAY" -> listOf(startOfDay(selectedDayMillis, tz))
+            "WEEK" -> {
+                val c = Calendar.getInstance(tz).apply { timeInMillis = selectedDayMillis }
+                val javaTimeDow = calendarDowToJavaTime(c.get(Calendar.DAY_OF_WEEK))
+                val offset = (dayOrder.indexOf(javaTimeDow)).coerceAtLeast(0)
+                c.add(Calendar.DAY_OF_MONTH, -offset)
+                (0 until 7).map { i ->
+                    val cc = (c.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, i) }
+                    startOfDay(cc.timeInMillis, tz)
+                }
+            }
+            else -> buildMonthGridDays(anchorMillis, weekStartDay, tz)
+        }
+    }
+
+    val selectedIso = FormatUtils.formatIsoDate(selectedDayMillis, tz.id)
+    val dayEvents = remember(events, selectedDayMillis) {
+        val dEnd = selectedDayMillis + 86_400_000L
+        events.filter { it.endEpochMillis > selectedDayMillis && it.startEpochMillis < dEnd }
+            .sortedBy { it.startEpochMillis }
+    }
+    // Tasks separated from appointments; incomplete first, completed after
+    val dayTasks = remember(tasks, selectedIso) {
+        tasks.filter { it.dueDateIso == selectedIso }
+            .sortedWith(compareBy({ it.isCompleted }, { it.id }))
+    }
+
+    Column(modifier = modifier) {
+        if (viewMode != "DAY") {
+            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                dayOrder.forEach { jtDow ->
+                    Text(
+                        text = HijriCalendar.weekdayShortAr(jtDow),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            val rows = displayedDays.chunked(7)
+            MawaqeetCard(contentPadding = 6.dp, modifier = Modifier.fillMaxWidth()) {
+                rows.forEach { week ->
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        week.forEach { dayMs ->
+                            val c = Calendar.getInstance(tz).apply { timeInMillis = dayMs }
+                            val dayNum = c.get(Calendar.DAY_OF_MONTH)
+                            val isSel = dayMs == selectedDayMillis
+                            val dEnd = dayMs + 86_400_000L
+                            val evsForDay = events.filter { it.endEpochMillis > dayMs && it.startEpochMillis < dEnd }
+                            val relOccasions = if (showReligiousOccasions) ReligiousOccasions.forDay(dayMs, tz.id, hijriOffset) else emptyList()
+                            val totalCount = evsForDay.size + relOccasions.size
+                            // Prompt 2 rule: if >3 items, show 2 colored dots + "+more" text
+                            val showOverflow = totalCount > 3
+                            val dotColors = evsForDay.take(if (showOverflow) 2 else 3).map { accentColorByKey(it.effectiveColorKey).resolve(isDark) }
+                            val overflow = (totalCount - dotColors.size).coerceAtLeast(0)
+
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isSel) tokens.gold.copy(alpha = 0.22f) else Color.Transparent)
+                                    .border(if (isSel) 1.dp else 0.dp, if (isSel) tokens.gold else Color.Transparent, RoundedCornerShape(10.dp))
+                                    .clickable { onSelectDay(dayMs) }
+                                    .padding(vertical = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = FormatUtils.ltr(dayNum.toString()),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                )
+                                if (dotColors.isNotEmpty() || relOccasions.isNotEmpty()) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        dotColors.forEach { col ->
+                                            Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(col))
+                                        }
+                                        if (relOccasions.isNotEmpty() && dotColors.size < (if (showOverflow) 2 else 3)) {
+                                            Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(tokens.goldText))
+                                        }
+                                        if (showOverflow && overflow > 0) {
+                                            Text(
+                                                text = FormatUtils.ltr("+$overflow"),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize * 0.72f),
+                                                color = tokens.goldText
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        // Day Details strictly separating Appointments from Tasks
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(bottom = 100.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "المواعيد (${FormatUtils.formatDateShortAr(selectedDayMillis, tz.id)})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    TextButton(onClick = onAddBlock) { Text("+ إضافة") }
+                }
+            }
+            val selectedRelOcc = if (showReligiousOccasions) ReligiousOccasions.forDay(selectedDayMillis, tz.id, hijriOffset) else emptyList()
+            if (selectedRelOcc.isNotEmpty()) {
+                item {
+                    selectedRelOcc.forEach { occ ->
+                        MawaqeetCard(tintColor = tokens.goldContainer, borderColor = tokens.gold.copy(alpha = 0.45f), contentPadding = 10.dp) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = tokens.goldText, modifier = Modifier.size(18.dp))
+                                Text(occ.titleAr, style = MaterialTheme.typography.titleSmall, color = tokens.onGoldContainer)
+                            }
+                        }
+                    }
+                }
+            }
+            if (dayEvents.isEmpty()) {
+                item {
+                    Text("لا توجد مواعيد أو كتل زمنية في هذا اليوم.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                items(dayEvents, key = { "${it.id}_${it.startEpochMillis}" }) { ev ->
+                    val col = accentColorByKey(ev.effectiveColorKey).resolve(isDark)
+                    MawaqeetCard(onClick = { onClickEvent(ev) }, contentPadding = 12.dp) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(modifier = Modifier.width(4.dp).height(34.dp).clip(CircleShape).background(col))
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(ev.title, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "${FormatUtils.formatTime(ev.startEpochMillis, tz.id, use24Hour)} - ${FormatUtils.formatTime(ev.endEpochMillis, tz.id, use24Hour)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Spacer(Modifier.height(6.dp))
+                Text("المهام", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            }
+            if (dayTasks.isEmpty()) {
+                item {
+                    Text("لا توجد مهام مرتبطة بهذا اليوم.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                items(dayTasks, key = { it.id }) { task ->
+                    MawaqeetCard(onClick = { onToggleTask(task) }, contentPadding = 10.dp) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = if (task.isCompleted) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                contentDescription = if (task.isCompleted) "مكتملة" else "غير مكتملة",
+                                tint = if (task.isCompleted) tokens.successColor else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = task.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
+                                color = if (task.isCompleted) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimeBlocksBody(
+    viewMode: String,
+    selectedDayMillis: Long,
+    weekStartDay: Int,
+    startHour: Int,
+    endHour: Int,
+    events: List<CalendarEventEntity>,
+    tz: TimeZone,
+    use24Hour: Boolean,
+    isDark: Boolean,
+    onSelectDay: (Long) -> Unit,
+    onClickEvent: (CalendarEventEntity) -> Unit,
+    onAddBlock: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalMawaqeetTokens.current
+    val hourHeight = 56.dp
+    val positioned = remember(events, selectedDayMillis) {
+        TimeBlockLayoutEngine.layoutDay(events, selectedDayMillis)
+    }
+
+    Column(modifier = modifier) {
+        if (viewMode == "WEEK") {
+            val c = Calendar.getInstance(tz).apply { timeInMillis = selectedDayMillis }
+            val startDow = (0 until 7).map { offset ->
+                val cc = (c.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, offset - 3) }
+                startOfDay(cc.timeInMillis, tz)
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+                items(startDow) { dMs ->
+                    val sel = dMs == selectedDayMillis
+                    val dc = Calendar.getInstance(tz).apply { timeInMillis = dMs }
+                    FilterChip(
+                        selected = sel,
+                        onClick = { onSelectDay(dMs) },
+                        label = {
+                            Text("${HijriCalendar.weekdayShortAr(calendarDowToJavaTime(dc.get(Calendar.DAY_OF_WEEK)))} ${dc.get(Calendar.DAY_OF_MONTH)}")
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
+                }
+            }
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 100.dp)
+            ) {
+                val safeStart = startHour.coerceIn(0, 22)
+                val safeEnd = endHour.coerceIn(safeStart + 1, 24)
+                val visibleHours = safeEnd - safeStart
+                val timelineWidth = (maxWidth - 58.dp).coerceAtLeast(180.dp)
+                Box(modifier = Modifier.fillMaxWidth().height(hourHeight * visibleHours)) {
+                    // Hour grid lines
+                    for (h in safeStart until safeEnd) {
+                        val y = hourHeight * (h - safeStart)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().offset(y = y),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Text(
+                                text = FormatUtils.formatHourMinute(h, 0, use24Hour),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.width(54.dp)
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.weight(1f).padding(top = 8.dp),
+                                color = tokens.cardBorderColor
+                            )
+                        }
+                    }
+
+                    // Positioned overlapping blocks placed side-by-side intelligently with WCAG AA luminance-aware foreground!
+                    positioned.forEach { block ->
+                        val startMin = (block.startMinutesOfDay - safeStart * 60).coerceAtLeast(0)
+                        val endMin = (block.endMinutesOfDay - safeStart * 60).coerceAtMost(visibleHours * 60)
+                        if (endMin <= 0 || startMin >= visibleHours * 60) return@forEach
+                        val colW = timelineWidth / block.totalColumns
+                        val topDp = hourHeight * (startMin / 60f)
+                        val heightDp = (hourHeight * ((endMin - startMin) / 60f)).coerceAtLeast(32.dp)
+                        val xOffset = 56.dp + colW * block.columnIndex
+                        val bg = accentColorByKey(block.event.effectiveColorKey).resolve(isDark)
+                        val fg = ContrastUtils.onColor(bg)
+
+                        Box(
+                            modifier = Modifier
+                                .offset(x = xOffset, y = topDp)
+                                .width((colW - 3.dp).coerceAtLeast(24.dp))
+                                .height(heightDp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(bg)
+                                .clickable { onClickEvent(block.event) }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                        ) {
+                            Column {
+                                Text(
+                                    text = block.event.title,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = fg,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (heightDp >= 44.dp) {
+                                    Text(
+                                        text = FormatUtils.formatTime(block.event.startEpochMillis, tz.id, use24Hour),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = fg.copy(alpha = 0.9f),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            FloatingActionButton(
+                onClick = onAddBlock,
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .padding(bottom = 90.dp)
+                    .testTag("timeblock_add_fab")
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = "إضافة كتلة زمنية")
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimeBlockCategoriesDialog(
+    categories: List<TimeBlockCategoryEntity>,
+    isDark: Boolean,
+    onDismiss: () -> Unit,
+    onAdd: (String, String) -> Unit,
+    onDelete: (TimeBlockCategoryEntity) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var colorKey by remember { mutableStateOf(ApprovedAccentColors.first().key) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("تصنيفات الكتل الزمنية") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("اسم التصنيف") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(ApprovedAccentColors) { c ->
+                        val sel = c.key == colorKey
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(c.resolve(isDark))
+                                .border(if (sel) 2.dp else 0.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                .clickable { colorKey = c.key }
+                        )
+                    }
+                }
+                Button(
+                    onClick = { onAdd(name.trim(), colorKey); name = "" },
+                    enabled = name.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) { Text("إضافة التصنيف") }
+                HorizontalDivider()
+                categories.forEach { cat ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(accentColorByKey(cat.colorKey).resolve(isDark)))
+                        Spacer(Modifier.width(8.dp))
+                        Text(cat.name, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { onDelete(cat) }) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف التصنيف")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("إغلاق") } }
+    )
+}
+
+@Composable
+private fun TimeBlockEditorDialog(
+    initialDayMillis: Long,
+    existing: CalendarEventEntity?,
+    categories: List<TimeBlockCategoryEntity>,
+    use24Hour: Boolean,
+    isDark: Boolean,
+    tz: TimeZone,
+    onDismiss: () -> Unit,
+    onSave: (CalendarEventEntity, String, Boolean) -> Unit,
+    onDelete: (() -> Unit)?
+) {
+    var title by remember { mutableStateOf(existing?.title ?: "") }
+    var selectedCatId by remember { mutableStateOf(existing?.categoryId) }
+    var colorKey by remember { mutableStateOf(existing?.effectiveColorKey ?: ApprovedAccentColors.first().key) }
+    val initStartCal = remember { Calendar.getInstance(tz).apply { timeInMillis = existing?.startEpochMillis ?: (initialDayMillis + 9 * 3_600_000L) } }
+    val initEndCal = remember { Calendar.getInstance(tz).apply { timeInMillis = existing?.endEpochMillis ?: (initialDayMillis + 10 * 3_600_000L) } }
+    var startHour by remember { mutableIntStateOf(initStartCal.get(Calendar.HOUR_OF_DAY)) }
+    var startMin by remember { mutableIntStateOf(initStartCal.get(Calendar.MINUTE)) }
+    var endHour by remember { mutableIntStateOf(initEndCal.get(Calendar.HOUR_OF_DAY)) }
+    var endMin by remember { mutableIntStateOf(initEndCal.get(Calendar.MINUTE)) }
+    var pickStart by remember { mutableStateOf(false) }
+    var pickEnd by remember { mutableStateOf(false) }
+
+    if (pickStart) {
+        CircularTimePickerDialog(
+            initialHour24 = startHour,
+            initialMinute = startMin,
+            use24Hour = use24Hour,
+            title = "وقت البداية",
+            onDismiss = { pickStart = false },
+            onConfirm = { h, m -> startHour = h; startMin = m; pickStart = false }
+        )
+    }
+    if (pickEnd) {
+        CircularTimePickerDialog(
+            initialHour24 = endHour,
+            initialMinute = endMin,
+            use24Hour = use24Hour,
+            title = "وقت النهاية",
+            onDismiss = { pickEnd = false },
+            onConfirm = { h, m -> endHour = h; endMin = m; pickEnd = false }
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "إضافة كتلة زمنية" else "تعديل الكتلة") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("العنوان") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { pickStart = true }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                        Text("من: ${FormatUtils.formatHourMinute(startHour, startMin, use24Hour)}")
+                    }
+                    OutlinedButton(onClick = { pickEnd = true }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                        Text("إلى: ${FormatUtils.formatHourMinute(endHour, endMin, use24Hour)}")
+                    }
+                }
+                if (categories.isNotEmpty()) {
+                    Text("التصنيف", style = MaterialTheme.typography.labelMedium)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item {
+                            FilterChip(
+                                selected = selectedCatId == null,
+                                onClick = { selectedCatId = null },
+                                label = { Text("بدون") },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                        items(categories) { cat ->
+                            FilterChip(
+                                selected = selectedCatId == cat.id,
+                                onClick = { selectedCatId = cat.id; colorKey = cat.colorKey },
+                                label = { Text(cat.name) },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                    }
+                }
+                Text("اللون (من الألوان العشرة المعتمدة)", style = MaterialTheme.typography.labelMedium)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(ApprovedAccentColors) { c ->
+                        val sel = c.key == colorKey
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(c.resolve(isDark))
+                                .border(if (sel) 2.5.dp else 0.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                .clickable { colorKey = c.key }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val sMs = initialDayMillis + (startHour * 60 + startMin) * 60_000L
+                    val rawEnd = initialDayMillis + (endHour * 60 + endMin) * 60_000L
+                    val eMs = if (rawEnd > sMs) rawEnd else sMs + 30 * 60_000L
+                    val catChanged = existing != null && existing.categoryId != null && existing.effectiveColorKey != colorKey
+                    val ev = existing?.copy(
+                        title = title.trim(),
+                        startEpochMillis = sMs,
+                        endEpochMillis = eMs,
+                        categoryId = selectedCatId,
+                        effectiveColorKey = colorKey
+                    ) ?: CalendarEventEntity(
+                        title = title.trim(),
+                        startEpochMillis = sMs,
+                        endEpochMillis = eMs,
+                        isTimeBlock = true,
+                        categoryId = selectedCatId,
+                        effectiveColorKey = colorKey
+                    )
+                    onSave(ev, colorKey, catChanged)
+                },
+                enabled = title.isNotBlank()
+            ) { Text("حفظ") }
+        },
+        dismissButton = {
+            Row {
+                if (onDelete != null) {
+                    TextButton(onClick = onDelete) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+                }
+                TextButton(onClick = onDismiss) { Text("إلغاء") }
+            }
+        }
+    )
+}
+
+private fun startOfDay(millis: Long, tz: TimeZone): Long {
+    return Calendar.getInstance(tz).apply {
+        timeInMillis = millis
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+}
+
+@Composable
+private fun YearOverviewBody(
+    anchorMillis: Long,
+    tz: TimeZone,
+    onPickMonth: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val months = HijriCalendar.gregorianMonthNamesAr
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(bottom = 100.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(months.chunked(3)) { row ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { mName ->
+                    val idx = months.indexOf(mName)
+                    MawaqeetCard(
+                        onClick = { onPickMonth(idx) },
+                        contentPadding = 14.dp,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(mName, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalendarSettingsDialog(
+    settings: AppSettingsEntity,
+    onDismiss: () -> Unit,
+    onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("إعدادات التقويم") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("إظهار المناسبات الدينية المحسوبة", modifier = Modifier.weight(1f))
+                    Switch(checked = settings.showReligiousOccasions, onCheckedChange = { onUpdateSettings { s -> s.copy(showReligiousOccasions = it) } })
+                }
+                Text("الاحتفاظ بالمواعيد الماضية", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("RETAIN_ALL" to "الاحتفاظ", "AUTO_DELETE" to "حذف تلقائي", "MANUAL" to "يدوي").forEach { (k, l) ->
+                        FilterChip(selected = settings.calendarPastRetentionMode == k, onClick = { onUpdateSettings { s -> s.copy(calendarPastRetentionMode = k) } }, label = { Text(l) }, modifier = Modifier.heightIn(min = 48.dp))
+                    }
+                }
+                Text("نطاق ساعات الكتل الزمنية (${settings.timeBlockStartHour}:00 - ${settings.timeBlockEndHour}:00)", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { onUpdateSettings { s -> s.copy(timeBlockStartHour = (s.timeBlockStartHour + 1).coerceAtMost(12)) } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("بدء +1") }
+                    OutlinedButton(onClick = { onUpdateSettings { s -> s.copy(timeBlockStartHour = (s.timeBlockStartHour - 1).coerceAtLeast(0)) } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("بدء -1") }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("إغلاق") } }
+    )
+}
+
+private fun shiftAnchor(anchor: Long, mode: String, dir: Int, tz: TimeZone): Long {
+    val c = Calendar.getInstance(tz).apply { timeInMillis = anchor }
+    when (mode) {
+        "DAY" -> c.add(Calendar.DAY_OF_MONTH, dir)
+        "WEEK" -> c.add(Calendar.WEEK_OF_YEAR, dir)
+        "YEAR" -> c.add(Calendar.YEAR, dir)
+        else -> c.add(Calendar.MONTH, dir)
+    }
+    return startOfDay(c.timeInMillis, tz)
+}
+
+private fun calendarDowToJavaTime(calDow: Int): Int = when (calDow) {
+    Calendar.MONDAY -> 1
+    Calendar.TUESDAY -> 2
+    Calendar.WEDNESDAY -> 3
+    Calendar.THURSDAY -> 4
+    Calendar.FRIDAY -> 5
+    Calendar.SATURDAY -> 6
+    else -> 7
+}
+
+private fun buildMonthGridDays(anchorMillis: Long, weekStartDay: Int, tz: TimeZone): List<Long> {
+    val base = listOf(1, 2, 3, 4, 5, 6, 7)
+    val startIdx = base.indexOf(weekStartDay).coerceAtLeast(0)
+    val order = base.drop(startIdx) + base.take(startIdx)
+
+    val c = Calendar.getInstance(tz).apply {
+        timeInMillis = anchorMillis
+        set(Calendar.DAY_OF_MONTH, 1)
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val leadOffset = order.indexOf(calendarDowToJavaTime(c.get(Calendar.DAY_OF_WEEK))).coerceAtLeast(0)
+    c.add(Calendar.DAY_OF_MONTH, -leadOffset)
+    return (0 until 42).map { i ->
+        val cc = (c.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, i) }
+        startOfDay(cc.timeInMillis, tz)
+    }
+}

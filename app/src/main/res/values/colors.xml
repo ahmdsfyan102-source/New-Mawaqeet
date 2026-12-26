@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="warm_ivory">#FFEEE7DC</color>
+    <color name="espresso_brown">#FF3C1810</color>
+    <color name="muted_gold">#FFC0903C</color>
+    <color name="night_background">#FF211A17</color>
+    <color name="logo_background">#FFEEE5DC</color>
+</resources>

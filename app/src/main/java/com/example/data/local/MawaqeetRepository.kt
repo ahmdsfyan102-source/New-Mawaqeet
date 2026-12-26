@@ -1,0 +1,299 @@
+package com.example.data.local
+
+import androidx.room.withTransaction
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+class MawaqeetRepository(private val db: MawaqeetDatabase) {
+    private val settingsDao = db.settingsDao()
+    private val dhikrDao = db.dhikrDao()
+    private val tasbeehDao = db.tasbeehDao()
+    private val calendarDao = db.calendarDao()
+    private val lifeDao = db.lifeModulesDao()
+
+    val settingsFlow: Flow<AppSettingsEntity> = settingsDao.observeSettings()
+        .map { it ?: AppSettingsEntity() }
+
+    val prayerConfigsFlow: Flow<List<PrayerConfigEntity>> = settingsDao.observePrayerConfigs()
+    val sunnahProgressFlow: Flow<SunnahRawatibProgressEntity> = settingsDao.observeSunnahProgress()
+        .map { it ?: SunnahRawatibProgressEntity() }
+
+    val allDhikrsFlow: Flow<List<DhikrItemEntity>> = dhikrDao.observeAll()
+    val tasbeehListFlow: Flow<List<TasbeehEntity>> = tasbeehDao.observeAll()
+    val timeBlockCategoriesFlow: Flow<List<TimeBlockCategoryEntity>> = calendarDao.observeCategories()
+    val calendarEventsFlow: Flow<List<CalendarEventEntity>> = calendarDao.observeAllEvents()
+    val tasksFlow: Flow<List<TaskEntity>> = calendarDao.observeTasks()
+    val notesFlow: Flow<List<NoteEntity>> = calendarDao.observeNotes()
+
+    val occasionsFlow: Flow<List<OccasionEntity>> = lifeDao.observeOccasions()
+    val medicationPeopleFlow: Flow<List<MedicationPersonEntity>> = lifeDao.observePeople()
+    val medicationsFlow: Flow<List<MedicationEntity>> = lifeDao.observeMedications()
+    val doseLogsFlow: Flow<List<MedicationDoseLogEntity>> = lifeDao.observeDoseLogs()
+    val obligationsFlow: Flow<List<FinancialObligationEntity>> = lifeDao.observeObligations()
+    val allInstallmentsFlow: Flow<List<FinancialInstallmentEntity>> = lifeDao.observeAllInstallments()
+    val distinctPartiesFlow: Flow<List<String>> = lifeDao.observeDistinctPartyNames()
+    val studyEventsFlow: Flow<List<StudyEventEntity>> = lifeDao.observeStudyEvents()
+
+    suspend fun ensureInitialized() {
+        db.withTransaction {
+            if (settingsDao.getSettingsOnce() == null) {
+                settingsDao.upsertSettings(AppSettingsEntity())
+            }
+            val defaults = listOf("FAJR", "SUNRISE", "DHUHR", "ASR", "MAGHRIB", "ISHA").map { key ->
+                PrayerConfigEntity(
+                    prayerKey = key,
+                    adhanEnabled = key != "SUNRISE",
+                    autoVibrate = key != "SUNRISE"
+                )
+            }
+            settingsDao.insertAllPrayerConfigsIgnore(defaults)
+            if (settingsDao.getSunnahProgressOnce() == null) {
+                settingsDao.upsertSunnahProgress(
+                    SunnahRawatibProgressEntity(currentDateIso = todayIso(TimeZone.getDefault().id))
+                )
+            }
+            // Seed minimal universal short tasbih words for "واذكروا الله" only — zero fabricated sources or rulings
+            val existingFloating = dhikrDao.getEnabledFloatingDhikrsOnce()
+            if (existingFloating.isEmpty()) {
+                val baseWords = listOf(
+                    "سبحان الله",
+                    "الحمد لله",
+                    "لا إله إلا الله",
+                    "الله أكبر",
+                    "أستغفر الله",
+                    "سبحان الله وبحمده"
+                )
+                dhikrDao.insertAllIgnore(
+                    baseWords.mapIndexed { idx, txt ->
+                        DhikrItemEntity(
+                            categoryKey = "WADHKURU",
+                            text = txt,
+                            targetCount = 1,
+                            remainingCount = 1,
+                            sortOrder = idx,
+                            isUserAdded = false
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    suspend fun getSettingsOnce(): AppSettingsEntity = settingsDao.getSettingsOnce() ?: AppSettingsEntity()
+    suspend fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) {
+        db.withTransaction {
+            val current = settingsDao.getSettingsOnce() ?: AppSettingsEntity()
+            settingsDao.upsertSettings(transform(current).copy(updatedAtMillis = System.currentTimeMillis()))
+        }
+    }
+
+    suspend fun upsertPrayerConfig(config: PrayerConfigEntity) = settingsDao.upsertPrayerConfig(config)
+    suspend fun getAllPrayerConfigsOnce(): List<PrayerConfigEntity> = settingsDao.getAllPrayerConfigsOnce()
+
+    // Sunnah Rawatib atomic daily reset & completion tracking
+    suspend fun checkSunnahDayRollover(timeZoneId: String) {
+        val today = todayIso(timeZoneId)
+        db.withTransaction {
+            val cur = settingsDao.getSunnahProgressOnce() ?: SunnahRawatibProgressEntity(currentDateIso = today)
+            if (cur.currentDateIso != today) {
+                val yesterday = yesterdayIso(timeZoneId)
+                val keepStreak = cur.lastCompletedDateIso == yesterday
+                settingsDao.upsertSunnahProgress(
+                    cur.copy(
+                        currentDateIso = today,
+                        fajrBefore = 0,
+                        dhuhrBefore = 0,
+                        dhuhrAfter = 0,
+                        maghribAfter = 0,
+                        ishaAfter = 0,
+                        consecutiveCompletedDays = if (keepStreak) cur.consecutiveCompletedDays else 0
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun tapSunnahCell(cellKey: String, timeZoneId: String) {
+        val today = todayIso(timeZoneId)
+        db.withTransaction {
+            val cur = settingsDao.getSunnahProgressOnce() ?: SunnahRawatibProgressEntity(currentDateIso = today)
+            val prevTotal = cur.dailyTotal
+            val updated = when (cellKey) {
+                "FAJR_BEFORE" -> cur.copy(fajrBefore = if (cur.fajrBefore >= 2) 0 else 2)
+                "DHUHR_BEFORE" -> cur.copy(dhuhrBefore = when (cur.dhuhrBefore) { 0 -> 2; 2 -> 4; else -> 0 })
+                "DHUHR_AFTER" -> cur.copy(dhuhrAfter = if (cur.dhuhrAfter >= 2) 0 else 2)
+                "MAGHRIB_AFTER" -> cur.copy(maghribAfter = if (cur.maghribAfter >= 2) 0 else 2)
+                "ISHA_AFTER" -> cur.copy(ishaAfter = if (cur.ishaAfter >= 2) 0 else 2)
+                else -> cur
+            }.copy(currentDateIso = today)
+
+            val finalState = if (updated.dailyTotal == 12 && prevTotal < 12 && updated.lastCompletedDateIso != today) {
+                val yesterday = yesterdayIso(timeZoneId)
+                val newStreak = if (updated.lastCompletedDateIso == yesterday) updated.consecutiveCompletedDays + 1 else 1
+                updated.copy(
+                    totalCompletedDays = updated.totalCompletedDays + 1,
+                    consecutiveCompletedDays = newStreak,
+                    lastCompletedDateIso = today
+                )
+            } else updated
+            settingsDao.upsertSunnahProgress(finalState)
+        }
+    }
+
+    // Dhikr
+    fun observeDhikrsByCategory(category: String): Flow<List<DhikrItemEntity>> = dhikrDao.observeByCategory(category)
+    suspend fun getEnabledFloatingDhikrsOnce(): List<DhikrItemEntity> = dhikrDao.getEnabledFloatingDhikrsOnce()
+    suspend fun upsertDhikr(item: DhikrItemEntity) = dhikrDao.upsert(item)
+    suspend fun updateDhikr(item: DhikrItemEntity) = dhikrDao.update(item)
+    suspend fun deleteDhikr(item: DhikrItemEntity) = dhikrDao.delete(item)
+    suspend fun decrementDhikr(item: DhikrItemEntity) {
+        if (item.remainingCount > 0) {
+            dhikrDao.updateRemaining(item.id, item.remainingCount - 1)
+        }
+    }
+    suspend fun resetDhikrCategory(category: String) = dhikrDao.resetCategoryCounts(category)
+
+    // Tasbeeh
+    suspend fun upsertTasbeeh(item: TasbeehEntity) = tasbeehDao.upsert(item)
+    suspend fun deleteTasbeeh(item: TasbeehEntity) = tasbeehDao.delete(item)
+    suspend fun incrementTasbeeh(id: Long, delta: Int) {
+        db.withTransaction {
+            val cur = tasbeehDao.getById(id) ?: return@withTransaction
+            if (delta > 0) {
+                val next = cur.currentCount + 1
+                if (cur.targetCount > 0 && next >= cur.targetCount) {
+                    tasbeehDao.update(
+                        cur.copy(currentCount = 0, completedRounds = cur.completedRounds + 1)
+                    )
+                } else {
+                    tasbeehDao.update(cur.copy(currentCount = next))
+                }
+            } else if (delta < 0 && cur.currentCount > 0) {
+                tasbeehDao.update(cur.copy(currentCount = cur.currentCount - 1))
+            }
+        }
+    }
+    suspend fun resetTasbeehRound(id: Long) {
+        db.withTransaction {
+            val cur = tasbeehDao.getById(id) ?: return@withTransaction
+            tasbeehDao.update(cur.copy(currentCount = 0))
+        }
+    }
+    suspend fun resetTasbeehAll(id: Long) {
+        db.withTransaction {
+            val cur = tasbeehDao.getById(id) ?: return@withTransaction
+            tasbeehDao.update(cur.copy(currentCount = 0, completedRounds = 0))
+        }
+    }
+    suspend fun applyTasbeehGroupSettings(ids: List<Long>, sound: Boolean, haptic: Boolean, target: Int) {
+        if (ids.isNotEmpty()) tasbeehDao.updateGroupSettings(ids, sound, haptic, target)
+    }
+
+    // Calendar & Time Blocks
+    suspend fun upsertCategory(cat: TimeBlockCategoryEntity) = calendarDao.upsertCategory(cat)
+    suspend fun deleteCategory(cat: TimeBlockCategoryEntity) = calendarDao.deleteCategory(cat)
+    suspend fun changeBlockColorSingle(event: CalendarEventEntity, colorKey: String) {
+        calendarDao.updateEvent(event.copy(colorOverrideKey = colorKey, effectiveColorKey = colorKey))
+    }
+    suspend fun changeCategoryAndAllBlocksColor(categoryId: Long, colorKey: String) {
+        db.withTransaction {
+            calendarDao.updateCategoryColor(categoryId, colorKey)
+            calendarDao.updateEventsColorForCategory(categoryId, colorKey)
+        }
+    }
+    suspend fun upsertEvent(event: CalendarEventEntity) = calendarDao.upsertEvent(event)
+    suspend fun deleteEvent(event: CalendarEventEntity) = calendarDao.deleteEvent(event)
+    suspend fun deleteFutureOccurrences(seriesId: String, fromMillis: Long) = calendarDao.deleteFutureOccurrences(seriesId, fromMillis)
+    suspend fun updateWholeSeries(event: CalendarEventEntity) {
+        val sid = event.recurrenceSeriesId ?: return calendarDao.updateEvent(event).let {}
+        calendarDao.updateWholeSeries(sid, event.title, event.description, event.location, event.effectiveColorKey, event.reminderMinutesBefore)
+    }
+
+    // Tasks & Notes
+    suspend fun upsertTask(task: TaskEntity) = calendarDao.upsertTask(task)
+    suspend fun deleteTask(task: TaskEntity) = calendarDao.deleteTask(task)
+    suspend fun upsertNote(note: NoteEntity) = calendarDao.upsertNote(note)
+    suspend fun deleteNote(note: NoteEntity) = calendarDao.deleteNote(note)
+
+    // Occasions
+    suspend fun upsertOccasion(item: OccasionEntity) = lifeDao.upsertOccasion(item)
+    suspend fun deleteOccasion(item: OccasionEntity) = lifeDao.deleteOccasion(item)
+
+    // Medications
+    suspend fun upsertPerson(person: MedicationPersonEntity) = lifeDao.upsertPerson(person)
+    suspend fun deletePerson(person: MedicationPersonEntity) = lifeDao.deletePerson(person)
+    suspend fun upsertMedication(med: MedicationEntity) = lifeDao.upsertMedication(med)
+    suspend fun deleteMedication(med: MedicationEntity) = lifeDao.deleteMedication(med)
+    suspend fun recordDoseAction(log: MedicationDoseLogEntity, newStatus: String) {
+        db.withTransaction {
+            val med = lifeDao.getMedicationOnce(log.medicationId)
+            if (med == null || med.historyEnabled || newStatus == "PENDING" || newStatus == "SNOOZED") {
+                lifeDao.upsertDoseLog(log.copy(status = newStatus, recordedAtMillis = System.currentTimeMillis()))
+            } else {
+                lifeDao.upsertDoseLog(log.copy(status = newStatus, recordedAtMillis = System.currentTimeMillis()))
+            }
+            if (newStatus == "TAKEN" && med != null && med.stockEnabled && med.currentStock > 0) {
+                lifeDao.updateMedication(med.copy(currentStock = med.currentStock - 1))
+            }
+        }
+    }
+
+    // Financial Obligations
+    suspend fun saveObligationWithInstallments(
+        obligation: FinancialObligationEntity,
+        installments: List<FinancialInstallmentEntity>
+    ): Long {
+        return db.withTransaction {
+            val id = lifeDao.upsertObligation(obligation)
+            val realId = if (obligation.id == 0L) id else obligation.id
+            lifeDao.deleteInstallmentsFor(realId)
+            if (installments.isNotEmpty()) {
+                lifeDao.insertInstallments(installments.map { it.copy(obligationId = realId) })
+            }
+            realId
+        }
+    }
+
+    suspend fun recordPartialPayment(obligationId: Long, amount: Double, method: String, notes: String) {
+        db.withTransaction {
+            val ob = lifeDao.getObligationOnce(obligationId) ?: return@withTransaction
+            lifeDao.insertPayment(
+                FinancialPaymentEntity(
+                    obligationId = obligationId,
+                    amount = amount,
+                    paidAtMillis = System.currentTimeMillis(),
+                    method = method,
+                    notes = notes
+                )
+            )
+            val newPaid = (ob.paidAmount + amount).coerceAtMost(ob.totalAmount)
+            val settled = newPaid >= ob.totalAmount - 0.001
+            lifeDao.updateObligation(ob.copy(paidAmount = newPaid, isSettled = settled))
+        }
+    }
+
+    fun observePaymentsFor(obligationId: Long): Flow<List<FinancialPaymentEntity>> = lifeDao.observePaymentsFor(obligationId)
+    suspend fun deleteObligation(item: FinancialObligationEntity) = lifeDao.deleteObligation(item)
+
+    // Study
+    suspend fun upsertStudyEvent(item: StudyEventEntity) = lifeDao.upsertStudyEvent(item)
+    suspend fun deleteStudyEvent(item: StudyEventEntity) = lifeDao.deleteStudyEvent(item)
+
+    companion object {
+        fun todayIso(timeZoneId: String): String {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            sdf.timeZone = TimeZone.getTimeZone(timeZoneId)
+            return sdf.format(Date())
+        }
+
+        fun yesterdayIso(timeZoneId: String): String {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            sdf.timeZone = TimeZone.getTimeZone(timeZoneId)
+            return sdf.format(Date(System.currentTimeMillis() - 86_400_000L))
+        }
+    }
+}

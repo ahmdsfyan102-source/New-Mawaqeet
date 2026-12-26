@@ -1,0 +1,241 @@
+package com.example.ui.screens.sakinah
+
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.example.data.local.*
+import com.example.platform.LocalCrypto
+import com.example.ui.components.MawaqeetCard
+import com.example.ui.theme.LocalMawaqeetTokens
+
+/**
+ * 12-card Sakinah Settings sub-page including Stop-Sakinah guard (blocked while active lock exists)
+ * and honest Android OS permission checks.
+ */
+@Composable
+internal fun SakinahSettingsPage(
+    settings: AppSettingsEntity,
+    appLists: List<SakinahAppListEntity>,
+    activeSessions: List<SakinahActiveSessionEntity>,
+    hasActiveStrict: Boolean,
+    installedApps: List<*>,
+    onBack: () -> Unit,
+    onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
+    onUpsertAppEntry: (SakinahAppListEntity) -> Unit,
+    onDeleteAppEntry: (SakinahAppListEntity) -> Unit
+) {
+    BackHandler { onBack() }
+    val context = LocalContext.current
+    val tokens = LocalMawaqeetTokens.current
+    var phrase by remember(settings.sakinahBlockPhrase) { mutableStateOf(settings.sakinahBlockPhrase) }
+    var pinInput by remember { mutableStateOf("") }
+    var guardMsg by remember { mutableStateOf<String?>(null) }
+
+    val canOverlay = remember { Settings.canDrawOverlays(context) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = tokens.spacing.screenPadding),
+        contentPadding = PaddingValues(top = 6.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.Rounded.ArrowForward, contentDescription = "رجوع")
+                }
+                Text("إعدادات سكينة (12 بطاقة)", style = MaterialTheme.typography.titleMedium)
+            }
+        }
+
+        if (guardMsg != null) {
+            item {
+                MawaqeetCard(tintColor = tokens.goldContainer) {
+                    Text(guardMsg!!, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        // 1. Toggle Sakinah (blocked while active lock exists)
+        item {
+            MawaqeetCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, tint = tokens.goldText)
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("1. تفعيل سكينة", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            if (activeSessions.isNotEmpty()) "لا يمكن إيقاف سكينة أثناء وجود جلسة قفل نشطة."
+                            else "تشغيل أو إيقاف نظام التركيز بالكامل.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.secondaryText
+                        )
+                    }
+                    Switch(
+                        checked = settings.sakinahEnabled,
+                        onCheckedChange = { enable ->
+                            if (!enable && activeSessions.isNotEmpty()) {
+                                guardMsg = "يُمنع إيقاف سكينة أثناء وجود جلسة قفل نشطة."
+                            } else {
+                                guardMsg = null
+                                onUpdateSettings { it.copy(sakinahEnabled = enable) }
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
+        // 2. Display style
+        item {
+            MawaqeetCard {
+                Text("2. نمط عرض الجلسات", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("CARDS" to "بطاقات", "MINIMAL" to "مبسّط", "LIST" to "قائمة").forEach { (k, l) ->
+                        FilterChip(selected = settings.sakinahSessionDisplayStyle == k, onClick = { onUpdateSettings { it.copy(sakinahSessionDisplayStyle = k) } }, label = { Text(l) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                    }
+                }
+            }
+        }
+
+        // 3. Block screen style
+        item {
+            MawaqeetCard {
+                Text("3. نمط شاشة التذكير عند الحظر", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = settings.sakinahBlockDisplayStyle == "FULLSCREEN", onClick = { onUpdateSettings { it.copy(sakinahBlockDisplayStyle = "FULLSCREEN") } }, label = { Text("شاشة كاملة") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                    FilterChip(selected = settings.sakinahBlockDisplayStyle == "POPUP", onClick = { onUpdateSettings { it.copy(sakinahBlockDisplayStyle = "POPUP") } }, label = { Text("نافذة منبثقة") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                }
+            }
+        }
+
+        // 4. Custom phrase
+        item {
+            MawaqeetCard {
+                Text("4. رسالة التركيز الافتراضية", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(value = phrase, onValueChange = { phrase = it }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
+                Button(onClick = { onUpdateSettings { it.copy(sakinahBlockPhrase = phrase) } }, modifier = Modifier.heightIn(min = 48.dp)) { Text("حفظ العبارة") }
+            }
+        }
+
+        // 5. Sound & Haptics
+        item {
+            MawaqeetCard {
+                Text("5. الصوت والاهتزاز", style = MaterialTheme.typography.titleSmall)
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("صوت التنبيه", modifier = Modifier.weight(1f))
+                    Switch(checked = settings.sakinahSoundEnabled, onCheckedChange = { onUpdateSettings { s -> s.copy(sakinahSoundEnabled = it) } })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("الاهتزاز", modifier = Modifier.weight(1f))
+                    Switch(checked = settings.sakinahHapticEnabled, onCheckedChange = { onUpdateSettings { s -> s.copy(sakinahHapticEnabled = it) } })
+                }
+            }
+        }
+
+        // 6. General Lists summary
+        item {
+            MawaqeetCard {
+                Text("6. قوائم التطبيقات العامة", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "محظورة: ${appLists.count { it.listScope == "GENERAL_BLOCKED" }} • مسموحة: ${appLists.count { it.listScope == "GENERAL_ALLOWED" }} • مثبتة مقروءة: ${installedApps.size}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.secondaryText
+                )
+            }
+        }
+
+        // 7. Strict Mode protection note
+        item {
+            MawaqeetCard {
+                Text("7. الوضع الصارم والحماية", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    if (hasActiveStrict) "يوجد حالياً وضع صارم نشط؛ تم تعطيل الإيقاف اليدوي حتى انتهاء المدة."
+                    else "الوضع الصارم يمنع إيقاف الجلسة يدوياً من داخل التطبيق حتى انتهاء الوقت.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.secondaryText
+                )
+            }
+        }
+
+        // 8. Emergency PIN setup
+        item {
+            MawaqeetCard {
+                Text("8. رمز الطوارئ الاختياري", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(value = pinInput, onValueChange = { pinInput = it.filter(Char::isDigit).take(8) }, label = { Text("رمز PIN للطوارئ (4-8 أرقام)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
+                Button(
+                    enabled = pinInput.length >= 4,
+                    onClick = {
+                        val salt = LocalCrypto.generateSaltBase64()
+                        val hash = LocalCrypto.hashPassword(pinInput, salt)
+                        onUpdateSettings { it.copy(sakinahEmergencyPinHash = "$salt:$hash") }
+                        pinInput = ""
+                        guardMsg = "تم حفظ رمز الطوارئ محلياً."
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("حفظ رمز الطوارئ") }
+            }
+        }
+
+        // 9. Shared Android Permissions
+        item {
+            MawaqeetCard {
+                Text("9. الأذونات المطلوبة لسكينة", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(4.dp))
+                Text("الظهور فوق التطبيقات: ${if (canOverlay) "ممنوح" else "غير ممنوح"}", style = MaterialTheme.typography.bodySmall, color = if (canOverlay) tokens.successColor else tokens.warningColor)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))) }
+                    }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("إذن الظهور") }
+                    OutlinedButton(onClick = {
+                        runCatching { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+                    }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("بيانات الاستخدام") }
+                }
+            }
+        }
+
+        // 10. Geofence behavior
+        item {
+            MawaqeetCard {
+                Text("10. سلوك النطاقات الجغرافية المتداخلة", style = MaterialTheme.typography.titleSmall)
+                Text("تُدمج قوائم الحظر بالاتحاد عند تداخل أكثر من نطاق جغرافي، ويُحتفظ بالسجل لمدة 7 أيام فقط.", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
+            }
+        }
+
+        // 11. Daily Limit reset rule
+        item {
+            MawaqeetCard {
+                Text("11. تصفير الحدود اليومية", style = MaterialTheme.typography.titleSmall)
+                Text("يتم التصفير تلقائياً عند الساعة 00:00 حسب المنطقة الزمنية (${settings.timeZoneId}).", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
+            }
+        }
+
+        // 12. Battery & Honest limitation note
+        item {
+            MawaqeetCard {
+                Text("12. تحسين البطارية والقيود التقنية", style = MaterialTheme.typography.titleSmall)
+                Text("لضمان ثبات الجداول قد تحتاج لاستثناء التطبيق من توفير البطارية. لا يملك التطبيق صلاحيات نظام تمنع إلغاء التثبيت أو تجاوز إعدادات أندرويد.", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
+            }
+        }
+    }
+}
