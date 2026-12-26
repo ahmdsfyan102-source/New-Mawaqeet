@@ -56,15 +56,32 @@ object GeoNamesImporter {
             _lastError.value = null
             try {
                 val sdb: SupportSQLiteDatabase = db.openHelper.writableDatabase
+
+                // Version 2 replaces the former cities500-only cache with every GeoNames
+                // populated-place record from allCountries. Clear the old derived cache once,
+                // then preserve partial progress on retry if an import is interrupted.
+                val startedVersion = prefs.getInt(KEY_IMPORT_STARTED_VERSION, 0)
+                if (startedVersion < CURRENT_VERSION) {
+                    sdb.execSQL("DELETE FROM geonames_places")
+                    check(
+                        prefs.edit()
+                            .putInt(KEY_IMPORT_STARTED_VERSION, CURRENT_VERSION)
+                            .commit()
+                    ) { "تعذر حفظ حالة بدء تحديث قاعدة المدن." }
+                }
+
                 importFromStream(context, sdb)
                 val totalRows = db.geoPlaceDao().countPlaces()
 
                 check(totalRows >= MIN_EXPECTED_PLACES) {
                     "ملف GeoNames المحلي غير مكتمل أو غير صالح؛ لم يتم استيراد الحد الأدنى المتوقع من الأماكن المأهولة."
                 }
-                check(prefs.edit().putInt(KEY_IMPORTED_VERSION, CURRENT_VERSION).commit()) {
-                    "تعذر حفظ إصدار قاعدة بيانات المدن."
-                }
+                check(
+                    prefs.edit()
+                        .putInt(KEY_IMPORTED_VERSION, CURRENT_VERSION)
+                        .remove(KEY_IMPORT_STARTED_VERSION)
+                        .commit()
+                ) { "تعذر حفظ إصدار قاعدة بيانات المدن." }
 
                 _importedCount.value = totalRows
                 _isReady.value = true
