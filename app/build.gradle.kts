@@ -1,4 +1,16 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.BufferedInputStream
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.URL
+import java.nio.charset.StandardCharsets
+import java.util.Locale
+import java.util.zip.GZIPOutputStream
+import java.util.zip.ZipInputStream
 
 plugins {
   alias(libs.plugins.android.application)
@@ -79,6 +91,159 @@ secrets {
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+
+// Build-time preparation of the complete GeoNames populated-place catalogue.
+// The APK contains a locally compressed, offline-ready P-class dataset. The full upstream dump
+// is cached in .gradle and only the populated-place records are emitted; no population threshold
+// is applied. This download runs on the developer's build machine, never on the user's phone.
+val geoNamesCacheDir = layout.projectDirectory.dir(".gradle/geonames")
+val geoNamesZipFile = geoNamesCacheDir.file("allCountries.zip")
+val geoNamesGeneratedAssetsDir = geoNamesCacheDir.dir("generated-assets")
+val geoNamesPlacesAsset = geoNamesGeneratedAssetsDir.file("geonames_places.tsv.gz")
+
+android.sourceSets.getByName("main").assets.srcDir(geoNamesGeneratedAssetsDir)
+
+val prepareGeoNamesDataset by tasks.registering {
+  outputs.file(geoNamesPlacesAsset)
+
+  doLast {
+    val outputFile = geoNamesPlacesAsset.asFile
+    val zipFile = geoNamesZipFile.asFile
+    val refreshRequested = providers.gradleProperty("refreshGeoNames").orNull == "true"
+
+    if (!refreshRequested && outputFile.exists() && outputFile.length() > 1_000_000L) {
+      logger.lifecycle("GeoNames populated-place asset is already prepared: ${outputFile.length()} bytes")
+      return@doLast
+    }
+
+    geoNamesCacheDir.asFile.mkdirs()
+    geoNamesGeneratedAssetsDir.asFile.mkdirs()
+
+    if (refreshRequested || !zipFile.exists() || zipFile.length() < 50_000_000L) {
+      val partialZip = File(zipFile.parentFile, "allCountries.zip.part")
+      partialZip.delete()
+      logger.lifecycle("Downloading the official GeoNames allCountries.zip dataset (large download)...")
+      val connection = URL("https://download.geonames.org/export/dump/allCountries.zip")
+        .openConnection()
+        .apply {
+          connectTimeout = 30_000
+          readTimeout = 300_000
+          setRequestProperty("User-Agent", "MAWAQEET-Android-Build/1.0")
+        }
+      connection.getInputStream().use { input ->
+        BufferedInputStream(input, 1024 * 1024).use { buffered ->
+          FileOutputStream(partialZip).use { output ->
+            val buffer = ByteArray(1024 * 1024)
+            while (true) {
+              val read = buffered.read(buffer)
+              if (read < 0) break
+              output.write(buffer, 0, read)
+            }
+            output.fd.sync()
+          }
+        }
+      }
+      check(partialZip.length() >= 50_000_000L) {
+        "GeoNames download is incomplete. Delete .gradle/geonames/allCountries.zip.part and retry."
+      }
+      if (zipFile.exists()) zipFile.delete()
+      check(partialZip.renameTo(zipFile)) { "Could not finalize the downloaded GeoNames archive." }
+    }
+
+    val partialOutput = File(outputFile.parentFile, "geonames_places.tsv.gz.part")
+    partialOutput.delete()
+    var exportedPlaces = 0L
+    var scannedRows = 0L
+    var foundSourceFile = false
+
+    try {
+      ZipInputStream(BufferedInputStream(zipFile.inputStream(), 1024 * 1024)).use { zip ->
+        var entry = zip.nextEntry
+        while (entry != null && entry.name != "allCountries.txt") {
+          zip.closeEntry()
+          entry = zip.nextEntry
+        }
+        check(entry != null) { "The downloaded ZIP does not contain allCountries.txt." }
+        foundSourceFile = true
+
+        BufferedReader(InputStreamReader(zip, StandardCharsets.UTF_8), 1024 * 1024).use { reader ->
+          GZIPOutputStream(FileOutputStream(partialOutput), 1024 * 1024).use { gzip ->
+            BufferedWriter(OutputStreamWriter(gzip, StandardCharsets.UTF_8), 1024 * 1024).use { writer ->
+              while (true) {
+                val line = reader.readLine() ?: break
+                scannedRows++
+
+                // Feature class is column 7 (zero-based 6). Skip all non-populated features
+                // before splitting the entire row to reduce allocations over 13M+ records.
+                var fieldStart = 0
+                var featureClass = ""
+                for (fieldIndex in 0..6) {
+                  val tab = line.indexOf('\t', fieldStart)
+                  if (tab < 0) break
+                  if (fieldIndex == 6) featureClass = line.substring(fieldStart, tab)
+                  fieldStart = tab + 1
+                }
+                if (featureClass != "P") continue
+
+                val fields = line.split('\t')
+                if (fields.size < 19) continue
+                val latitude = fields[4].toDoubleOrNull() ?: continue
+                val longitude = fields[5].toDoubleOrNull() ?: continue
+                if (!latitude.isFinite() || latitude !in -90.0..90.0 || !longitude.isFinite()) continue
+
+                val countryIso = fields[8]
+                val countryNameAr = if (countryIso.isBlank()) "" else {
+                  Locale("", countryIso).getDisplayCountry(Locale.forLanguageTag("ar"))
+                }
+                val outputFields = listOf(
+                  fields[0],                         // GeoNames ID
+                  fields[1],                         // UTF-8 primary name
+                  fields[2],                         // ASCII name
+                  countryNameAr,                     // localized country name
+                  countryIso,
+                  fields[10],                        // admin1 code
+                  fields[11],                        // admin2 code
+                  fields[4],                         // latitude
+                  fields[5],                         // longitude
+                  fields[6],                         // feature class (P)
+                  fields[7],                         // feature code
+                  fields[14].ifBlank { "0" },        // population; zero is retained
+                  fields[17],                        // IANA timezone ID
+                  fields[3]                          // alternate names
+                )
+                writer.write(outputFields.joinToString("\t"))
+                writer.newLine()
+                exportedPlaces++
+
+                if (exportedPlaces % 500_000L == 0L) {
+                  logger.lifecycle("GeoNames: exported ${exportedPlaces} populated places from ${scannedRows} records...")
+                }
+              }
+            }
+          }
+        }
+      }
+
+      check(foundSourceFile) { "GeoNames allCountries.txt was not found in the official archive." }
+      check(exportedPlaces >= 1_000_000L) {
+        "GeoNames export appears incomplete: only ${exportedPlaces} populated-place records were processed."
+      }
+      if (outputFile.exists()) outputFile.delete()
+      check(partialOutput.renameTo(outputFile)) { "Could not finalize the generated GeoNames asset." }
+      logger.lifecycle("GeoNames ready: ${exportedPlaces} populated places; zero-population settlements were retained.")
+    } catch (error: Exception) {
+      partialOutput.delete()
+      throw GradleException(
+        "Could not prepare the allCountries populated-place dataset. Check the build-machine network and disk space, then retry. Details: ${error.message}",
+        error
+      )
+    }
+  }
+}
+
+tasks.named("preBuild").configure {
+  dependsOn(prepareGeoNamesDataset)
+}
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
