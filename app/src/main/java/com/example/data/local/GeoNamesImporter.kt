@@ -20,6 +20,7 @@ import java.util.zip.GZIPInputStream
 object GeoNamesImporter {
     const val ASSET_PATH = "geonames_places.tsv.gz"
     const val CURRENT_VERSION = 1
+    private const val MIN_EXPECTED_PLACES = 200_000
     private const val PREFS_NAME = "mawaqeet_geonames_meta"
     private const val KEY_IMPORTED_VERSION = "imported_version"
 
@@ -43,7 +44,7 @@ object GeoNamesImporter {
             val existingCount = db.geoPlaceDao().countPlaces()
             val savedVersion = prefs.getInt(KEY_IMPORTED_VERSION, 0)
 
-            if (savedVersion >= CURRENT_VERSION && existingCount > 1_000) {
+            if (savedVersion >= CURRENT_VERSION && existingCount >= MIN_EXPECTED_PLACES) {
                 _importedCount.value = existingCount
                 _lastError.value = null
                 _isReady.value = true
@@ -58,8 +59,8 @@ object GeoNamesImporter {
                 importFromStream(context, sdb)
                 val totalRows = db.geoPlaceDao().countPlaces()
 
-                check(totalRows > 1_000) {
-                    "ملف GeoNames المحلي فارغ أو غير صالح؛ لم يتم استيراد عدد كافٍ من المدن."
+                check(totalRows >= MIN_EXPECTED_PLACES) {
+                    "ملف GeoNames المحلي غير مكتمل أو غير صالح؛ لم يتم استيراد الحد الأدنى المتوقع من الأماكن المأهولة."
                 }
                 check(prefs.edit().putInt(KEY_IMPORTED_VERSION, CURRENT_VERSION).commit()) {
                     "تعذر حفظ إصدار قاعدة بيانات المدن."
