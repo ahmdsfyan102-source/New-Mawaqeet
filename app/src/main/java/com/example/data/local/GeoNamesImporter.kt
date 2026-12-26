@@ -6,16 +6,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.zip.GZIPInputStream
 
 /**
- * Idempotent, versioned, streaming offline importer for the bundled real GeoNames dataset
- * (`assets/geonames_places.tsv.gz` generated from official GeoNames `cities500.zip`,
- * `admin1CodesASCII.txt`, and `countryInfo.txt` — 238,006 worldwide populated places,
- * 237,765 non-capitals, 246 countries).
+ * Idempotent, versioned, streaming offline importer for the bundled GeoNames cities500-derived
+ * populated-places dataset. Import requests are serialized so first-launch searches wait for it.
  */
 object GeoNamesImporter {
     const val ASSET_PATH = "geonames_places.tsv.gz"
@@ -29,28 +29,54 @@ object GeoNamesImporter {
     private val _importedCount = MutableStateFlow(0)
     val importedCount: StateFlow<Int> = _importedCount.asStateFlow()
 
-    suspend fun ensureImported(context: Context, db: MawaqeetDatabase) = withContext(Dispatchers.IO) {
-        if (_isImporting.value) return@withContext
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val existingCount = runCatching { db.geoPlaceDao().countPlaces() }.getOrDefault(0)
-        val savedVersion = prefs.getInt(KEY_IMPORTED_VERSION, 0)
-        if (savedVersion >= CURRENT_VERSION && existingCount > 1000) {
-            _importedCount.value = existingCount
-            return@withContext
-        }
+    private val _isReady = MutableStateFlow(false)
+    val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
 
-        _isImporting.value = true
-        try {
-            val sdb: SupportSQLiteDatabase = db.openHelper.writableDatabase
-            val count = importFromStream(context, sdb)
-            if (count > 0) {
-                prefs.edit().putInt(KEY_IMPORTED_VERSION, CURRENT_VERSION).apply()
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
+    private val importMutex = Mutex()
+
+    suspend fun ensureImported(context: Context, db: MawaqeetDatabase) = withContext(Dispatchers.IO) {
+        importMutex.withLock {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val existingCount = db.geoPlaceDao().countPlaces()
+            val savedVersion = prefs.getInt(KEY_IMPORTED_VERSION, 0)
+
+            if (savedVersion >= CURRENT_VERSION && existingCount > 1_000) {
+                _importedCount.value = existingCount
+                _lastError.value = null
+                _isReady.value = true
+                return@withLock
             }
-            _importedCount.value = db.geoPlaceDao().countPlaces()
-        } catch (_: Throwable) {
-            // Gracefully handle missing asset in stripped unit test environments
-        } finally {
-            _isImporting.value = false
+
+            _isImporting.value = true
+            _isReady.value = false
+            _lastError.value = null
+            try {
+                val sdb: SupportSQLiteDatabase = db.openHelper.writableDatabase
+                importFromStream(context, sdb)
+                val totalRows = db.geoPlaceDao().countPlaces()
+
+                check(totalRows > 1_000) {
+                    "ملف GeoNames المحلي فارغ أو غير صالح؛ لم يتم استيراد عدد كافٍ من المدن."
+                }
+                check(prefs.edit().putInt(KEY_IMPORTED_VERSION, CURRENT_VERSION).commit()) {
+                    "تعذر حفظ إصدار قاعدة بيانات المدن."
+                }
+
+                _importedCount.value = totalRows
+                _isReady.value = true
+            } catch (error: Exception) {
+                _lastError.value = error.message ?: error.javaClass.simpleName
+                _isReady.value = false
+                throw IllegalStateException(
+                    "فشل تجهيز قاعدة GeoNames المحلية: ${_lastError.value}",
+                    error
+                )
+            } finally {
+                _isImporting.value = false
+            }
         }
     }
 
@@ -61,7 +87,7 @@ object GeoNamesImporter {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """.trimIndent()
 
-        var inserted = 0
+        var parsedRows = 0
         var batchCount = 0
         context.assets.open(ASSET_PATH).use { raw ->
             GZIPInputStream(raw).use { gz ->
@@ -77,6 +103,7 @@ object GeoNamesImporter {
                             val lat = row[7].toDoubleOrNull() ?: continue
                             val lon = row[8].toDoubleOrNull() ?: continue
                             val pop = row[11].toLongOrNull() ?: 0L
+                            if (!lat.isFinite() || lat !in -90.0..90.0 || !lon.isFinite()) continue
 
                             stmt.clearBindings()
                             stmt.bindLong(1, gid)
@@ -95,9 +122,9 @@ object GeoNamesImporter {
                             stmt.bindString(14, if (row.size > 13) row[13] else "")
                             stmt.executeInsert()
 
-                            inserted++
+                            parsedRows++
                             batchCount++
-                            if (batchCount >= 5000) {
+                            if (batchCount >= 5_000) {
                                 sdb.setTransactionSuccessful()
                                 sdb.endTransaction()
                                 sdb.beginTransaction()
@@ -112,6 +139,6 @@ object GeoNamesImporter {
                 }
             }
         }
-        return inserted
+        return parsedRows
     }
 }
