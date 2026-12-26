@@ -56,7 +56,21 @@ interface GeoPlaceDao {
             OR
             (:minLon > :maxLon AND (longitude >= :minLon OR longitude <= :maxLon))
           )
-        ORDER BY ((latitude - :lat)*(latitude - :lat) + (longitude - :lon)*(longitude - :lon)) ASC
+        ORDER BY (
+            (latitude - :lat)*(latitude - :lat) +
+            (
+                CASE
+                    WHEN ABS(longitude - :lon) > 180 THEN 360 - ABS(longitude - :lon)
+                    ELSE ABS(longitude - :lon)
+                END
+            ) * :longitudeScale *
+            (
+                CASE
+                    WHEN ABS(longitude - :lon) > 180 THEN 360 - ABS(longitude - :lon)
+                    ELSE ABS(longitude - :lon)
+                END
+            ) * :longitudeScale
+        ) ASC
         LIMIT 200
         """
     )
@@ -66,7 +80,8 @@ interface GeoPlaceDao {
         minLat: Double,
         maxLat: Double,
         minLon: Double,
-        maxLon: Double
+        maxLon: Double,
+        longitudeScale: Double
     ): List<GeoPlaceEntity>
 
     @Query("SELECT * FROM geonames_places WHERE featureCode != 'PPLC' LIMIT 1")
