@@ -14,15 +14,17 @@ import java.io.InputStreamReader
 import java.util.zip.GZIPInputStream
 
 /**
- * Idempotent, versioned, streaming offline importer for the bundled GeoNames cities500-derived
- * populated-places dataset. Import requests are serialized so first-launch searches wait for it.
+ * Idempotent, versioned, streaming offline importer for the build-generated allCountries populated-place
+ * dataset. Import requests are serialized so first-launch searches wait for complete local data.
  */
 object GeoNamesImporter {
     const val ASSET_PATH = "geonames_places.tsv.gz"
-    const val CURRENT_VERSION = 1
-    private const val MIN_EXPECTED_PLACES = 200_000
+    const val CURRENT_VERSION = 2
+    private const val MIN_EXPECTED_PLACES = 1_000_000
     private const val PREFS_NAME = "mawaqeet_geonames_meta"
     private const val KEY_IMPORTED_VERSION = "imported_version"
+    private const val KEY_IMPORT_STARTED_VERSION = "import_started_version"
+    private const val EXPECTED_COUNT_ASSET = "geonames_places.expected_count"
 
     private val _isImporting = MutableStateFlow(false)
     val isImporting: StateFlow<Boolean> = _isImporting.asStateFlow()
@@ -43,8 +45,14 @@ object GeoNamesImporter {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val existingCount = db.geoPlaceDao().countPlaces()
             val savedVersion = prefs.getInt(KEY_IMPORTED_VERSION, 0)
+            val expectedCount = context.assets.open(EXPECTED_COUNT_ASSET).bufferedReader(Charsets.UTF_8).use {
+                it.readText().trim().toLongOrNull()
+            } ?: error("ملف بيانات المدن لا يحتوي على عدد السجلات المتوقع.")
+            check(expectedCount >= MIN_EXPECTED_PLACES.toLong()) {
+                "بيانات GeoNames المعبأة أصغر من الحجم المتوقع؛ أعد تجهيز allCountries."
+            }
 
-            if (savedVersion >= CURRENT_VERSION && existingCount >= MIN_EXPECTED_PLACES) {
+            if (savedVersion >= CURRENT_VERSION && existingCount.toLong() >= expectedCount) {
                 _importedCount.value = existingCount
                 _lastError.value = null
                 _isReady.value = true
@@ -73,8 +81,8 @@ object GeoNamesImporter {
                 importFromStream(context, sdb)
                 val totalRows = db.geoPlaceDao().countPlaces()
 
-                check(totalRows >= MIN_EXPECTED_PLACES) {
-                    "ملف GeoNames المحلي غير مكتمل أو غير صالح؛ لم يتم استيراد الحد الأدنى المتوقع من الأماكن المأهولة."
+                check(totalRows.toLong() >= expectedCount) {
+                    "قاعدة المدن غير مكتملة: تم استيراد ${totalRows} سجلًا من أصل ${expectedCount}. ستُستكمل المحاولة عند إعادة فتح البحث."
                 }
                 check(
                     prefs.edit()
