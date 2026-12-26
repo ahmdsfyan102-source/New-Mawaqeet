@@ -124,8 +124,8 @@ class MawaqeetExtendedRepository(private val db: MawaqeetDatabase) {
                 if (normalized < 0.0) normalized += 360.0
                 return normalized - 180.0
             }
-            val minLon = normalizeLongitude(lon - longitudeRadius)
-            val maxLon = normalizeLongitude(lon + longitudeRadius)
+            val minLon = if (longitudeRadius >= 180.0) -180.0 else normalizeLongitude(lon - longitudeRadius)
+            val maxLon = if (longitudeRadius >= 180.0) 180.0 else normalizeLongitude(lon + longitudeRadius)
 
             val candidates = geoDao.findNearestCandidates(
                 lat = lat,
