@@ -100,18 +100,19 @@ val geoNamesCacheDir = layout.projectDirectory.dir(".gradle/geonames")
 val geoNamesZipFile = geoNamesCacheDir.file("allCountries.zip")
 val geoNamesGeneratedAssetsDir = geoNamesCacheDir.dir("generated-assets")
 val geoNamesPlacesAsset = geoNamesGeneratedAssetsDir.file("geonames_places.tsv.gz")
+val geoNamesExpectedCountAsset = geoNamesGeneratedAssetsDir.file("geonames_places.expected_count")
 
 android.sourceSets.getByName("main").assets.srcDir(geoNamesGeneratedAssetsDir)
 
 val prepareGeoNamesDataset by tasks.registering {
-  outputs.file(geoNamesPlacesAsset)
+  outputs.files(geoNamesPlacesAsset, geoNamesExpectedCountAsset)
 
   doLast {
     val outputFile = geoNamesPlacesAsset.asFile
     val zipFile = geoNamesZipFile.asFile
     val refreshRequested = providers.gradleProperty("refreshGeoNames").orNull == "true"
 
-    if (!refreshRequested && outputFile.exists() && outputFile.length() > 1_000_000L) {
+    if (!refreshRequested && outputFile.exists() && outputFile.length() > 1_000_000L && geoNamesExpectedCountAsset.asFile.exists()) {
       logger.lifecycle("GeoNames populated-place asset is already prepared: ${outputFile.length()} bytes")
       return@doLast
     }
@@ -230,6 +231,7 @@ val prepareGeoNamesDataset by tasks.registering {
       }
       if (outputFile.exists()) outputFile.delete()
       check(partialOutput.renameTo(outputFile)) { "Could not finalize the generated GeoNames asset." }
+      geoNamesExpectedCountAsset.asFile.writeText(exportedPlaces.toString(), StandardCharsets.UTF_8)
       logger.lifecycle("GeoNames ready: ${exportedPlaces} populated places; zero-population settlements were retained.")
     } catch (error: Exception) {
       partialOutput.delete()
