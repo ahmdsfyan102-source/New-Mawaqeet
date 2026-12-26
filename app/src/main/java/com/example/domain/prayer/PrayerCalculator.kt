@@ -84,9 +84,9 @@ data class DayPrayerSchedule(
 )
 
 /**
- * Pure-Kotlin offline astronomical prayer-time calculation engine.
- * Based on standard solar position equations (NOAA / Meeus) matching Adhan conventions.
- * Calculated timetable only — not claimed to be an official government timetable.
+ * Offline prayer-time adapter.
+ * Adhan is the primary astronomical calculation engine; the previous local solar routine remains
+ * only as a defensive fallback for exceptional high-latitude configurations.
  */
 object PrayerCalculator {
 
