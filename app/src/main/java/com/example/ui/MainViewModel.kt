@@ -9,6 +9,8 @@ import com.example.MawaqeetApp
 import com.example.data.local.*
 import com.example.platform.FloatingDhikrService
 import com.example.platform.MawaqeetPrayerWidget
+import com.example.domain.location.OfflineTimeZoneResolver
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
@@ -165,12 +167,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // GeoNames offline async search
+    // City queries wait for the shared importer; first-launch search must not race an empty table.
     suspend fun searchGeoPlaces(query: String, limit: Int = 50): List<GeoPlaceEntity> =
-        withContext(Dispatchers.IO) { extRepository.searchGeoPlaces(query, limit) }
+        withContext(Dispatchers.IO) {
+            GeoNamesImporter.ensureImported(app.applicationContext, app.container.database)
+            extRepository.searchGeoPlaces(query, limit)
+        }
 
     suspend fun findNearestGeoPlace(lat: Double, lon: Double): GeoPlaceEntity? =
-        withContext(Dispatchers.IO) { extRepository.findNearestGeoPlace(lat, lon) }
+        withContext(Dispatchers.IO) {
+            GeoNamesImporter.ensureImported(app.applicationContext, app.container.database)
+            extRepository.findNearestGeoPlace(lat, lon)
+        }
+
+    suspend fun resolveTimeZoneId(
+        latitude: Double,
+        longitude: Double,
+        fallbackTimeZoneId: String
+    ): String = withContext(Dispatchers.IO) {
+        val resolved = runCatching {
+            OfflineTimeZoneResolver.resolve(latitude, longitude)
+        }.getOrNull()
+        resolved ?: runCatching { ZoneId.of(fallbackTimeZoneId).id }.getOrDefault("UTC")
+    }
 
     fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) {
         viewModelScope.launch {
