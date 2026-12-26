@@ -133,7 +133,8 @@ class MawaqeetExtendedRepository(private val db: MawaqeetDatabase) {
                 minLat = minLat,
                 maxLat = maxLat,
                 minLon = minLon,
-                maxLon = maxLon
+                maxLon = maxLon,
+                longitudeScale = cosLatitude
             )
             if (candidates.isNotEmpty()) {
                 fun distanceKm(place: GeoPlaceEntity): Double {
