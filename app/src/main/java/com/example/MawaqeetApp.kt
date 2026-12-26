@@ -1,10 +1,12 @@
 package com.example
 
 import android.app.Application
+import android.util.Log
 import com.example.data.local.GeoNamesImporter
 import com.example.data.local.MawaqeetDatabase
 import com.example.data.local.MawaqeetExtendedRepository
 import com.example.data.local.MawaqeetRepository
+import com.example.domain.location.OfflineTimeZoneResolver
 import com.example.platform.ReminderScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,9 +36,15 @@ class MawaqeetApp : Application() {
             container.extendedRepository.runDailyMaintenance(s.timeZoneId)
             container.reminderScheduler.ensureNotificationChannels()
         }
-        // Background non-blocking idempotent import of 238,006 real GeoNames places
+        // Initialize the offline timezone boundary index in the background only once.
         appScope.launch {
-            GeoNamesImporter.ensureImported(applicationContext, container.database)
+            runCatching { OfflineTimeZoneResolver.prepare() }
+                .onFailure { Log.e("Mawaqeet", "Offline timezone index initialization failed; it can retry on demand.", it) }
+        }
+        // GeoNames import is idempotent and serialized with any search-triggered import.
+        appScope.launch {
+            runCatching { GeoNamesImporter.ensureImported(applicationContext, container.database) }
+                .onFailure { Log.e("Mawaqeet", "Offline GeoNames import failed; screens can retry it.", it) }
         }
     }
 }
