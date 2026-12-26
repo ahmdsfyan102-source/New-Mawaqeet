@@ -105,6 +105,8 @@ val geoNamesExpectedCountAsset = geoNamesGeneratedAssetsDir.file("geonames_place
 android.sourceSets.getByName("main").assets.srcDir(geoNamesGeneratedAssetsDir)
 
 val prepareGeoNamesDataset by tasks.registering {
+  inputs.property("geoNamesSourceUrl", "https://download.geonames.org/export/dump/allCountries.zip")
+  inputs.property("refreshGeoNames", providers.gradleProperty("refreshGeoNames").orElse("false"))
   outputs.files(geoNamesPlacesAsset, geoNamesExpectedCountAsset)
 
   doLast {
@@ -272,7 +274,7 @@ dependencies {
   implementation(libs.adhan.kotlin)
 
   // Coordinate-to-IANA-time-zone lookup uses the bundled Timeshape boundary dataset.
-  implementation("net.iakovlev:timeshape:2026f.30") {
+  implementation("net.iakovlev:timeshape:2026b.29") {
     exclude(group = "com.github.luben", module = "zstd-jni")
   }
   implementation("com.github.luben:zstd-jni:1.5.7-11@aar")
