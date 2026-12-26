@@ -80,6 +80,7 @@ fun SettingsScreen(
     onSelectFontImmediate: (String) -> Unit,
     onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
     onSearchCities: suspend (String) -> List<GeoPlaceEntity>,
+    onResolveTimeZone: suspend (Double, Double, String) -> String,
     onUpsertNotificationGroup: (NotificationGroupEntity) -> Unit,
     onRecordBackupMetadata: (BackupMetadataEntity) -> Unit,
     onRestoreNotes: (List<Long>) -> Unit,
@@ -100,7 +101,7 @@ fun SettingsScreen(
         when (activeSubPage) {
             "support" -> SupportSubPage(settings, onBack = { activeSubPage = null })
             "appearance" -> AppearanceSubPage(settings, onSelectFontImmediate, onUpdateSettings, onBack = { activeSubPage = null })
-            "time_date" -> TimeAndGeoSubPage(settings, onUpdateSettings, onSearchCities, onBack = { activeSubPage = null })
+            "time_date" -> TimeAndGeoSubPage(settings, onUpdateSettings, onSearchCities, onResolveTimeZone, onBack = { activeSubPage = null })
             "notifications" -> NotificationsSubPage(settings, notificationGroups, onUpdateSettings, onUpsertNotificationGroup, onBack = { activeSubPage = null })
             "sound" -> SoundSubPage(settings, onUpdateSettings, onBack = { activeSubPage = null })
             "home_nav" -> HomeAndNavSubPage(settings, onUpdateSettings, onBack = { activeSubPage = null })
@@ -375,19 +376,40 @@ private fun TimeAndGeoSubPage(
     settings: AppSettingsEntity,
     onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
     onSearchCities: suspend (String) -> List<GeoPlaceEntity>,
+    onResolveTimeZone: suspend (Double, Double, String) -> String,
     onBack: () -> Unit
 ) {
     val tokens = LocalMawaqeetTokens.current
     var cityQuery by remember { mutableStateOf("") }
     var cityResults by remember { mutableStateOf<List<GeoPlaceEntity>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
-    val timeZones = remember { listOf("Asia/Riyadh", "Africa/Cairo", "Asia/Dubai", "Asia/Amman", "Asia/Kuwait", "Africa/Casablanca", "Europe/London", "Europe/Paris", "America/New_York", "Asia/Jakarta") }
+    var citySearchError by remember { mutableStateOf<String?>(null) }
+    var timeZoneQuery by remember { mutableStateOf("") }
+    val timeZones = remember { TimeZone.getAvailableIDs().toList().sorted() }
+    val filteredTimeZones = remember(timeZones, timeZoneQuery, settings.timeZoneId) {
+        val query = timeZoneQuery.trim()
+        if (query.isBlank()) {
+            (listOf(settings.timeZoneId) +
+                timeZones.filter { it.startsWith(settings.timeZoneId.substringBefore('/'), ignoreCase = true) })
+                .distinct().take(12)
+        } else {
+            timeZones.filter { it.contains(query, ignoreCase = true) }.take(15)
+        }
+    }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(cityQuery) {
         searching = true
+        citySearchError = null
         delay(180L)
-        cityResults = onSearchCities(cityQuery)
-        searching = false
+        try {
+            cityResults = onSearchCities(cityQuery)
+        } catch (error: Exception) {
+            cityResults = emptyList()
+            citySearchError = error.localizedMessage ?: "تعذر تجهيز قاعدة المدن المحلية."
+        } finally {
+            searching = false
+        }
     }
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -438,25 +460,40 @@ private fun TimeAndGeoSubPage(
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
                 )
                 if (searching) LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                citySearchError?.let { message ->
+                    Text(
+                        "تعذر تحميل المدن: $message",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
                 cityResults.take(15).forEach { place ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .clickable {
-                                onUpdateSettings {
-                                    it.copy(
-                                        cityNameAr = place.name,
-                                        cityNameEn = place.asciiName,
-                                        countryNameAr = place.countryName,
-                                        countryNameEn = place.countryName,
-                                        adminRegion = place.admin1,
-                                        geoNameId = place.geoNameId,
-                                        latitude = place.latitude,
-                                        longitude = place.longitude,
-                                        timeZoneId = place.timeZoneId.ifBlank { it.timeZoneId },
-                                        locationSelected = true
-                                    )
+.clickable {
+                                scope.launch {
+                                    val selectedZone = if (settings.manualTimeZoneEnabled) {
+                                        settings.timeZoneId
+                                    } else {
+                                        onResolveTimeZone(place.latitude, place.longitude, place.timeZoneId)
+                                    }
+                                    onUpdateSettings {
+                                        it.copy(
+                                            cityNameAr = place.name,
+                                            cityNameEn = place.asciiName,
+                                            countryNameAr = place.countryName,
+                                            countryNameEn = place.countryName,
+                                            adminRegion = place.admin1,
+                                            geoNameId = place.geoNameId,
+                                            latitude = place.latitude,
+                                            longitude = place.longitude,
+                                            timeZoneId = selectedZone,
+                                            locationSelected = true,
+                                            locationPinned = true
+                                        )
+                                    }
                                 }
                             }
                             .padding(vertical = 6.dp),
@@ -489,9 +526,49 @@ private fun TimeAndGeoSubPage(
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(timeZones) { tz ->
-                        FilterChip(selected = settings.timeZoneId == tz, onClick = { onUpdateSettings { it.copy(timeZoneId = tz, manualTimeZoneEnabled = true) } }, label = { Text(tz) }, modifier = Modifier.heightIn(min = 48.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("تحديد المنطقة الزمنية من الإحداثيات", style = MaterialTheme.typography.bodyMedium)
+                        Text("باستخدام قاعدة حدود المناطق الزمنية المحلية.", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+                    }
+                    Switch(
+                        checked = !settings.manualTimeZoneEnabled,
+                        onCheckedChange = { automatic ->
+                            scope.launch {
+                                val selectedZone = if (automatic) {
+                                    onResolveTimeZone(settings.latitude, settings.longitude, settings.timeZoneId)
+                                } else {
+                                    settings.timeZoneId
+                                }
+                                onUpdateSettings {
+                                    it.copy(manualTimeZoneEnabled = !automatic, timeZoneId = selectedZone)
+                                }
+                            }
+                        }
+                    )
+                }
+                if (settings.manualTimeZoneEnabled) {
+                    OutlinedTextField(
+                        value = timeZoneQuery,
+                        onValueChange = { timeZoneQuery = it },
+                        label = { Text("ابحث عن منطقة زمنية (IANA)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 220.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        items(filteredTimeZones) { tz ->
+                            TextButton(
+                                onClick = {
+                                    onUpdateSettings { it.copy(timeZoneId = tz, manualTimeZoneEnabled = true) }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(tz, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
+                            }
+                        }
                     }
                 }
             }
