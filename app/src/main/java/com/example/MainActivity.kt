@@ -159,6 +159,7 @@ private fun MawaqeetRootApp(vm: MainViewModel = viewModel()) {
                 settings = settings,
                 onSearchCities = { q -> vm.searchGeoPlaces(q) },
                 onFindNearestCity = { lat, lon -> vm.findNearestGeoPlace(lat, lon) },
+                onResolveTimeZone = { lat, lon, fallback -> vm.resolveTimeZoneId(lat, lon, fallback) },
                 onUpdateSettings = vm::updateSettings,
                 onComplete = vm::completeOnboarding
             )
@@ -411,6 +412,7 @@ private fun MawaqeetRootApp(vm: MainViewModel = viewModel()) {
                             onSelectFontImmediate = vm::selectFontImmediate,
                             onUpdateSettings = vm::updateSettings,
                             onSearchCities = { q -> vm.searchGeoPlaces(q) },
+                            onResolveTimeZone = { lat, lon, fallback -> vm.resolveTimeZoneId(lat, lon, fallback) },
                             onUpsertNotificationGroup = vm::upsertNotificationGroup,
                             onRecordBackupMetadata = vm::recordBackupMetadata,
                             onRestoreNotes = vm::restoreNotes,
