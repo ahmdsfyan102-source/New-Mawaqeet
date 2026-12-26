@@ -7,10 +7,10 @@
 - Project: https://github.com/batoulapps/adhan-kotlin
 
 ## GeoNames
-- Dataset: the bundled `cities500`-derived populated-places dataset in `app/src/main/assets/geonames_places.tsv.gz`.
+- Dataset: build-generated `geonames_places.tsv.gz`, derived from the official daily GeoNames `allCountries.zip` source; every `featureClass=P` populated-place row is retained, including records with population 0.
 - Attribution: GeoNames (https://www.geonames.org/).
 - License: Creative Commons Attribution 4.0 (CC BY 4.0).
-- Scope: populated places from the GeoNames cities500 export and accompanying country/admin metadata; this is not the complete `allCountries` export.
+- Scope: the full populated-place subset (`featureClass=P`) from `allCountries`; non-populated geographical features are excluded because this app searches for settlements. No minimum-population filter is applied.
 
 ## Timeshape and timezone boundary data
 - Artifact: `net.iakovlev:timeshape:2026f.30`.
