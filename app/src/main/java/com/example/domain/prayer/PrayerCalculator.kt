@@ -1,6 +1,14 @@
 package com.example.domain.prayer
 
 import com.example.data.local.PrayerConfigEntity
+import com.batoulapps.adhan2.CalculationMethod as AdhanCalculationMethod
+import com.batoulapps.adhan2.Coordinates
+import com.batoulapps.adhan2.DateComponents
+import com.batoulapps.adhan2.HighLatitudeRule as AdhanHighLatitudeRule
+import com.batoulapps.adhan2.Madhab as AdhanMadhab
+import com.batoulapps.adhan2.PrayerTimes as AdhanPrayerTimes
+import kotlinx.datetime.TimeZone as AdhanTimeZone
+import java.time.ZoneId
 import java.util.Calendar
 import java.util.TimeZone
 import kotlin.math.*
@@ -92,7 +100,8 @@ object PrayerCalculator {
         highLatitudeRuleId: String,
         configs: List<PrayerConfigEntity>
     ): DayPrayerSchedule {
-        val tz = TimeZone.getTimeZone(timeZoneId)
+        val normalizedTimeZoneId = runCatching { ZoneId.of(timeZoneId).id }.getOrDefault("UTC")
+        val tz = TimeZone.getTimeZone(normalizedTimeZoneId)
         val cal = Calendar.getInstance(tz).apply { timeInMillis = nowMillis }
         val method = CalculationMethod.fromId(methodId)
         val madhhab = Madhhab.fromId(madhhabId)
@@ -176,11 +185,81 @@ object PrayerCalculator {
             prayers = finalEntries,
             nextPrayer = nextPrayer,
             previousPrayerMillis = prevMillis,
-            timeZoneId = timeZoneId
+            timeZoneId = normalizedTimeZoneId
         )
     }
 
     private fun computeBaseMillis(
+        year: Int,
+        month: Int,
+        day: Int,
+        lat: Double,
+        lon: Double,
+        tz: TimeZone,
+        method: CalculationMethod,
+        madhhab: Madhhab,
+        highLat: HighLatitudeRule
+    ): Map<PrayerKey, Long> {
+        return try {
+            computeWithAdhan(year, month, day, lat, lon, tz, method, madhhab, highLat)
+        } catch (_: Exception) {
+            // Adhan is the primary engine. Keep the former solar routine as a defensive fallback
+            // for rare polar/invalid-solar configurations instead of crashing the prayer UI.
+            computeLegacyBaseMillis(year, month, day, lat, lon, tz, method, madhhab, highLat)
+        }
+    }
+
+    private fun computeWithAdhan(
+        year: Int,
+        month: Int,
+        day: Int,
+        lat: Double,
+        lon: Double,
+        tz: TimeZone,
+        method: CalculationMethod,
+        madhhab: Madhhab,
+        highLat: HighLatitudeRule
+    ): Map<PrayerKey, Long> {
+        require(lat.isFinite() && lat in -90.0..90.0) { "Latitude is outside the valid range." }
+        require(lon.isFinite()) { "Longitude must be finite." }
+
+        val baseParameters = when (method) {
+            CalculationMethod.UMM_AL_QURA -> AdhanCalculationMethod.UMM_AL_QURA.parameters
+            CalculationMethod.EGYPTIAN -> AdhanCalculationMethod.EGYPTIAN.parameters
+            CalculationMethod.MWL -> AdhanCalculationMethod.MUSLIM_WORLD_LEAGUE.parameters
+            CalculationMethod.ISNA -> AdhanCalculationMethod.NORTH_AMERICA.parameters
+            CalculationMethod.KARACHI -> AdhanCalculationMethod.KARACHI.parameters
+            CalculationMethod.GULF -> AdhanCalculationMethod.OTHER.parameters.copy(
+                fajrAngle = method.fajrAngle,
+                ishaInterval = method.ishaIntervalMinutes
+            )
+            CalculationMethod.DUBAI -> AdhanCalculationMethod.DUBAI.parameters
+        }
+
+        val parameters = baseParameters.copy(
+            madhab = if (madhhab == Madhhab.HANAFI) AdhanMadhab.HANAFI else AdhanMadhab.SHAFI,
+            highLatitudeRule = when (highLat) {
+                HighLatitudeRule.MIDDLE_OF_THE_NIGHT -> AdhanHighLatitudeRule.MIDDLE_OF_THE_NIGHT
+                HighLatitudeRule.SEVENTH_OF_THE_NIGHT -> AdhanHighLatitudeRule.SEVENTH_OF_THE_NIGHT
+                HighLatitudeRule.TWILIGHT_ANGLE -> AdhanHighLatitudeRule.TWILIGHT_ANGLE
+            }
+        )
+
+        // Use the location's own IANA zone and Gregorian local date, never the handset zone.
+        val coordinates = Coordinates(lat, lon, AdhanTimeZone.of(tz.id))
+        val times = AdhanPrayerTimes(coordinates, DateComponents(year, month, day), parameters)
+
+        return mapOf(
+            PrayerKey.FAJR to times.fajr.toEpochMilliseconds(),
+            PrayerKey.SUNRISE to times.sunrise.toEpochMilliseconds(),
+            PrayerKey.DHUHR to times.dhuhr.toEpochMilliseconds(),
+            PrayerKey.ASR to times.asr.toEpochMilliseconds(),
+            PrayerKey.MAGHRIB to times.maghrib.toEpochMilliseconds(),
+            PrayerKey.ISHA to times.isha.toEpochMilliseconds()
+        )
+    }
+
+    private fun computeLegacyBaseMillis(
         year: Int,
         month: Int,
         day: Int,
