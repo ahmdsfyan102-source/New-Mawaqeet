@@ -110,37 +110,40 @@ fun OnboardingScreen(
             return
         }
 
-        gpsStatusMsg = "جارٍ تحديد موقعك الحالي..."
+        gpsStatusMsg = "جارٍ تحديد موقع موثوق؛ لن تُقبل الإحداثيات القديمة أو ضعيفة الدقة..."
+        val now = System.currentTimeMillis()
+        // Only a recent, measured GPS cache may be used as a fallback. Network cache can
+        // represent a coarse tower estimate and is deliberately never used as a fallback.
+        val cachedGps = runCatching {
+            locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+        }.getOrNull()?.takeIf {
+            com.example.platform.LocationFixPolicy.isTrustedForCitySelection(it, now)
+        }
+
         fun applyLocation(location: Location?) {
-            if (location == null || !location.latitude.isFinite() || location.latitude !in -90.0..90.0 ||
-                !location.longitude.isFinite() || location.longitude !in -180.0..180.0
-            ) return
+            if (location == null ||
+                !com.example.platform.LocationFixPolicy.isTrustedForCitySelection(location, System.currentTimeMillis())
+            ) {
+                gpsStatusMsg = "رفض التطبيق موقعاً غير موثوق. لم تتغير المدينة؛ حاول مجدداً في مكان مفتوح."
+                return
+            }
+
             scope.launch {
                 try {
-                    // Save the device fix immediately; the city database is only needed for labels.
-                    val provisionalZone = if (settings.manualTimeZoneEnabled) settings.timeZoneId
-                        else onResolveTimeZone(location.latitude, location.longitude, settings.timeZoneId)
-                    onUpdateSettings {
-                        it.copy(
-                            latitude = location.latitude,
-                            longitude = location.longitude,
-                            timeZoneId = provisionalZone,
-                            locationSelected = true,
-                            locationPinned = false,
-                            gpsEnabled = true
-                        )
-                    }
-                    gpsStatusMsg = "تم تحديد إحداثيات موقعك؛ جارٍ مطابقتها مع أقرب مدينة..."
-
+                    // Resolve the city before writing anything. A failed match must not leave
+                    // new coordinates paired with the previous city's name or timezone.
                     val nearest = onFindNearestCity(location.latitude, location.longitude)
                     if (nearest == null) {
-                        gpsStatusMsg = "تم حفظ الإحداثيات، لكن لم نعثر على مدينة مأهولة ضمن النطاق القريب."
+                        gpsStatusMsg = "وصل موقع صالح، لكن لم نعثر على مدينة مأهولة قريبة. لم تتغير المدينة."
                         return@launch
                     }
-                    // If polygon lookup cannot resolve a zone, use the matched city's own
-                    // GeoNames timezone rather than retaining an unrelated previous city zone.
-                    val selectedZone = if (settings.manualTimeZoneEnabled) settings.timeZoneId
-                        else onResolveTimeZone(location.latitude, location.longitude, nearest.timeZoneId)
+
+                    val selectedZone = if (settings.manualTimeZoneEnabled) {
+                        settings.timeZoneId
+                    } else {
+                        onResolveTimeZone(location.latitude, location.longitude, nearest.timeZoneId)
+                    }
+
                     onUpdateSettings {
                         it.copy(
                             cityNameAr = nearest.arabicName.ifBlank { nearest.name },
@@ -157,89 +160,118 @@ fun OnboardingScreen(
                             gpsEnabled = true
                         )
                     }
-                    gpsStatusMsg = "تم تحديد الموقع والمنطقة الزمنية: ${nearest.displayLabel()} • $selectedZone"
+                    gpsStatusMsg = "تم تحديد الموقع بدقة ${location.accuracy.toInt()} متر: ${nearest.displayLabel()} • $selectedZone"
                 } catch (error: Exception) {
-                    gpsStatusMsg = "تم حفظ موقع الجهاز، لكن تعذر استكمال مطابقة المدينة: ${error.localizedMessage ?: "خطأ غير معروف"}"
+                    gpsStatusMsg = "تعذر استكمال تحديد المدينة: ${error.localizedMessage ?: "خطأ غير معروف"}"
                 }
             }
         }
 
-        // A cached fix improves responsiveness, but request a fresh fix as well.
-        val now = System.currentTimeMillis()
-        val cached = providers.mapNotNull { provider ->
-            runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull()
-        }.filter { location ->
-            val age = now - location.time
-            age in 0L..(15L * 60L * 1_000L) &&
-                (!location.hasAccuracy() || location.accuracy <= 20_000f)
-        }.maxByOrNull { it.time }
+        val completed = AtomicBoolean(false)
+        val handler = Handler(Looper.getMainLooper())
+        var providerIndex = 0
+
+        fun finishWithoutFreshFix() {
+            if (!completed.compareAndSet(false, true)) return
+            handler.removeCallbacksAndMessages(null)
+            if (cachedGps != null) {
+                applyLocation(cachedGps)
+            } else {
+                gpsStatusMsg = "لم يصل موقع GPS موثوق خلال المهلة. لم تتغير المدينة؛ تحقق من إذن الموقع وإشارة GPS ثم أعد المحاولة."
+            }
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val completed = AtomicBoolean(false)
-            val handler = Handler(Looper.getMainLooper())
-            val timeout = Runnable {
-                if (completed.compareAndSet(false, true)) {
-                    if (cached != null) applyLocation(cached)
-                    else gpsStatusMsg = "لم يصل موقع حديث خلال المهلة. تحقق من خدمات الموقع ثم أعد المحاولة."
+            fun requestNextProvider() {
+                if (completed.get()) return
+                if (providerIndex >= providers.size) {
+                    finishWithoutFreshFix()
+                    return
                 }
-            }
-            handler.postDelayed(timeout, 12_000L)
-            providers.forEach { provider ->
+
+                val provider = providers[providerIndex++]
+                val providerCompleted = AtomicBoolean(false)
+                val timeout = Runnable {
+                    if (providerCompleted.compareAndSet(false, true)) requestNextProvider()
+                }
+                handler.postDelayed(timeout, 10_000L)
+
                 try {
-                    locationManager.getCurrentLocation(provider, null, context.mainExecutor) { freshLocation ->
-                        if (freshLocation != null && completed.compareAndSet(false, true)) {
-                            handler.removeCallbacks(timeout)
-                            applyLocation(freshLocation)
+                    locationManager.getCurrentLocation(provider, null, context.mainExecutor) { location ->
+                        if (!providerCompleted.compareAndSet(false, true)) return@getCurrentLocation
+                        handler.removeCallbacks(timeout)
+                        val trusted = location != null &&
+                            com.example.platform.LocationFixPolicy.isTrustedForCitySelection(
+                                location, System.currentTimeMillis()
+                            )
+                        if (trusted && completed.compareAndSet(false, true)) {
+                            handler.removeCallbacksAndMessages(null)
+                            applyLocation(location)
+                        } else {
+                            requestNextProvider()
                         }
                     }
                 } catch (_: Exception) {
-                    // Keep other providers alive; the common timeout can still use the cached fix.
+                    if (providerCompleted.compareAndSet(false, true)) {
+                        handler.removeCallbacks(timeout)
+                        requestNextProvider()
+                    }
                 }
             }
+            requestNextProvider()
         } else {
             val listeners = mutableListOf<LocationListener>()
-            val completed = AtomicBoolean(false)
-            val handler = Handler(Looper.getMainLooper())
-            val timeout = Runnable {
-                if (completed.compareAndSet(false, true)) {
-                    listeners.forEach { runCatching { locationManager.removeUpdates(it) } }
-                    if (cached != null) {
-                        applyLocation(cached)
+
+            fun requestNextProvider() {
+                if (completed.get()) return
+                if (providerIndex >= providers.size) {
+                    finishWithoutFreshFix()
+                    return
+                }
+
+                val provider = providers[providerIndex++]
+                val providerCompleted = AtomicBoolean(false)
+                lateinit var listener: LocationListener
+
+                fun finishProvider(location: Location?) {
+                    if (!providerCompleted.compareAndSet(false, true)) return
+                    runCatching { locationManager.removeUpdates(listener) }
+                    handler.removeCallbacksAndMessages(listener)
+
+                    val trusted = location != null &&
+                        com.example.platform.LocationFixPolicy.isTrustedForCitySelection(
+                            location, System.currentTimeMillis()
+                        )
+                    if (trusted && completed.compareAndSet(false, true)) {
+                        handler.removeCallbacksAndMessages(null)
+                        listeners.forEach { runCatching { locationManager.removeUpdates(it) } }
+                        applyLocation(location)
                     } else {
-                        gpsStatusMsg = "لم يصل موقع حديث خلال المهلة. تحقق من خدمات الموقع ثم أعد المحاولة."
+                        requestNextProvider()
                     }
                 }
-            }
-            var registeredCount = 0
 
-            providers.forEach { provider ->
-                val listener = object : LocationListener {
-                    override fun onLocationChanged(location: Location) {
-                        if (completed.compareAndSet(false, true)) {
-                            handler.removeCallbacks(timeout)
-                            listeners.forEach { runCatching { locationManager.removeUpdates(it) } }
-                            applyLocation(location)
-                        }
-                    }
+                listener = object : LocationListener {
+                    override fun onLocationChanged(location: Location) = finishProvider(location)
                     @Deprecated("Deprecated by Android")
                     override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
                     override fun onProviderEnabled(provider: String) = Unit
-                    override fun onProviderDisabled(provider: String) = Unit
+                    override fun onProviderDisabled(provider: String) = finishProvider(null)
                 }
                 listeners += listener
-                val requested = runCatching {
-                    locationManager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
-                }.isSuccess
-                if (requested) registeredCount++
-            }
 
-            if (registeredCount == 0) {
-                completed.set(true)
-                if (cached != null) applyLocation(cached)
-                else gpsStatusMsg = "تعذر طلب تحديث موقع من الجهاز."
-            } else {
-                handler.postDelayed(timeout, 25_000L)
+                try {
+                    locationManager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+                    handler.postAtTime(
+                        { finishProvider(null) },
+                        listener,
+                        android.os.SystemClock.uptimeMillis() + 10_000L
+                    )
+                } catch (_: Exception) {
+                    finishProvider(null)
+                }
             }
+            requestNextProvider()
         }
     }
 
