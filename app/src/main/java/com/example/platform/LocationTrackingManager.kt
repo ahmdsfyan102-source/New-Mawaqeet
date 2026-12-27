@@ -51,8 +51,10 @@ object LocationTrackingManager {
         val intent = Intent(context, LocationChangeReceiver::class.java).apply {
             action = "com.mawaqeet.app.ACTION_SMART_CITY_LOCATION"
         }
+        // LocationManager must add location extras to this PendingIntent. It therefore
+        // needs to be mutable on Android 12+, while the explicit receiver keeps it scoped.
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
         return PendingIntent.getBroadcast(context, REQUEST_CODE, intent, flags)
     }
 
