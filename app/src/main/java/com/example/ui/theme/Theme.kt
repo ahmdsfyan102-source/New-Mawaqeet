@@ -145,7 +145,7 @@ data class MawaqeetTokens(
     val primaryCalendarSystem: String = "HIJRI",
     val dateFormatPattern: String = "d MMMM yyyy",
     val timeZoneId: String = "Asia/Riyadh",
-    val activeFont: AppFontOption = AppFontOption.CAIRO,
+    val activeFont: AppFontOption = AppFontOption.THMANYAH,
     val reducedMotion: Boolean = false
 ) {
     /** Decorative gold accent (borders, progress bars, fills, hero highlights). */
@@ -322,7 +322,7 @@ fun MawaqeetTheme(
     spacing: SpacingMode = SpacingMode.BALANCED,
     textSize: TextSizeMode = TextSizeMode.MEDIUM,
     textScaleDelta: Float = 0f,
-    activeFont: AppFontOption = AppFontOption.CAIRO,
+    activeFont: AppFontOption = AppFontOption.THMANYAH,
     hapticsEnabled: Boolean = true,
     soundsEnabled: Boolean = true,
     use24Hour: Boolean = false,
