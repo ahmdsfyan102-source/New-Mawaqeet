@@ -136,7 +136,7 @@ class MawaqeetExtendedRepository(
         if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
         val latitudeRadii = listOf(0.5, 1.0, 3.0, 10.0)
         val cosLatitude = kotlin.math.abs(kotlin.math.cos(Math.toRadians(lat))).coerceAtLeast(0.000001)
-        val maximumAcceptedDistanceKm = 100.0
+        val maximumAcceptedDistanceKm = com.example.platform.GeoPlaceSelectionPolicy.MAX_AUTOMATIC_CITY_DISTANCE_KM
 
         for (radius in latitudeRadii) {
             val minLat = (lat - radius).coerceAtLeast(-90.0)
