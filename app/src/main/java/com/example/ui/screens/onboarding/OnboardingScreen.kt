@@ -139,15 +139,21 @@ fun OnboardingScreen(
         }
 
         // A cached fix improves responsiveness, but request a fresh fix as well.
+        val now = System.currentTimeMillis()
         val cached = providers.mapNotNull { provider ->
             runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull()
+        }.filter { location ->
+            val age = now - location.time
+            age in 0L..(15L * 60L * 1_000L) &&
+                (!location.hasAccuracy() || location.accuracy <= 20_000f)
         }.maxByOrNull { it.time }
-        if (cached != null) applyLocation(cached)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             fun requestProvider(index: Int) {
                 if (index >= providers.size) {
-                    if (cached == null) {
+                    if (cached != null) {
+                        applyLocation(cached)
+                    } else {
                         gpsStatusMsg = "لم يصل موقع حديث. تحقق من خدمات الموقع ثم أعد المحاولة."
                     }
                     return
@@ -169,7 +175,9 @@ fun OnboardingScreen(
             val timeout = Runnable {
                 if (completed.compareAndSet(false, true)) {
                     listeners.forEach { runCatching { locationManager.removeUpdates(it) } }
-                    if (cached == null) {
+                    if (cached != null) {
+                        applyLocation(cached)
+                    } else {
                         gpsStatusMsg = "لم يصل موقع حديث خلال المهلة. تحقق من خدمات الموقع ثم أعد المحاولة."
                     }
                 }
@@ -199,7 +207,8 @@ fun OnboardingScreen(
 
             if (registeredCount == 0) {
                 completed.set(true)
-                gpsStatusMsg = "تعذر طلب تحديث موقع من الجهاز."
+                if (cached != null) applyLocation(cached)
+                else gpsStatusMsg = "تعذر طلب تحديث موقع من الجهاز."
             } else {
                 handler.postDelayed(timeout, 25_000L)
             }
