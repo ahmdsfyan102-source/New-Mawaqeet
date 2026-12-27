@@ -20,7 +20,7 @@ import java.util.zip.GZIPInputStream
 object GeoNamesImporter {
     const val ASSET_PATH = "geonames_places.tsv.gz"
     const val CURRENT_VERSION = 2
-    private const val MIN_EXPECTED_PLACES = 1_000_000
+    private const val MIN_EXPECTED_DATASET_ROWS = 1_000_000
     private const val EXPECTED_MANIFEST_SCHEMA = 3L
     private const val PREFS_NAME = "mawaqeet_geonames_meta"
     private const val KEY_IMPORTED_VERSION = "imported_version"
@@ -59,8 +59,15 @@ object GeoNamesImporter {
             }
             val expectedCount = manifest.getOrNull(0)?.trim()?.toLongOrNull()
                 ?: error("ملف بيانات المدن لا يحتوي على عدد السجلات المتوقع.")
-            val datasetRevision = manifest.getOrNull(1)?.trim().orEmpty()
+            val sourceRevision = manifest.getOrNull(1)?.trim().orEmpty()
             val manifestSchema = manifest.getOrNull(2)?.trim()?.toLongOrNull()
+            // Include the transformation schema in the persisted revision so any output-mapping
+            // change forces a fresh Room import even if GeoNames' ZIP timestamp and row count match.
+            val datasetRevision = if (sourceRevision.isNotBlank() && manifestSchema != null) {
+                "$sourceRevision:$manifestSchema"
+            } else {
+                ""
+            }
             check(
                 expectedCount >= MIN_EXPECTED_PLACES.toLong() &&
                     datasetRevision.isNotBlank() &&
