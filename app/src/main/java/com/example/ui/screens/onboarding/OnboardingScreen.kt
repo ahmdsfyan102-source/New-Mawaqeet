@@ -112,27 +112,16 @@ fun OnboardingScreen(
 
         gpsStatusMsg = "جارٍ تحديد موقعك الحالي..."
         fun applyLocation(location: Location?) {
-            if (location == null) return
+            if (location == null || !location.latitude.isFinite() || location.latitude !in -90.0..90.0 ||
+                !location.longitude.isFinite() || location.longitude !in -180.0..180.0
+            ) return
             scope.launch {
                 try {
-                    val nearest = onFindNearestCity(location.latitude, location.longitude)
-                    if (nearest == null) {
-                        gpsStatusMsg = "لم نعثر على مدينة مأهولة قريبة في قاعدة GeoNames المحلية."
-                        return@launch
-                    }
-                    val selectedZone = if (settings.manualTimeZoneEnabled) {
-                        settings.timeZoneId
-                    } else {
-                        onResolveTimeZone(location.latitude, location.longitude, nearest.timeZoneId)
-                    }
+                    // Save the device fix immediately; the city database is only needed for labels.
+                    val selectedZone = if (settings.manualTimeZoneEnabled) settings.timeZoneId
+                        else onResolveTimeZone(location.latitude, location.longitude, settings.timeZoneId)
                     onUpdateSettings {
                         it.copy(
-                            cityNameAr = nearest.name,
-                            cityNameEn = nearest.asciiName,
-                            countryNameAr = nearest.countryName,
-                            countryNameEn = nearest.countryName,
-                            adminRegion = nearest.admin1,
-                            geoNameId = nearest.geoNameId,
                             latitude = location.latitude,
                             longitude = location.longitude,
                             timeZoneId = selectedZone,
@@ -141,9 +130,32 @@ fun OnboardingScreen(
                             gpsEnabled = true
                         )
                     }
+                    gpsStatusMsg = "تم تحديد إحداثيات موقعك؛ جارٍ مطابقتها مع أقرب مدينة..."
+
+                    val nearest = onFindNearestCity(location.latitude, location.longitude)
+                    if (nearest == null) {
+                        gpsStatusMsg = "تم حفظ الإحداثيات، لكن لم نعثر على مدينة مأهولة ضمن النطاق القريب."
+                        return@launch
+                    }
+                    onUpdateSettings {
+                        it.copy(
+                            cityNameAr = nearest.arabicName.ifBlank { nearest.name },
+                            cityNameEn = nearest.asciiName,
+                            countryNameAr = nearest.countryName,
+                            countryNameEn = java.util.Locale("", nearest.countryIso).getDisplayCountry(java.util.Locale.ENGLISH),
+                            adminRegion = nearest.admin1,
+                            geoNameId = nearest.geoNameId,
+                            latitude = location.latitude,
+                            longitude = location.longitude,
+                            timeZoneId = if (it.manualTimeZoneEnabled) it.timeZoneId else selectedZone,
+                            locationSelected = true,
+                            locationPinned = false,
+                            gpsEnabled = true
+                        )
+                    }
                     gpsStatusMsg = "تم تحديد الموقع والمنطقة الزمنية: ${nearest.displayLabel()} • $selectedZone"
                 } catch (error: Exception) {
-                    gpsStatusMsg = "تعذر تحديد الموقع: ${error.localizedMessage ?: "خطأ غير معروف"}"
+                    gpsStatusMsg = "تم حفظ موقع الجهاز، لكن تعذر استكمال مطابقة المدينة: ${error.localizedMessage ?: "خطأ غير معروف"}"
                 }
             }
         }
@@ -159,25 +171,27 @@ fun OnboardingScreen(
         }.maxByOrNull { it.time }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            fun requestProvider(index: Int) {
-                if (index >= providers.size) {
-                    if (cached != null) {
-                        applyLocation(cached)
-                    } else {
-                        gpsStatusMsg = "لم يصل موقع حديث. تحقق من خدمات الموقع ثم أعد المحاولة."
-                    }
-                    return
-                }
-                locationManager.getCurrentLocation(
-                    providers[index],
-                    null,
-                    context.mainExecutor
-                ) { freshLocation ->
-                    if (freshLocation != null) applyLocation(freshLocation)
-                    else requestProvider(index + 1)
+            val completed = AtomicBoolean(false)
+            val handler = Handler(Looper.getMainLooper())
+            val timeout = Runnable {
+                if (completed.compareAndSet(false, true)) {
+                    if (cached != null) applyLocation(cached)
+                    else gpsStatusMsg = "لم يصل موقع حديث خلال المهلة. تحقق من خدمات الموقع ثم أعد المحاولة."
                 }
             }
-            requestProvider(0)
+            handler.postDelayed(timeout, 12_000L)
+            providers.forEach { provider ->
+                try {
+                    locationManager.getCurrentLocation(provider, null, context.mainExecutor) { freshLocation ->
+                        if (freshLocation != null && completed.compareAndSet(false, true)) {
+                            handler.removeCallbacks(timeout)
+                            applyLocation(freshLocation)
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Keep other providers alive; the common timeout can still use the cached fix.
+                }
+            }
         } else {
             val listeners = mutableListOf<LocationListener>()
             val completed = AtomicBoolean(false)

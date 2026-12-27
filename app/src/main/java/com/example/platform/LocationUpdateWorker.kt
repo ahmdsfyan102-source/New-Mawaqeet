@@ -10,7 +10,6 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.example.MawaqeetApp
 import java.util.concurrent.TimeUnit
 
 /**
@@ -45,9 +44,7 @@ class LocationUpdateWorker(
         }
 
         return try {
-            // Prepare the separate local catalogue before resolving this background location.
-            val app = applicationContext as MawaqeetApp
-            app.container.extendedRepository.ensureGeoNamesReady()
+            // The processor opens the local catalogue after it receives GPS coordinates.
             LocationUpdateProcessor.process(applicationContext, location)
             Result.success()
         } catch (error: Exception) {
