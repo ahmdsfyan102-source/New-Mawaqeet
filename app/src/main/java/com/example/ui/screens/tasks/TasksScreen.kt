@@ -80,19 +80,20 @@ fun TasksScreen(
 
     val activeTasks = remember(tasks) { tasks.filter { it.trashDeletedAtMillis == null } }
     val trashedTasks = remember(tasks) { tasks.filter { it.trashDeletedAtMillis != null } }
+    val childrenByParent = remember(activeTasks) { activeTasks.groupBy { it.parentTaskId } }
     val overdueTasks = remember(activeTasks, todayIso) {
         activeTasks.filter { !it.isCompleted && it.status != "CANCELLED" && it.dueDateIso != null && it.dueDateIso < todayIso }
     }
     val nearestTask = remember(activeTasks, todayIso) {
         activeTasks.filter { !it.isCompleted && it.dueDateIso != null && it.dueDateIso >= todayIso }.minByOrNull { it.dueDateIso!! }
     }
-
-    fun childCount(parentId: Long): Int = activeTasks.count { it.parentTaskId == parentId }
-    fun completionPercent(parentId: Long): Int {
-        val children = activeTasks.filter { it.parentTaskId == parentId }
-        if (children.isEmpty()) return 0
-        return (children.count { it.isCompleted || it.status == "COMPLETED" } * 100) / children.size
+    val flattened = remember(activeTasks, statusFilter) {
+        TaskTreeHelper.flattenTaskTree(activeTasks, statusFilter)
     }
+
+    fun directChildCount(parentId: Long): Int = childrenByParent[parentId]?.size ?: 0
+    fun completionPercent(parentId: Long): Int = TaskTreeHelper.descendantCompletionPercent(parentId, childrenByParent)
+    fun descendantCount(parentId: Long): Int = TaskTreeHelper.countDescendants(parentId, childrenByParent)
 
     if (showTasksSettings) {
         AlertDialog(
@@ -122,6 +123,7 @@ fun TasksScreen(
         TaskEditorDialog(
             existing = editingTask,
             parentTask = parentForNewSubtask,
+            allActiveTasks = activeTasks,
             defaultDateIso = todayIso,
             folders = folders,
             projects = projects,
@@ -132,11 +134,12 @@ fun TasksScreen(
 
     if (deletingParent != null) {
         val parent = deletingParent!!
-        val kids = childCount(parent.id)
+        val kids = directChildCount(parent.id)
+        val totalDesc = descendantCount(parent.id)
         AlertDialog(
             onDismissRequest = { deletingParent = null },
             title = { Text("حذف المهمة «${parent.title}»") },
-            text = { Text("تحتوي على $kids مهمة فرعية. اختر طريقة التعامل مع المهام الفرعية:") },
+            text = { Text("تحتوي على $kids مهمة فرعية مباشرة ($totalDesc إجمالياً). اختر طريقة التعامل مع المهام الفرعية:") },
             confirmButton = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(onClick = { onDeleteParentTask(parent, "PROMOTE", true); deletingParent = null }, modifier = Modifier.fillMaxWidth()) { Text("رفع الفرعيات مستوى واحداً") }
@@ -220,11 +223,11 @@ fun TasksScreen(
                     TaskRowCard(
                         task = t,
                         depth = 0,
-                        subtaskPct = if (childCount(t.id) > 0) completionPercent(t.id) else null,
+                        subtaskPct = if (descendantCount(t.id) > 0) completionPercent(t.id) else null,
                         onEdit = { editingTask = t },
                         onToggleDone = { onUpsertTask(t.copy(isCompleted = !t.isCompleted, status = if (!t.isCompleted) "COMPLETED" else "NOT_STARTED")) },
                         onAddSubtask = { parentForNewSubtask = t },
-                        onDelete = { if (childCount(t.id) > 0) deletingParent = t else onDeleteParentTask(t, "INDEPENDENT", true) }
+                        onDelete = { if (directChildCount(t.id) > 0) deletingParent = t else onDeleteParentTask(t, "INDEPENDENT", true) }
                     )
                 }
             }
@@ -251,36 +254,29 @@ fun TasksScreen(
                     grouped.forEach { (dateIso, list) ->
                         item { Text(dateIso, style = MaterialTheme.typography.titleSmall, color = tokens.goldText) }
                         items(list, key = { "cal_${it.id}" }) { t ->
-                            TaskRowCard(t, 0, if (childCount(t.id) > 0) completionPercent(t.id) else null, { editingTask = t },
+                            TaskRowCard(t, 0, if (descendantCount(t.id) > 0) completionPercent(t.id) else null, { editingTask = t },
                                 { onUpsertTask(t.copy(isCompleted = !t.isCompleted, status = if (!t.isCompleted) "COMPLETED" else "NOT_STARTED")) },
                                 { parentForNewSubtask = t },
-                                { if (childCount(t.id) > 0) deletingParent = t else onDeleteParentTask(t, "INDEPENDENT", true) }
+                                { if (directChildCount(t.id) > 0) deletingParent = t else onDeleteParentTask(t, "INDEPENDENT", true) }
                             )
                         }
                     }
                 }
                 else -> {
-                    val roots = activeTasks.filter { it.parentTaskId == null && (statusFilter == "ALL" || it.status == statusFilter) }
-                    if (roots.isEmpty()) {
-                        item { MawaqeetEmptyState(Icons.Rounded.TaskAlt, "لا توجد مهام", "أضف مهمة رئيسية أو فرعية متداخلة (بدون مرفقات).") }
+                    if (flattened.isEmpty()) {
+                        item { MawaqeetEmptyState(Icons.Rounded.TaskAlt, "لا توجد مهام", "أضف مهمة رئيسية أو فرعية متداخلة بأي عمق (بدون مرفقات).") }
                     } else {
-                        roots.forEach { root ->
-                            item(key = "root_${root.id}") {
-                                TaskRowCard(root, 0, if (childCount(root.id) > 0) completionPercent(root.id) else null, { editingTask = root },
-                                    { onUpsertTask(root.copy(isCompleted = !root.isCompleted, status = if (!root.isCompleted) "COMPLETED" else "NOT_STARTED")) },
-                                    { parentForNewSubtask = root },
-                                    { if (childCount(root.id) > 0) deletingParent = root else onDeleteParentTask(root, "INDEPENDENT", true) }
-                                )
-                            }
-                            activeTasks.filter { it.parentTaskId == root.id }.forEach { child ->
-                                item(key = "sub_${child.id}") {
-                                    TaskRowCard(child, 1, if (childCount(child.id) > 0) completionPercent(child.id) else null, { editingTask = child },
-                                        { onUpsertTask(child.copy(isCompleted = !child.isCompleted, status = if (!child.isCompleted) "COMPLETED" else "NOT_STARTED")) },
-                                        { parentForNewSubtask = child },
-                                        { if (childCount(child.id) > 0) deletingParent = child else onDeleteParentTask(child, "INDEPENDENT", true) }
-                                    )
-                                }
-                            }
+                        items(flattened, key = { "tree_${it.task.id}" }) { node ->
+                            val t = node.task
+                            TaskRowCard(
+                                task = t,
+                                depth = node.depth,
+                                subtaskPct = if (descendantCount(t.id) > 0) completionPercent(t.id) else null,
+                                onEdit = { editingTask = t },
+                                onToggleDone = { onUpsertTask(t.copy(isCompleted = !t.isCompleted, status = if (!t.isCompleted) "COMPLETED" else "NOT_STARTED")) },
+                                onAddSubtask = { parentForNewSubtask = t },
+                                onDelete = { if (directChildCount(t.id) > 0) deletingParent = t else onDeleteParentTask(t, "INDEPENDENT", true) }
+                            )
                         }
                     }
                 }
@@ -309,10 +305,12 @@ private fun TaskRowCard(
         "IN_PROGRESS" -> tokens.infoColor
         else -> tokens.secondaryText
     }
+    val visualIndent = (minOf(depth, 6) * 16).dp
+    val depthLabel = if (depth >= 2) "م${depth + 1} • " else ""
     MawaqeetCard(
         onClick = onEdit,
         contentPadding = 10.dp,
-        modifier = Modifier.fillMaxWidth().padding(start = (depth * 20).dp)
+        modifier = Modifier.fillMaxWidth().padding(start = visualIndent)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onToggleDone) {
@@ -326,7 +324,7 @@ private fun TaskRowCard(
                     color = if (task.isCompleted) tokens.secondaryText else tokens.primaryText
                 )
                 Text(
-                    "${stMeta.second} • أولوية: $priLabel" + (task.dueDateIso?.let { " • $it" } ?: "") + (subtaskPct?.let { " • إنجاز الفرعيات: $it%" } ?: ""),
+                    "${depthLabel}${stMeta.second} • أولوية: $priLabel" + (task.dueDateIso?.let { " • $it" } ?: "") + (subtaskPct?.let { " • إنجاز الفرعيات: $it%" } ?: ""),
                     style = MaterialTheme.typography.bodySmall,
                     color = tokens.secondaryText
                 )
@@ -341,6 +339,7 @@ private fun TaskRowCard(
 private fun TaskEditorDialog(
     existing: TaskEntity?,
     parentTask: TaskEntity?,
+    allActiveTasks: List<TaskEntity>,
     defaultDateIso: String,
     folders: List<TaskFolderEntity>,
     projects: List<TaskProjectEntity>,
@@ -352,6 +351,15 @@ private fun TaskEditorDialog(
     var dueDate by remember { mutableStateOf(existing?.dueDateIso ?: defaultDateIso) }
     var priority by remember { mutableStateOf(existing?.priority ?: "MEDIUM") }
     var status by remember { mutableStateOf(existing?.status ?: "NOT_STARTED") }
+    var selectedParentId by remember { mutableStateOf(parentTask?.id ?: existing?.parentTaskId) }
+
+    val validParents = remember(allActiveTasks, existing?.id) {
+        val currentId = existing?.id ?: 0L
+        allActiveTasks.filter { candidate ->
+            if (currentId == 0L) true
+            else candidate.id != currentId && !MawaqeetExtendedRepository.wouldCreateTaskCycle(allActiveTasks, currentId, candidate.id)
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -361,6 +369,25 @@ private fun TaskEditorDialog(
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("عنوان المهمة") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("ملاحظات (اختياري)") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = dueDate, onValueChange = { dueDate = it }, label = { Text("تاريخ الاستحقاق (yyyy-MM-dd)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("المهمة الأب (تداخل غير محدود)", style = MaterialTheme.typography.labelMedium)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item {
+                        FilterChip(
+                            selected = selectedParentId == null,
+                            onClick = { selectedParentId = null },
+                            label = { Text("رئيسية") },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                    }
+                    items(validParents, key = { it.id }) { cand ->
+                        FilterChip(
+                            selected = selectedParentId == cand.id,
+                            onClick = { selectedParentId = cand.id },
+                            label = { Text(cand.title, maxLines = 1) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                    }
+                }
                 Text("الأولوية", style = MaterialTheme.typography.labelMedium)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(taskPriorities) { (k, lbl) ->
@@ -380,9 +407,14 @@ private fun TaskEditorDialog(
                 onClick = {
                     val done = status == "COMPLETED"
                     onSave(
-                        (existing ?: TaskEntity(title = title.trim(), parentTaskId = parentTask?.id)).copy(
-                            title = title.trim(), notes = notes.trim(), dueDateIso = dueDate.ifBlank { null },
-                            priority = priority, status = status, isCompleted = done,
+                        (existing ?: TaskEntity(title = title.trim(), parentTaskId = selectedParentId)).copy(
+                            title = title.trim(),
+                            notes = notes.trim(),
+                            parentTaskId = selectedParentId,
+                            dueDateIso = dueDate.ifBlank { null },
+                            priority = priority,
+                            status = status,
+                            isCompleted = done,
                             completedAtMillis = if (done) System.currentTimeMillis() else null
                         )
                     )
@@ -392,4 +424,78 @@ private fun TaskEditorDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
     )
+}
+
+data class FlattenedTaskNode(
+    val task: TaskEntity,
+    val depth: Int
+)
+
+/**
+ * Pure O(N) recursive tree traversal utilities for unlimited-depth tasks.
+ * Protects against orphaned parents and pre-existing cycles.
+ */
+object TaskTreeHelper {
+    fun flattenTaskTree(activeTasks: List<TaskEntity>, statusFilter: String = "ALL"): List<FlattenedTaskNode> {
+        val byId = activeTasks.associateBy { it.id }
+        val childrenByParent = activeTasks.groupBy { it.parentTaskId }
+        val result = mutableListOf<FlattenedTaskNode>()
+        val visited = mutableSetOf<Long>()
+
+        fun dfs(node: TaskEntity, depth: Int) {
+            if (!visited.add(node.id)) return
+            if (statusFilter == "ALL" || node.status == statusFilter) {
+                result.add(FlattenedTaskNode(node, depth))
+            }
+            childrenByParent[node.id].orEmpty()
+                .sortedWith(compareBy({ it.sortOrder }, { it.id }))
+                .forEach { child -> dfs(child, depth + 1) }
+        }
+
+        // True roots + orphaned nodes whose parent no longer exists in active list
+        val roots = activeTasks
+            .filter { it.parentTaskId == null || it.parentTaskId !in byId }
+            .sortedWith(compareBy({ it.sortOrder }, { it.id }))
+        roots.forEach { dfs(it, 0) }
+
+        // Recover any disconnected cycle nodes gracefully
+        activeTasks.forEach { if (it.id !in visited) dfs(it, 0) }
+        return result
+    }
+
+    fun countDescendants(parentId: Long, childrenByParent: Map<Long?, List<TaskEntity>>): Int {
+        val visited = mutableSetOf(parentId)
+        var count = 0
+        val stack = ArrayDeque<Long>()
+        stack.addLast(parentId)
+        while (stack.isNotEmpty()) {
+            val cur = stack.removeLast()
+            for (child in childrenByParent[cur].orEmpty()) {
+                if (visited.add(child.id)) {
+                    count++
+                    stack.addLast(child.id)
+                }
+            }
+        }
+        return count
+    }
+
+    fun descendantCompletionPercent(parentId: Long, childrenByParent: Map<Long?, List<TaskEntity>>): Int {
+        val visited = mutableSetOf(parentId)
+        var total = 0
+        var done = 0
+        val stack = ArrayDeque<Long>()
+        stack.addLast(parentId)
+        while (stack.isNotEmpty()) {
+            val cur = stack.removeLast()
+            for (child in childrenByParent[cur].orEmpty()) {
+                if (visited.add(child.id)) {
+                    total++
+                    if (child.isCompleted || child.status == "COMPLETED") done++
+                    stack.addLast(child.id)
+                }
+            }
+        }
+        return if (total == 0) 0 else (done * 100) / total
+    }
 }

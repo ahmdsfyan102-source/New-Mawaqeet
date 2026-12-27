@@ -387,3 +387,24 @@ data class BackupMetadataEntity(
     val createdAtMillis: Long = System.currentTimeMillis(),
     val status: String = "SUCCESS" // SUCCESS | FAILED
 )
+
+@Entity(tableName = "occasion_attachments", indices = [Index("occasionId")])
+data class OccasionAttachmentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val occasionId: Long,
+    val displayName: String,
+    val localPath: String,
+    val mimeType: String = "",
+    val sizeBytes: Long = 0L,
+    val addedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "ballighoo_items")
+data class BallighooItemEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val text: String,
+    val sourceLabel: String = "",
+    val isUserAdded: Boolean = false,
+    val sortOrder: Int = 0,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)

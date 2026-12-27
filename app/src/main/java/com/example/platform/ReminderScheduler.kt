@@ -19,6 +19,10 @@ object NotificationChannels {
     const val OCCASIONS = "ch_occasions"
     const val FINANCIAL = "ch_financial"
     const val ADHKAR = "ch_adhkar"
+    const val STUDY = "ch_study"
+    const val TRAVEL = "ch_travel"
+    const val TASKS = "ch_tasks"
+    const val SAKINAH = "ch_sakinah"
 }
 
 class ReminderScheduler(private val context: Context) {
@@ -33,7 +37,11 @@ class ReminderScheduler(private val context: Context) {
             NotificationChannel(NotificationChannels.APPOINTMENTS, context.getString(R.string.notif_channel_appointments), NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel(NotificationChannels.OCCASIONS, context.getString(R.string.notif_channel_occasions), NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel(NotificationChannels.FINANCIAL, context.getString(R.string.notif_channel_financial), NotificationManager.IMPORTANCE_HIGH),
-            NotificationChannel(NotificationChannels.ADHKAR, context.getString(R.string.notif_channel_adhkar), NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(NotificationChannels.ADHKAR, context.getString(R.string.notif_channel_adhkar), NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(NotificationChannels.STUDY, context.getString(R.string.notif_channel_study), NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel(NotificationChannels.TRAVEL, context.getString(R.string.notif_channel_travel), NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel(NotificationChannels.TASKS, context.getString(R.string.notif_channel_tasks), NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(NotificationChannels.SAKINAH, context.getString(R.string.notif_channel_sakinah), NotificationManager.IMPORTANCE_DEFAULT)
         )
         channels.forEach { nm.createNotificationChannel(it) }
     }

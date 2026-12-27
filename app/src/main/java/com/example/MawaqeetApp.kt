@@ -39,6 +39,14 @@ class MawaqeetApp : Application() {
             container.extendedRepository.runDailyMaintenance(settings.timeZoneId)
             container.reminderScheduler.ensureNotificationChannels()
             LocationTrackingManager.reconcile(applicationContext, settings)
+            runCatching { com.example.platform.ReminderReconciler.reconcileAll(applicationContext) }
+            runCatching { com.example.platform.SakinahGeofenceManager.reconcileGeofences(applicationContext) }
+            runCatching { com.example.platform.SakinahScheduler.ensurePeriodicSync(applicationContext) }
+                .onFailure { Log.w("Mawaqeet", "Sakinah periodic sync skipped: WorkManager unavailable.", it) }
+            runCatching { com.example.platform.SakinahScheduler.runImmediateSync(applicationContext) }
+                .onFailure { Log.w("Mawaqeet", "Sakinah immediate sync skipped: WorkManager unavailable.", it) }
+            runCatching { com.example.platform.AutoBackupWorker.reconcile(applicationContext, settings.autoBackupEnabled, settings.autoBackupFreq) }
+                .onFailure { Log.w("Mawaqeet", "AutoBackup reconcile skipped: WorkManager unavailable.", it) }
 
             // Only after Room initialization and defaults have completed may the large dataset
             // import start. Search calls share the same serialized importer and await readiness.

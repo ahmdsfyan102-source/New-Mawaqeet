@@ -1,10 +1,17 @@
 package com.example.ui.screens.home
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.os.SystemClock
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -18,21 +25,28 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.AppSettingsEntity
+import com.example.data.local.BallighooItemEntity
+import com.example.data.local.MawaqeetRepository
 import com.example.data.local.PrayerConfigEntity
 import com.example.domain.calendar.HijriCalendar
 import com.example.domain.format.FormatUtils
 import com.example.domain.prayer.PrayerCalculator
+import com.example.platform.HapticsHelper
 import com.example.ui.components.FloatingNavItem
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.theme.*
 import java.util.Calendar
 import java.util.TimeZone
+
+private const val IBRAHIMIC_SALAWAT_TEXT =
+    "اللَّهُمَّ صَلِّ عَلَى مُحَمَّدٍ وَعَلَى آلِ مُحَمَّدٍ كَمَا صَلَّيْتَ عَلَى إِبْرَاهِيمَ وَعَلَى آلِ إِبْرَاهِيمَ إِنَّكَ حَمِيدٌ مَجِيدٌ، اللَّهُمَّ بَارِكْ عَلَى مُحَمَّدٍ وَعَلَى آلِ مُحَمَّدٍ كَمَا بَارَكْتَ عَلَى إِبْرَاهِيمَ وَعَلَى آلِ إِبْرَاهِيمَ إِنَّكَ حَمِيدٌ مَجِيدٌ"
 
 data class HomeSectionDef(
     val route: String,
@@ -103,12 +117,40 @@ object HomeAndNavRegistry {
 fun HomeScreen(
     settings: AppSettingsEntity,
     prayerConfigs: List<PrayerConfigEntity>,
+    ballighooItems: List<BallighooItemEntity> = emptyList(),
     nowMillis: Long,
     onOpenObligatoryPrayers: () -> Unit,
     onNavigateSection: (String) -> Unit,
+    onIncrementSalawat: () -> Unit = {},
+    onResetSalawat: () -> Unit = {},
+    onSwitchBallighoo: (Int) -> Unit = {},
+    onAddBallighooItem: (String, String) -> Unit = { _, _ -> },
     bottomBarHeight: PaddingValues
 ) {
+    val context = LocalContext.current
     val tokens = LocalMawaqeetTokens.current
+    var showSalawatResetConfirm by remember { mutableStateOf(false) }
+    var showAddBallighooDialog by remember { mutableStateOf(false) }
+    var lastSalawatTapElapsed by remember { mutableLongStateOf(0L) }
+
+    val todayIso = remember(nowMillis / 60_000L, settings.timeZoneId) {
+        MawaqeetRepository.todayIso(settings.timeZoneId)
+    }
+    val todaySalawatCount = if (settings.salawatDateIso == todayIso) settings.salawatDailyCount else 0
+
+    fun shareText(text: String) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        runCatching { context.startActivity(Intent.createChooser(intent, "مشاركة")) }
+    }
+
+    fun copyText(label: String, text: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText(label, text))
+        Toast.makeText(context, "تم النسخ إلى الحافظة", Toast.LENGTH_SHORT).show()
+    }
 
     val schedule = remember(
         nowMillis / 30_000L,
@@ -327,59 +369,255 @@ fun HomeScreen(
 
             Spacer(Modifier.height(tokens.spacing.sectionGap))
 
-            // Two preserved full-width cards below the grid
+            // Interactive «بَلِّغُوا عَنِّي وَلَوْ آيَةً» card with changeable persisted content
+            val activeBallighoo = if (ballighooItems.isNotEmpty()) {
+                ballighooItems[settings.ballighooItemIndex.mod(ballighooItems.size)]
+            } else null
+
             MawaqeetCard(
                 modifier = Modifier.fillMaxWidth().testTag("home_card_ballighoo"),
                 borderColor = tokens.gold.copy(alpha = 0.42f)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MenuBook,
-                        contentDescription = null,
-                        tint = tokens.goldText,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        text = "بَلِّغُوا عَنِّي وَلَوْ آيَةً",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f)
-                    )
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Rounded.MenuBook, contentDescription = null, tint = tokens.goldText, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "بَلِّغُوا عَنِّي وَلَوْ آيَةً",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (ballighooItems.size > 1) {
+                            Text(
+                                text = "${settings.ballighooItemIndex.mod(ballighooItems.size) + 1}/${ballighooItems.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.secondaryText
+                            )
+                        }
+                    }
+
+                    if (activeBallighoo != null) {
+                        Text(
+                            text = activeBallighoo.text,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                        )
+                        if (activeBallighoo.sourceLabel.isNotBlank()) {
+                            Text(
+                                text = activeBallighoo.sourceLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.goldText,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "لا توجد عبارات مضافة حالياً. أضف نصاً أو ذكراً لتبديله ومشاركته.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.secondaryText,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (ballighooItems.size > 1) {
+                            TextButton(
+                                onClick = {
+                                    HapticsHelper.lightTap(context, settings.hapticsEnabled)
+                                    onSwitchBallighoo((settings.ballighooItemIndex + 1).mod(ballighooItems.size))
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("ballighoo_switch_btn")
+                            ) {
+                                Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("تبديل")
+                            }
+                        }
+                        if (activeBallighoo != null) {
+                            IconButton(
+                                onClick = {
+                                    copyText("بلغوا عني", activeBallighoo.text + if (activeBallighoo.sourceLabel.isNotBlank()) "\n— ${activeBallighoo.sourceLabel}" else "")
+                                },
+                                modifier = Modifier.testTag("ballighoo_copy_btn")
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = "نسخ النص", tint = tokens.secondaryText, modifier = Modifier.size(20.dp))
+                            }
+                            IconButton(
+                                onClick = {
+                                    shareText(activeBallighoo.text + if (activeBallighoo.sourceLabel.isNotBlank()) "\n— ${activeBallighoo.sourceLabel}" else "")
+                                },
+                                modifier = Modifier.testTag("ballighoo_share_btn")
+                            ) {
+                                Icon(Icons.Rounded.Share, contentDescription = "مشاركة النص", tint = tokens.goldText, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        IconButton(
+                            onClick = { showAddBallighooDialog = true },
+                            modifier = Modifier.testTag("ballighoo_add_btn")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "إضافة نص جديد", tint = tokens.secondaryText, modifier = Modifier.size(20.dp))
+                        }
+                    }
                 }
             }
 
             Spacer(Modifier.height(tokens.spacing.itemGap))
 
+            // Interactive «الصلاة على النبي ﷺ» card with full Ibrahimic text, debounced daily counter, reset confirm, copy & share
             MawaqeetCard(
+                onClick = {
+                    val nowElapsed = SystemClock.elapsedRealtime()
+                    if (nowElapsed - lastSalawatTapElapsed >= 120L) {
+                        lastSalawatTapElapsed = nowElapsed
+                        HapticsHelper.lightTap(context, settings.hapticsEnabled)
+                        onIncrementSalawat()
+                    }
+                },
                 modifier = Modifier.fillMaxWidth().testTag("home_card_salawat"),
                 borderColor = tokens.gold.copy(alpha = 0.42f)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FavoriteBorder,
-                        contentDescription = null,
-                        tint = tokens.goldText,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Rounded.Favorite, contentDescription = null, tint = tokens.goldText, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "الصلاة على النبي ﷺ",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            color = tokens.goldContainer,
+                            shape = CircleShape,
+                            modifier = Modifier.testTag("salawat_daily_counter")
+                        ) {
+                            Text(
+                                text = "اليوم: $todaySalawatCount",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = tokens.onGoldContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+
                     Text(
-                        text = "الصلاة على النبي ﷺ",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = IBRAHIMIC_SALAWAT_TEXT,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.fillMaxWidth()
                     )
+                    Text(
+                        text = "اضغط على البطاقة لزيادة عدّاد اليوم (يُصفّر تلقائياً عند 00:00 بتوقيت مدينتك)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.secondaryText,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = { copyText("الصلاة الإبراهيمية", IBRAHIMIC_SALAWAT_TEXT) },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("salawat_copy_btn")
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("نسخ")
+                        }
+                        TextButton(
+                            onClick = { shareText(IBRAHIMIC_SALAWAT_TEXT) },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("salawat_share_btn")
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("مشاركة")
+                        }
+                        TextButton(
+                            onClick = { if (todaySalawatCount > 0) showSalawatResetConfirm = true },
+                            enabled = todaySalawatCount > 0,
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("salawat_reset_btn")
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("تصفير")
+                        }
+                    }
                 }
             }
         }
+    }
+
+    if (showSalawatResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showSalawatResetConfirm = false },
+            title = { Text("تصفير عدّاد الصلاة على النبي ﷺ") },
+            text = { Text("هل تريد تصفير عدّاد اليوم الحالي ($todaySalawatCount)؟") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showSalawatResetConfirm = false
+                        onResetSalawat()
+                    },
+                    modifier = Modifier.testTag("salawat_reset_confirm_btn")
+                ) { Text("تصفير", color = tokens.errorColor) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSalawatResetConfirm = false }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    if (showAddBallighooDialog) {
+        var newText by remember { mutableStateOf("") }
+        var newSource by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddBallighooDialog = false },
+            title = { Text("إضافة نص لبطاقة بلّغوا عني") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = newText,
+                        onValueChange = { newText = it },
+                        label = { Text("النص (آية أو ذكر أو فائدة)") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = newSource,
+                        onValueChange = { newSource = it },
+                        label = { Text("المصدر أو المرجع (اختياري)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = newText.isNotBlank(),
+                    onClick = {
+                        onAddBallighooItem(newText.trim(), newSource.trim())
+                        showAddBallighooDialog = false
+                    }
+                ) { Text("إضافة") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddBallighooDialog = false }) { Text("إلغاء") }
+            }
+        )
     }
 }
 

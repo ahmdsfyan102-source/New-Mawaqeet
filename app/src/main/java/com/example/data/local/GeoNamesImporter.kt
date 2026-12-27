@@ -2,6 +2,7 @@ package com.example.data.local
 
 import android.content.Context
 import androidx.sqlite.db.SupportSQLiteDatabase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,7 +19,7 @@ import java.util.zip.GZIPInputStream
  * dataset. Import requests are serialized so first-launch searches wait for complete local data.
  */
 object GeoNamesImporter {
-    const val ASSET_PATH = "geonames_places.tsv.gz"
+    const val ASSET_PATH = "geonames_places.gzbin"
     const val CURRENT_VERSION = 2
     private const val MIN_EXPECTED_DATASET_ROWS = 1_000_000
     private const val EXPECTED_MANIFEST_SCHEMA = 3L
@@ -34,6 +35,9 @@ object GeoNamesImporter {
 
     private val _importedCount = MutableStateFlow(0)
     val importedCount: StateFlow<Int> = _importedCount.asStateFlow()
+
+    private val _expectedCount = MutableStateFlow(0L)
+    val expectedCount: StateFlow<Long> = _expectedCount.asStateFlow()
 
     private val _isReady = MutableStateFlow(false)
     val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
@@ -82,6 +86,7 @@ object GeoNamesImporter {
                 _lastError.value = message
                 throw IllegalStateException(message)
             }
+            _expectedCount.value = expectedCount
             val savedDatasetRevision = prefs.getString(KEY_IMPORTED_DATASET_REVISION, null)
 
             if (savedVersion >= CURRENT_VERSION &&
@@ -117,7 +122,8 @@ object GeoNamesImporter {
                     ) { "تعذر حفظ حالة بدء تحديث قاعدة المدن." }
                 }
 
-                importFromStream(context, sdb)
+                _importedCount.value = existingCount
+                importFromStream(context, sdb, existingCount)
                 val totalRows = db.geoPlaceDao().countPlaces()
 
                 check(totalRows.toLong() >= expectedCount) {
@@ -134,6 +140,8 @@ object GeoNamesImporter {
 
                 _importedCount.value = totalRows
                 _isReady.value = true
+            } catch (cancel: CancellationException) {
+                throw cancel
             } catch (error: Exception) {
                 _lastError.value = error.message ?: error.javaClass.simpleName
                 _isReady.value = false
@@ -147,7 +155,7 @@ object GeoNamesImporter {
         }
     }
 
-    private fun importFromStream(context: Context, sdb: SupportSQLiteDatabase): Int {
+    private fun importFromStream(context: Context, sdb: SupportSQLiteDatabase, startingRows: Int): Int {
         val sql = """
             INSERT OR IGNORE INTO geonames_places
             (geoNameId, name, asciiName, countryName, countryIso, admin1, admin2, latitude, longitude, featureClass, featureCode, population, timeZoneId, alternateNames)
@@ -156,9 +164,10 @@ object GeoNamesImporter {
 
         var parsedRows = 0
         var batchCount = 0
+        var lastReported = startingRows
         context.assets.open(ASSET_PATH).use { raw ->
             GZIPInputStream(raw).use { gz ->
-                BufferedReader(InputStreamReader(gz, Charsets.UTF_8), 32 * 1024).use { reader ->
+                BufferedReader(InputStreamReader(gz, Charsets.UTF_8), 64 * 1024).use { reader ->
                     val stmt = sdb.compileStatement(sql)
                     sdb.beginTransaction()
                     try {
@@ -196,6 +205,10 @@ object GeoNamesImporter {
                                 sdb.endTransaction()
                                 sdb.beginTransaction()
                                 batchCount = 0
+                                if (parsedRows >= lastReported - startingRows + 25_000 || _importedCount.value == 0) {
+                                    lastReported = maxOf(startingRows, parsedRows)
+                                    _importedCount.value = lastReported
+                                }
                             }
                         }
                         sdb.setTransactionSuccessful()

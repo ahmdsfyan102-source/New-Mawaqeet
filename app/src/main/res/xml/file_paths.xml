@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <files-path name="local_attachments" path="attachments/" />
+    <files-path name="local_occasions" path="occasions/" />
+    <files-path name="local_trips" path="trips/" />
+    <files-path name="local_notes" path="notes/" />
     <cache-path name="shared_pdfs" path="exports/" />
 </paths>

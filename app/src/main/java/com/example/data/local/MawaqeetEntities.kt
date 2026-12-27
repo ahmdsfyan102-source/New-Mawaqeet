@@ -107,11 +107,17 @@ data class AppSettingsEntity(
     val sakinahSoundEnabled: Boolean = true,
     val sakinahHapticEnabled: Boolean = true,
     val sakinahEmergencyPinHash: String? = null,
+    // Home Content Cards
+    val salawatDailyCount: Int = 0,
+    val salawatDateIso: String = "",
+    val ballighooItemIndex: Int = 0,
     // App Lock & Privacy
     val appLockEnabled: Boolean = false,
     val appLockMethod: String = "PIN", // PIN | PATTERN | BIOMETRIC
     val appLockPinHash: String? = null,
     val appLockSalt: String? = null,
+    val appLockPatternHash: String? = null,
+    val appLockPatternSalt: String? = null,
     val appLockTimeoutSeconds: Int = 0, // 0=immediate
     val recentAppsPrivacyEnabled: Boolean = false, // Independent toggle; only active when appLockEnabled=true
     // Backup & Restore
@@ -122,6 +128,9 @@ data class AppSettingsEntity(
     val autoBackupIntervalDays: Int = 7,
     val autoBackupUri: String? = null,
     val autoBackupMaxCount: Int = 0, // 0 = unlimited
+    val autoBackupLastStatus: String = "",
+    val autoBackupLastError: String = "",
+    val autoBackupLastRunMillis: Long = 0L,
     val lastBackupEpochMillis: Long = 0L,
     // Widgets
     val widgetDesignKey: String = "CLASSIC", // CLASSIC | MINIMAL | DETAILED

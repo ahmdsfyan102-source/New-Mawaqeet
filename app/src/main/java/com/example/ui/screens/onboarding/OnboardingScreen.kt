@@ -35,11 +35,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.AppSettingsEntity
+import com.example.data.local.GeoNamesImporter
 import com.example.domain.prayer.CalculationMethod
 import com.example.domain.prayer.Madhhab
 import com.example.ui.components.*
 import com.example.ui.theme.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -73,11 +77,18 @@ fun OnboardingScreen(
     var citySearchError by remember { mutableStateOf<String?>(null) }
     var citySearchRetry by remember { mutableIntStateOf(0) }
 
+    val geoImporting by GeoNamesImporter.isImporting.collectAsStateWithLifecycle()
+    val geoImported by GeoNamesImporter.importedCount.collectAsStateWithLifecycle()
+    val geoExpected by GeoNamesImporter.expectedCount.collectAsStateWithLifecycle()
+
     LaunchedEffect(searchQuery, citySearchRetry) {
         isSearching = true
         citySearchError = null
         try {
+            if (searchQuery.isNotBlank()) delay(180L)
             filteredCities = onSearchCities(searchQuery)
+        } catch (cancel: CancellationException) {
+            throw cancel
         } catch (error: Exception) {
             filteredCities = emptyList()
             citySearchError = error.localizedMessage ?: "تعذر تجهيز قاعدة المدن المحلية."
@@ -373,9 +384,39 @@ fun OnboardingScreen(
                                 Spacer(Modifier.height(8.dp))
                             }
 
+                            if (geoImporting) {
+                                Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                                    val ratio = if (geoExpected > 0L) (geoImported.toFloat() / geoExpected.toFloat()).coerceIn(0f, 1f) else null
+                                    if (ratio != null) {
+                                        LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth())
+                                    } else {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        if (geoExpected > 0L) "جارٍ تجهيز قاعدة المدن المحلية: $geoImported من $geoExpected سجل..."
+                                        else "جارٍ تجهيز قاعدة المدن المحلية (الاستخدام الأول فقط)...",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.secondaryText
+                                    )
+                                }
+                            }
                             if (isSearching && filteredCities.isEmpty()) {
                                 Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator()
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        CircularProgressIndicator()
+                                        Spacer(Modifier.height(8.dp))
+                                        Text("جارٍ البحث في المدن المحلية...", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
+                                    }
+                                }
+                            } else if (!isSearching && citySearchError == null && filteredCities.isEmpty()) {
+                                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        if (searchQuery.isBlank()) "لا توجد مدن متاحة حالياً." else "لم يتم العثور على مدينة مطابقة لـ «${searchQuery.trim()}». جرّب الاسم بالعربية أو الإنجليزية.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = tokens.secondaryText,
+                                        textAlign = TextAlign.Center
+                                    )
                                 }
                             } else {
                                 LazyColumn(

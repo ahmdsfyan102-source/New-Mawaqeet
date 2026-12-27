@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Normal permissions (install-time) -->
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -16,6 +17,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
 
     <!-- Minimal Play-compliant package visibility for Sakinah app picker (no QUERY_ALL_PACKAGES) -->
     <queries>
@@ -101,6 +105,33 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-enabled floating dhikr reminder overlay (واذكروا الله)" />
+        </service>
+
+        <!-- Sakinah Focus Block Reminder Screen -->
+        <activity
+            android:name=".platform.SakinahBlockActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.Mawaqeet" />
+
+        <!-- Sakinah Independent Geofence Receiver -->
+        <receiver
+            android:name=".platform.SakinahGeofenceReceiver"
+            android:exported="false" />
+
+        <!-- Transparent Sakinah Accessibility Service (foreground package detection only) -->
+        <service
+            android:name=".platform.SakinahAccessibilityService"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/sakinah_accessibility_config" />
         </service>
 
         <!-- FileProvider for local PDF exports and private attachments -->

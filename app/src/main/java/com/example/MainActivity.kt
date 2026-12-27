@@ -1,13 +1,13 @@
 package com.example
 
-import android.app.Activity
 import android.os.Bundle
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,7 +28,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.platform.AppLockHelper
 import com.example.platform.LocalCrypto
+import com.example.platform.PatternLockGrid
 import com.example.ui.MainViewModel
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetFloatingBottomBar
@@ -52,7 +54,7 @@ import com.example.ui.screens.tasbeeh.TasbeehScreen
 import com.example.ui.screens.tasks.TasksScreen
 import com.example.ui.theme.*
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -66,15 +68,7 @@ class MainActivity : ComponentActivity() {
 private fun MawaqeetRootApp(vm: MainViewModel = viewModel()) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-
-    DisposableEffect(lifecycleOwner, vm) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) vm.refreshLocationIfNeeded()
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-    val activity = context as? Activity
+    val activity = context as? FragmentActivity
     val db = remember(context) { (context.applicationContext as MawaqeetApp).container.database }
 
     val isLoaded by vm.isLoaded.collectAsStateWithLifecycle()
@@ -125,6 +119,8 @@ private fun MawaqeetRootApp(vm: MainViewModel = viewModel()) {
     val sakinahDailyLimits by vm.sakinahDailyLimits.collectAsStateWithLifecycle()
     val notificationGroups by vm.notificationGroups.collectAsStateWithLifecycle()
     val backupHistory by vm.backupHistory.collectAsStateWithLifecycle()
+    val occasionAttachments by vm.occasionAttachments.collectAsStateWithLifecycle()
+    val ballighooItems by vm.ballighooItems.collectAsStateWithLifecycle()
 
     // Independent FLAG_SECURE toggle: only active when BOTH appLockEnabled AND recentAppsPrivacyEnabled are true
     LaunchedEffect(settings.appLockEnabled, settings.recentAppsPrivacyEnabled) {
@@ -138,6 +134,34 @@ private fun MawaqeetRootApp(vm: MainViewModel = viewModel()) {
     }
 
     var sessionUnlocked by remember { mutableStateOf(false) }
+    var lastBackgroundedMillis by remember { mutableLongStateOf(0L) }
+    val currentSettings by rememberUpdatedState(settings)
+
+    DisposableEffect(lifecycleOwner, vm) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    lastBackgroundedMillis = System.currentTimeMillis()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    vm.refreshLocationIfNeeded()
+                    val s = currentSettings
+                    if (s.appLockEnabled && AppLockHelper.shouldRelock(
+                            lastBackgroundedMillis,
+                            System.currentTimeMillis(),
+                            s.appLockTimeoutSeconds
+                        )
+                    ) {
+                        sessionUnlocked = false
+                    }
+                    lastBackgroundedMillis = 0L
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // Font, text size, spacing, contrast, and ThemeMode ALL apply IMMEDIATELY without restarting (Prompt 2)
     MawaqeetTheme(
@@ -178,10 +202,12 @@ private fun MawaqeetRootApp(vm: MainViewModel = viewModel()) {
             return@MawaqeetTheme
         }
 
-        // Local App Lock Gate (when enabled with stored PBKDF2 PIN hash)
-        if (settings.appLockEnabled && !settings.appLockPinHash.isNullOrBlank() && !sessionUnlocked) {
+        // Local App Lock Gate (supports PIN, PATTERN, and BIOMETRIC with mandatory PIN/Pattern fallback)
+        val hasAppLockCredential = !settings.appLockPinHash.isNullOrBlank() || !settings.appLockPatternHash.isNullOrBlank()
+        if (settings.appLockEnabled && hasAppLockCredential && !sessionUnlocked) {
             AppLockGate(
                 settings = settings,
+                activity = activity,
                 onUnlocked = { sessionUnlocked = true }
             )
             return@MawaqeetTheme
@@ -258,9 +284,14 @@ private fun MawaqeetRootApp(vm: MainViewModel = viewModel()) {
                         HomeScreen(
                             settings = settings,
                             prayerConfigs = prayerConfigs,
+                            ballighooItems = ballighooItems,
                             nowMillis = nowMillis,
                             onOpenObligatoryPrayers = { navController.navigate("obligatory_prayers") },
                             onNavigateSection = { dest -> navController.navigate(dest) },
+                            onIncrementSalawat = vm::incrementSalawat,
+                            onResetSalawat = vm::resetSalawat,
+                            onSwitchBallighoo = vm::switchBallighooItem,
+                            onAddBallighooItem = vm::addBallighooItem,
                             bottomBarHeight = innerPadding
                         )
                     }
@@ -470,9 +501,12 @@ private fun MawaqeetRootApp(vm: MainViewModel = viewModel()) {
                         OccasionsScreen(
                             settings = settings,
                             occasions = occasions,
+                            attachments = occasionAttachments,
                             onUpdateSettings = vm::updateSettings,
                             onUpsert = vm::upsertOccasion,
-                            onDelete = vm::deleteOccasion
+                            onDelete = vm::deleteOccasion,
+                            onUpsertAttachment = vm::upsertOccasionAttachment,
+                            onDeleteAttachment = vm::deleteOccasionAttachment
                         )
                     }
                     composable("medication") {
@@ -511,7 +545,8 @@ private fun MawaqeetRootApp(vm: MainViewModel = viewModel()) {
                             onUpsertSubject = vm::upsertStudySubject,
                             onDeleteSubject = vm::deleteStudySubject,
                             onUpsertItem = vm::upsertStudyItem,
-                            onDeleteItem = vm::deleteStudyItem
+                            onDeleteItem = vm::deleteStudyItem,
+                            onNavigateToCalendar = { navController.navigate("calendar") }
                         )
                     }
                     composable("travel") {
@@ -564,37 +599,118 @@ private fun MawaqeetRootApp(vm: MainViewModel = viewModel()) {
 }
 
 @Composable
-private fun AppLockGate(settings: com.example.data.local.AppSettingsEntity, onUnlocked: () -> Unit) {
+private fun AppLockGate(
+    settings: com.example.data.local.AppSettingsEntity,
+    activity: FragmentActivity?,
+    onUnlocked: () -> Unit
+) {
     val tokens = LocalMawaqeetTokens.current
+    val hasPin = !settings.appLockPinHash.isNullOrBlank()
+    val hasPattern = !settings.appLockPatternHash.isNullOrBlank()
+    var activeMethod by remember(settings.appLockMethod, hasPin, hasPattern) {
+        mutableStateOf(
+            when {
+                settings.appLockMethod == "PATTERN" && hasPattern -> "PATTERN"
+                settings.appLockMethod == "PIN" && hasPin -> "PIN"
+                settings.appLockMethod == "BIOMETRIC" -> "BIOMETRIC"
+                hasPattern -> "PATTERN"
+                else -> "PIN"
+            }
+        )
+    }
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+
+    fun triggerBiometric() {
+        if (activity == null) {
+            error = "المصادقة الحيوية غير متاحة. استخدم الرمز البديل."
+            activeMethod = if (hasPin) "PIN" else "PATTERN"
+            return
+        }
+        AppLockHelper.promptBiometric(
+            activity = activity,
+            onSuccess = onUnlocked,
+            onFallbackOrError = { msg ->
+                error = msg
+                activeMethod = if (hasPin) "PIN" else "PATTERN"
+            }
+        )
+    }
+
+    LaunchedEffect(activeMethod) {
+        if (activeMethod == "BIOMETRIC") triggerBiometric()
+    }
 
     MawaqeetScreenBackground {
         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
             MawaqeetCard(modifier = Modifier.fillMaxWidth().widthIn(max = 360.dp)) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = tokens.goldText, modifier = Modifier.size(40.dp))
-                    Text("التطبيق مقفل", style = MaterialTheme.typography.titleLarge)
-                    OutlinedTextField(
-                        value = pin,
-                        onValueChange = { pin = it.filter(Char::isDigit).take(8); error = null },
-                        label = { Text("أدخل رمز PIN") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                    Icon(
+                        imageVector = if (activeMethod == "BIOMETRIC") Icons.Rounded.Fingerprint else Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = tokens.goldText,
+                        modifier = Modifier.size(40.dp)
                     )
+                    Text("التطبيق مقفل", style = MaterialTheme.typography.titleLarge)
+
+                    when (activeMethod) {
+                        "BIOMETRIC" -> {
+                            Text("استخدم البصمة أو المصادقة الحيوية لفتح مواقيت.", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
+                            Button(
+                                onClick = { triggerBiometric() },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            ) { Text("المحاولة بالبصمة") }
+                        }
+                        "PATTERN" -> {
+                            Text("ارسم نمط الفتح", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
+                            PatternLockGrid(
+                                onPatternComplete = { nodes ->
+                                    val raw = AppLockHelper.serializePattern(nodes)
+                                    if (LocalCrypto.verifyPassword(raw, settings.appLockPatternSalt, settings.appLockPatternHash)) {
+                                        onUnlocked()
+                                    } else {
+                                        error = "النمط غير صحيح."
+                                    }
+                                }
+                            )
+                        }
+                        else -> {
+                            OutlinedTextField(
+                                value = pin,
+                                onValueChange = { pin = it.filter(Char::isDigit).take(8); error = null },
+                                label = { Text("أدخل رمز PIN") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                enabled = pin.length >= 4,
+                                onClick = {
+                                    if (LocalCrypto.verifyPassword(pin, settings.appLockSalt, settings.appLockPinHash)) {
+                                        onUnlocked()
+                                    } else {
+                                        error = "رمز PIN غير صحيح."
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            ) { Text("فتح التطبيق") }
+                        }
+                    }
+
                     if (error != null) Text(error!!, color = tokens.errorColor, style = MaterialTheme.typography.bodySmall)
-                    Button(
-                        enabled = pin.length >= 4,
-                        onClick = {
-                            if (LocalCrypto.verifyPassword(pin, settings.appLockSalt, settings.appLockPinHash)) {
-                                onUnlocked()
-                            } else {
-                                error = "رمز PIN غير صحيح."
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) { Text("فتح التطبيق") }
+
+                    // Graceful method switchers (mandatory fallback)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (hasPin && activeMethod != "PIN") {
+                            TextButton(onClick = { activeMethod = "PIN"; error = null }) { Text("رمز PIN") }
+                        }
+                        if (hasPattern && activeMethod != "PATTERN") {
+                            TextButton(onClick = { activeMethod = "PATTERN"; error = null }) { Text("النمط") }
+                        }
+                        if (activeMethod != "BIOMETRIC" && activity != null && AppLockHelper.isBiometricAvailable(activity)) {
+                            TextButton(onClick = { activeMethod = "BIOMETRIC"; error = null }) { Text("البصمة") }
+                        }
+                    }
                 }
             }
         }

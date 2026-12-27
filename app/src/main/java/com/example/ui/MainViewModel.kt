@@ -8,8 +8,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.MawaqeetApp
 import com.example.data.local.*
 import com.example.platform.FloatingDhikrService
+import com.example.platform.LocalMediaStorage
 import com.example.platform.MawaqeetPrayerWidget
 import com.example.platform.LocationTrackingManager
+import com.example.platform.ReminderReconciler
+import com.example.platform.SakinahGeofenceManager
+import com.example.platform.SakinahScheduler
 import android.util.Log
 import com.example.domain.location.OfflineTimeZoneResolver
 import java.time.ZoneId
@@ -146,10 +150,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val sakinahDailyLimits: StateFlow<List<SakinahDailyLimitEntity>> = extRepository.sakinahDailyLimitsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // System Meta
+    // System Meta & v3 Home/Occasion Extensions
     val notificationGroups: StateFlow<List<NotificationGroupEntity>> = extRepository.notificationGroupsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val backupHistory: StateFlow<List<BackupMetadataEntity>> = extRepository.backupsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val occasionAttachments: StateFlow<List<OccasionAttachmentEntity>> = extRepository.occasionAttachmentsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val ballighooItems: StateFlow<List<BallighooItemEntity>> = extRepository.ballighooItemsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
@@ -158,6 +166,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             extRepository.ensureDefaults()
             val s = repository.getSettingsOnce()
             repository.checkSunnahDayRollover(s.timeZoneId)
+            repository.checkSalawatDayRollover(s.timeZoneId)
             _isLoaded.value = true
             reschedulePrayers()
         }
@@ -284,6 +293,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repository.tapSunnahCell(cellKey, settings.value.timeZoneId)
     }
 
+    // Home Cards: Salawat daily counter & Ballighoo changeable items
+    fun incrementSalawat() = viewModelScope.launch {
+        repository.incrementSalawat(settings.value.timeZoneId)
+    }
+    fun resetSalawat() = viewModelScope.launch {
+        repository.resetSalawatToday(settings.value.timeZoneId)
+    }
+    fun switchBallighooItem(index: Int) = viewModelScope.launch {
+        repository.updateSettings { it.copy(ballighooItemIndex = index) }
+    }
+    fun addBallighooItem(text: String, sourceLabel: String) = viewModelScope.launch {
+        val nextSort = (ballighooItems.value.maxOfOrNull { it.sortOrder } ?: -1) + 1
+        extRepository.upsertBallighooItem(
+            BallighooItemEntity(text = text, sourceLabel = sourceLabel, isUserAdded = true, sortOrder = nextSort)
+        )
+        repository.updateSettings { it.copy(ballighooItemIndex = ballighooItems.value.size) }
+    }
+
     fun toggleFloatingDhikrService(enabled: Boolean) {
         viewModelScope.launch {
             repository.updateSettings { it.copy(overlayEnabled = enabled) }
@@ -321,36 +348,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.changeCategoryAndAllBlocksColor(categoryId, colorKey) }
     fun upsertEvent(event: CalendarEventEntity) = viewModelScope.launch {
         val id = repository.upsertEvent(event)
-        if (event.reminderEnabled) {
-            val trigger = event.startEpochMillis - event.reminderMinutesBefore * 60_000L
-            scheduler.scheduleSingleReminder(
-                requestCode = 40000 + id.toInt(),
-                triggerMillis = trigger,
-                section = "APPOINTMENT",
-                title = event.title,
-                subtitle = event.location.ifBlank { "موعد مسجل" },
-                alertMode = event.alertMode,
-                shakeEnabled = event.shakeToDismiss,
-                autoVibrate = event.autoVibrate,
-                snoozeAllowed = true
-            )
-        }
+        val saved = event.copy(id = if (event.id == 0L) id else event.id)
+        ReminderReconciler.scheduleEvent(scheduler, saved, settings.value.timeZoneId)
     }
     fun deleteEvent(event: CalendarEventEntity) = viewModelScope.launch {
         repository.deleteEvent(event)
-        scheduler.cancelAlarm(40000 + event.id.toInt())
+        ReminderReconciler.cancelEvent(scheduler, event.id)
     }
-    fun deleteFutureOccurrences(seriesId: String, fromMillis: Long) =
-        viewModelScope.launch { repository.deleteFutureOccurrences(seriesId, fromMillis) }
-    fun updateWholeSeries(event: CalendarEventEntity) =
-        viewModelScope.launch { repository.updateWholeSeries(event) }
+    fun deleteFutureOccurrences(seriesId: String, fromMillis: Long) = viewModelScope.launch {
+        repository.deleteFutureOccurrences(seriesId, fromMillis)
+        ReminderReconciler.reconcileAll(app.applicationContext)
+    }
+    fun updateWholeSeries(event: CalendarEventEntity) = viewModelScope.launch {
+        repository.updateWholeSeries(event)
+        ReminderReconciler.reconcileAll(app.applicationContext)
+    }
 
-    // Occasions, Medications, Financial
-    fun upsertOccasion(item: OccasionEntity) = viewModelScope.launch { repository.upsertOccasion(item) }
-    fun deleteOccasion(item: OccasionEntity) = viewModelScope.launch { repository.deleteOccasion(item) }
+    // Occasions, Medications, Financial (wired to unified ReminderReconciler)
+    fun upsertOccasion(item: OccasionEntity) = viewModelScope.launch {
+        val id = repository.upsertOccasion(item)
+        val saved = item.copy(id = if (item.id == 0L) id else item.id)
+        ReminderReconciler.scheduleOccasion(scheduler, saved, settings.value.timeZoneId)
+    }
+    fun deleteOccasion(item: OccasionEntity) = viewModelScope.launch {
+        ReminderReconciler.cancelOccasion(scheduler, item.id)
+        // Clean up orphan local attachment files and cover image
+        extRepository.getOccasionAttachmentsOnce(item.id).forEach { LocalMediaStorage.deleteLocalFile(it.localPath) }
+        extRepository.deleteAllAttachmentsForOccasion(item.id)
+        LocalMediaStorage.deleteLocalFile(item.coverImagePath)
+        item.attachmentsCsv.split(',').forEach { LocalMediaStorage.deleteLocalFile(it.trim()) }
+        repository.deleteOccasion(item)
+    }
+    fun upsertOccasionAttachment(att: OccasionAttachmentEntity) = viewModelScope.launch {
+        extRepository.upsertOccasionAttachment(att)
+    }
+    fun deleteOccasionAttachment(att: OccasionAttachmentEntity) = viewModelScope.launch {
+        LocalMediaStorage.deleteLocalFile(att.localPath)
+        extRepository.deleteOccasionAttachment(att)
+    }
     fun upsertPerson(person: MedicationPersonEntity) = viewModelScope.launch { repository.upsertPerson(person) }
-    fun upsertMedication(med: MedicationEntity) = viewModelScope.launch { repository.upsertMedication(med) }
-    fun deleteMedication(med: MedicationEntity) = viewModelScope.launch { repository.deleteMedication(med) }
+    fun upsertMedication(med: MedicationEntity) = viewModelScope.launch {
+        val id = repository.upsertMedication(med)
+        val saved = med.copy(id = if (med.id == 0L) id else med.id)
+        ReminderReconciler.scheduleMedication(scheduler, saved, settings.value.timeZoneId)
+    }
+    fun deleteMedication(med: MedicationEntity) = viewModelScope.launch {
+        ReminderReconciler.cancelMedication(scheduler, med.id)
+        repository.deleteMedication(med)
+    }
     fun recordDoseAction(log: MedicationDoseLogEntity, status: String) =
         viewModelScope.launch { repository.recordDoseAction(log, status) }
     fun saveObligation(ob: FinancialObligationEntity, installments: List<FinancialInstallmentEntity>) =
@@ -363,17 +408,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun upsertStudySubject(s: StudySubjectEntity) = viewModelScope.launch { extRepository.upsertSubject(s) }
     fun deleteStudySubject(s: StudySubjectEntity, deleteLinked: Boolean) =
         viewModelScope.launch { extRepository.deleteSubject(s, deleteLinked) }
-    fun upsertStudyItem(item: StudyItemEntity, subjectIds: List<Long>) =
-        viewModelScope.launch { extRepository.upsertStudyItemWithCalendar(item, subjectIds) }
-    fun deleteStudyItem(item: StudyItemEntity, deleteStats: Boolean) =
-        viewModelScope.launch { extRepository.deleteStudyItem(item, deleteStats) }
+    fun upsertStudyItem(item: StudyItemEntity, subjectIds: List<Long>) = viewModelScope.launch {
+        val id = extRepository.upsertStudyItemWithCalendar(item, subjectIds)
+        ReminderReconciler.scheduleStudyItem(scheduler, item.copy(id = if (item.id == 0L) id else item.id))
+    }
+    fun deleteStudyItem(item: StudyItemEntity, deleteStats: Boolean) = viewModelScope.launch {
+        ReminderReconciler.cancelStudyItem(scheduler, item.id)
+        extRepository.deleteStudyItem(item, deleteStats)
+    }
 
     // Travel
-    fun upsertTrip(t: TripEntity) = viewModelScope.launch { extRepository.upsertTripWithCalendar(t) }
-    fun deleteTrip(t: TripEntity, deleteLinkedTasks: Boolean, softTrash: Boolean = true) =
-        viewModelScope.launch { extRepository.deleteTrip(t, deleteLinkedTasks, softTrash) }
-    fun restoreTrip(t: TripEntity, restoreLinkedTasks: Boolean) =
-        viewModelScope.launch { extRepository.restoreTrip(t, restoreLinkedTasks) }
+    fun upsertTrip(t: TripEntity) = viewModelScope.launch {
+        val id = extRepository.upsertTripWithCalendar(t)
+        val savedTrip = t.copy(id = if (t.id == 0L) id else t.id)
+        tripReminders.value.filter { it.tripId == savedTrip.id }.forEach {
+            ReminderReconciler.scheduleTripReminder(scheduler, it, savedTrip)
+        }
+    }
+    fun deleteTrip(t: TripEntity, deleteLinkedTasks: Boolean, softTrash: Boolean = true) = viewModelScope.launch {
+        tripReminders.value.filter { it.tripId == t.id }.forEach { ReminderReconciler.cancelTripReminder(scheduler, it.id) }
+        extRepository.deleteTrip(t, deleteLinkedTasks, softTrash)
+    }
+    fun restoreTrip(t: TripEntity, restoreLinkedTasks: Boolean) = viewModelScope.launch {
+        extRepository.restoreTrip(t, restoreLinkedTasks)
+        tripReminders.value.filter { it.tripId == t.id }.forEach {
+            ReminderReconciler.scheduleTripReminder(scheduler, it, t.copy(trashDeletedAtMillis = null))
+        }
+    }
     fun upsertTripStop(s: TripStopEntity) = viewModelScope.launch { extRepository.upsertTripStop(s) }
     fun deleteTripStop(s: TripStopEntity) = viewModelScope.launch { extRepository.deleteTripStop(s) }
     fun upsertTripBooking(b: TripBookingEntity) = viewModelScope.launch { extRepository.upsertTripBooking(b) }
@@ -381,9 +442,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun upsertTripTraveler(t: TripTravelerEntity) = viewModelScope.launch { extRepository.upsertTripTraveler(t) }
     fun deleteTripTraveler(t: TripTravelerEntity) = viewModelScope.launch { extRepository.deleteTripTraveler(t) }
     fun upsertTripAttachment(a: TripAttachmentEntity) = viewModelScope.launch { extRepository.upsertTripAttachment(a) }
-    fun deleteTripAttachment(a: TripAttachmentEntity) = viewModelScope.launch { extRepository.deleteTripAttachment(a) }
-    fun upsertTripReminder(r: TripReminderEntity) = viewModelScope.launch { extRepository.upsertTripReminder(r) }
-    fun deleteTripReminder(r: TripReminderEntity) = viewModelScope.launch { extRepository.deleteTripReminder(r) }
+    fun deleteTripAttachment(a: TripAttachmentEntity) = viewModelScope.launch {
+        LocalMediaStorage.deleteLocalFile(a.localPath)
+        extRepository.deleteTripAttachment(a)
+    }
+    fun upsertTripReminder(r: TripReminderEntity) = viewModelScope.launch {
+        val id = extRepository.upsertTripReminder(r)
+        val saved = r.copy(id = if (r.id == 0L) id else r.id)
+        trips.value.firstOrNull { it.id == saved.tripId }?.let {
+            ReminderReconciler.scheduleTripReminder(scheduler, saved, it)
+        }
+    }
+    fun deleteTripReminder(r: TripReminderEntity) = viewModelScope.launch {
+        ReminderReconciler.cancelTripReminder(scheduler, r.id)
+        extRepository.deleteTripReminder(r)
+    }
 
     // Notes
     fun upsertNote(note: NoteEntity) = viewModelScope.launch { repository.upsertNote(note) }
@@ -402,10 +475,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun upsertNoteAttachment(a: NoteAttachmentEntity) = viewModelScope.launch { extRepository.upsertNoteAttachment(a) }
     fun deleteNoteAttachment(a: NoteAttachmentEntity) = viewModelScope.launch { extRepository.deleteNoteAttachment(a) }
 
-    // Tasks
+    // Tasks (enforce cycle prevention before persisting parent links)
     fun upsertTask(task: TaskEntity) = viewModelScope.launch {
-        val id = repository.upsertTask(task)
-        if (task.isCompleted) extRepository.logTaskHistory(if (task.id == 0L) id else task.id, task.title, "COMPLETED")
+        val safeTask = if (MawaqeetExtendedRepository.wouldCreateTaskCycle(tasks.value, task.id, task.parentTaskId)) {
+            task.copy(parentTaskId = tasks.value.firstOrNull { it.id == task.id }?.parentTaskId)
+        } else task
+        val id = repository.upsertTask(safeTask)
+        if (safeTask.isCompleted) extRepository.logTaskHistory(if (safeTask.id == 0L) id else safeTask.id, safeTask.title, "COMPLETED")
     }
     fun deleteTaskPermanent(task: TaskEntity) = viewModelScope.launch { repository.deleteTask(task) }
     fun deleteParentTask(task: TaskEntity, policy: String, softTrash: Boolean = true) =
@@ -420,13 +496,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteSakinahAppEntry(e: SakinahAppListEntity) = viewModelScope.launch { extRepository.deleteSakinahAppEntry(e) }
     fun upsertSakinahPreset(p: SakinahPresetEntity) = viewModelScope.launch { extRepository.upsertSakinahPreset(p) }
     fun deleteSakinahPreset(p: SakinahPresetEntity) = viewModelScope.launch { extRepository.deleteSakinahPreset(p) }
-    fun upsertSakinahSchedule(s: SakinahScheduleEntity) = viewModelScope.launch { extRepository.upsertSakinahSchedule(s) }
+    fun upsertSakinahSchedule(s: SakinahScheduleEntity) = viewModelScope.launch {
+        extRepository.upsertSakinahSchedule(s)
+        SakinahScheduler.runImmediateSync(app.applicationContext)
+    }
     fun deleteSakinahSchedule(s: SakinahScheduleEntity) = viewModelScope.launch { extRepository.deleteSakinahSchedule(s) }
-    fun startSakinahSession(s: SakinahActiveSessionEntity) = viewModelScope.launch { extRepository.startSakinahSession(s) }
+    fun startSakinahSession(s: SakinahActiveSessionEntity) = viewModelScope.launch {
+        extRepository.startSakinahSession(s)
+        SakinahScheduler.runImmediateSync(app.applicationContext)
+    }
     fun stopSakinahSession(id: Long, reason: String) = viewModelScope.launch { extRepository.stopSakinahSession(id, reason) }
-    fun upsertSakinahGeofence(g: SakinahGeofenceEntity) = viewModelScope.launch { extRepository.upsertSakinahGeofence(g) }
-    fun deleteSakinahGeofence(g: SakinahGeofenceEntity) = viewModelScope.launch { extRepository.deleteSakinahGeofence(g) }
-    fun upsertDailyLimit(l: SakinahDailyLimitEntity) = viewModelScope.launch { extRepository.upsertDailyLimit(l) }
+    fun upsertSakinahGeofence(g: SakinahGeofenceEntity) = viewModelScope.launch {
+        extRepository.upsertSakinahGeofence(g)
+        SakinahGeofenceManager.reconcileGeofences(app.applicationContext)
+    }
+    fun deleteSakinahGeofence(g: SakinahGeofenceEntity) = viewModelScope.launch {
+        extRepository.deleteSakinahGeofence(g)
+        SakinahGeofenceManager.reconcileGeofences(app.applicationContext)
+    }
+    fun upsertDailyLimit(l: SakinahDailyLimitEntity) = viewModelScope.launch {
+        extRepository.upsertDailyLimit(l)
+        SakinahScheduler.runImmediateSync(app.applicationContext)
+    }
     fun deleteDailyLimit(l: SakinahDailyLimitEntity) = viewModelScope.launch { extRepository.deleteDailyLimit(l) }
 
     // System Meta & Reset

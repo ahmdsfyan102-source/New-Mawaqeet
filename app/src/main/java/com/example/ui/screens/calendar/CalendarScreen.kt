@@ -3,6 +3,8 @@ package com.example.ui.screens.calendar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -19,12 +21,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import com.example.platform.HapticsHelper
+import kotlin.math.roundToInt
 import com.example.data.local.*
 import com.example.domain.calendar.HijriCalendar
 import com.example.domain.calendar.ReligiousOccasions
@@ -67,6 +75,7 @@ fun CalendarScreen(
     var searchQuery by remember { mutableStateOf("") }
     var sourceFilter by remember { mutableStateOf("ALL") }
     var editingBlock by remember { mutableStateOf<CalendarEventEntity?>(null) }
+    var prefilledCreateRange by remember { mutableStateOf<Pair<Long, Long>?>(null) }
     var colorScopePending by remember { mutableStateOf<Pair<CalendarEventEntity, String>?>(null) }
 
     val expandedRangeStart = remember(anchorMillis) { anchorMillis - 45L * 86_400_000L }
@@ -106,11 +115,12 @@ fun CalendarScreen(
         TimeBlockEditorDialog(
             initialDayMillis = selectedDayMillis,
             existing = editingBlock,
+            prefilledRangeMillis = prefilledCreateRange,
             categories = categories,
             use24Hour = settings.use24Hour,
             isDark = tokens.isDark,
             tz = tz,
-            onDismiss = { showAddBlockDialog = false; editingBlock = null },
+            onDismiss = { showAddBlockDialog = false; editingBlock = null; prefilledCreateRange = null },
             onSave = { ev, chosenColorKey, colorChangedFromCategory ->
                 if (colorChangedFromCategory && editingBlock != null && editingBlock!!.categoryId != null) {
                     colorScopePending = ev to chosenColorKey
@@ -119,9 +129,10 @@ fun CalendarScreen(
                 }
                 showAddBlockDialog = false
                 editingBlock = null
+                prefilledCreateRange = null
             },
             onDelete = if (editingBlock != null) {
-                { onDeleteEvent(editingBlock!!); editingBlock = null }
+                { onDeleteEvent(editingBlock!!); editingBlock = null; prefilledCreateRange = null }
             } else null
         )
     }
@@ -331,9 +342,18 @@ fun CalendarScreen(
                 tz = tz,
                 use24Hour = settings.use24Hour,
                 isDark = tokens.isDark,
+                hapticsEnabled = settings.hapticsEnabled,
                 onSelectDay = { selectedDayMillis = it },
                 onClickEvent = { editingBlock = it },
-                onAddBlock = { showAddBlockDialog = true },
+                onAddBlock = { prefilledCreateRange = null; showAddBlockDialog = true },
+                onCreateBlockRange = { sMs, eMs ->
+                    prefilledCreateRange = sMs to eMs
+                    editingBlock = null
+                    showAddBlockDialog = true
+                },
+                onUpdateEventTimes = { ev, newStartMs, newEndMs ->
+                    onUpsertEvent(ev.copy(startEpochMillis = newStartMs, endEpochMillis = newEndMs))
+                },
                 modifier = Modifier.weight(1f)
             )
         }
@@ -569,16 +589,37 @@ private fun TimeBlocksBody(
     tz: TimeZone,
     use24Hour: Boolean,
     isDark: Boolean,
+    hapticsEnabled: Boolean,
     onSelectDay: (Long) -> Unit,
     onClickEvent: (CalendarEventEntity) -> Unit,
     onAddBlock: () -> Unit,
+    onCreateBlockRange: (Long, Long) -> Unit,
+    onUpdateEventTimes: (CalendarEventEntity, Long, Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val tokens = LocalMawaqeetTokens.current
+    val density = LocalDensity.current
     val hourHeight = 56.dp
+    val hourHeightPx = with(density) { hourHeight.toPx() }
+    val snapStepMinutes = 15
+
+    fun snapMinutes(raw: Float, minVal: Int, maxVal: Int): Int {
+        val snapped = (raw / snapStepMinutes).roundToInt() * snapStepMinutes
+        return snapped.coerceIn(minVal, maxVal)
+    }
+
     val positioned = remember(events, selectedDayMillis) {
         TimeBlockLayoutEngine.layoutDay(events, selectedDayMillis)
     }
+
+    // Gesture states (cleared on release/cancel)
+    var createStartMin by remember { mutableStateOf<Int?>(null) }
+    var createEndMin by remember { mutableStateOf<Int?>(null) }
+    var draggingBlockId by remember { mutableStateOf<Long?>(null) }
+    var dragPreviewStartMin by remember { mutableIntStateOf(0) }
+    var dragPreviewEndMin by remember { mutableIntStateOf(0) }
+    var dragAccumulatedPx by remember { mutableFloatStateOf(0f) }
 
     Column(modifier = modifier) {
         if (viewMode == "WEEK") {
@@ -603,18 +644,70 @@ private fun TimeBlocksBody(
             }
         }
 
+        // Concise gesture hint (non-intrusive, honest affordance)
+        Text(
+            text = "اضغط مطولاً واسحب على الفراغ لإنشاء كتلة • أو على الكتلة لتحريكها • أو اسحب الحافة السفلية لتغيير المدة",
+            style = MaterialTheme.typography.labelSmall,
+            color = tokens.secondaryText,
+            modifier = Modifier.padding(bottom = 4.dp)
+        )
+
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(rememberScrollState(), enabled = createStartMin == null && draggingBlockId == null)
                     .padding(bottom = 100.dp)
             ) {
                 val safeStart = startHour.coerceIn(0, 22)
                 val safeEnd = endHour.coerceIn(safeStart + 1, 24)
                 val visibleHours = safeEnd - safeStart
+                val minMinute = safeStart * 60
+                val maxMinute = safeEnd * 60
                 val timelineWidth = (maxWidth - 58.dp).coerceAtLeast(180.dp)
-                Box(modifier = Modifier.fillMaxWidth().height(hourHeight * visibleHours)) {
+
+                val currentEvents by rememberUpdatedState(selectedDayMillis)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(hourHeight * visibleHours)
+                        .testTag("timeblock_timeline")
+                        .pointerInput(safeStart, safeEnd, hourHeightPx, selectedDayMillis) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { offset ->
+                                    HapticsHelper.lightTap(context, hapticsEnabled)
+                                    val touchedMin = minMinute + (offset.y / hourHeightPx) * 60f
+                                    val snappedStart = snapMinutes(touchedMin, minMinute, maxMinute - snapStepMinutes)
+                                    createStartMin = snappedStart
+                                    createEndMin = (snappedStart + 60).coerceAtMost(maxMinute)
+                                },
+                                onDragCancel = {
+                                    createStartMin = null
+                                    createEndMin = null
+                                },
+                                onDragEnd = {
+                                    val s = createStartMin
+                                    val e = createEndMin
+                                    createStartMin = null
+                                    createEndMin = null
+                                    if (s != null && e != null) {
+                                        val low = minOf(s, e)
+                                        val high = maxOf(s, e).coerceAtLeast(low + snapStepMinutes).coerceAtMost(maxMinute)
+                                        val dayBase = currentEvents
+                                        onCreateBlockRange(
+                                            dayBase + low * 60_000L,
+                                            dayBase + high * 60_000L
+                                        )
+                                    }
+                                },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    val pointerMin = minMinute + (change.position.y / hourHeightPx) * 60f
+                                    createEndMin = snapMinutes(pointerMin, minMinute, maxMinute)
+                                }
+                            )
+                        }
+                ) {
                     // Hour grid lines
                     for (h in safeStart until safeEnd) {
                         val y = hourHeight * (h - safeStart)
@@ -635,45 +728,182 @@ private fun TimeBlocksBody(
                         }
                     }
 
-                    // Positioned overlapping blocks placed side-by-side intelligently with WCAG AA luminance-aware foreground!
+                    // Live drag-to-create preview overlay
+                    val cStart = createStartMin
+                    val cEnd = createEndMin
+                    if (cStart != null && cEnd != null) {
+                        val low = minOf(cStart, cEnd).coerceIn(minMinute, maxMinute)
+                        val high = maxOf(cStart, cEnd).coerceAtLeast(low + snapStepMinutes).coerceAtMost(maxMinute)
+                        val topDp = hourHeight * ((low - minMinute) / 60f)
+                        val heightDp = (hourHeight * ((high - low) / 60f)).coerceAtLeast(24.dp)
+                        Box(
+                            modifier = Modifier
+                                .zIndex(10f)
+                                .offset(x = 56.dp, y = topDp)
+                                .width(timelineWidth - 4.dp)
+                                .height(heightDp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(tokens.gold.copy(alpha = 0.28f))
+                                .border(1.5.dp, tokens.gold, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "${FormatUtils.formatHourMinute(low / 60, low % 60, use24Hour)} - ${FormatUtils.formatHourMinute(high / 60, high % 60, use24Hour)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = tokens.goldText
+                            )
+                        }
+                    }
+
+                    // Positioned overlapping blocks with drag-to-move and bottom resize handle
                     positioned.forEach { block ->
-                        val startMin = (block.startMinutesOfDay - safeStart * 60).coerceAtLeast(0)
-                        val endMin = (block.endMinutesOfDay - safeStart * 60).coerceAtMost(visibleHours * 60)
+                        val isBeingManipulated = draggingBlockId == block.event.id
+                        val rawStart = if (isBeingManipulated) dragPreviewStartMin else block.startMinutesOfDay
+                        val rawEnd = if (isBeingManipulated) dragPreviewEndMin else block.endMinutesOfDay
+
+                        val startMin = (rawStart - minMinute).coerceAtLeast(0)
+                        val endMin = (rawEnd - minMinute).coerceAtMost(visibleHours * 60)
                         if (endMin <= 0 || startMin >= visibleHours * 60) return@forEach
+
                         val colW = timelineWidth / block.totalColumns
                         val topDp = hourHeight * (startMin / 60f)
-                        val heightDp = (hourHeight * ((endMin - startMin) / 60f)).coerceAtLeast(32.dp)
+                        val heightDp = (hourHeight * ((endMin - startMin) / 60f)).coerceAtLeast(36.dp)
                         val xOffset = 56.dp + colW * block.columnIndex
                         val bg = accentColorByKey(block.event.effectiveColorKey).resolve(isDark)
                         val fg = ContrastUtils.onColor(bg)
+                        val durationMin = (block.endMinutesOfDay - block.startMinutesOfDay).coerceAtLeast(snapStepMinutes)
+                        val blockEvent = block.event
 
                         Box(
                             modifier = Modifier
+                                .zIndex(if (isBeingManipulated) 8f else 2f)
                                 .offset(x = xOffset, y = topDp)
-                                .width((colW - 3.dp).coerceAtLeast(24.dp))
+                                .width((colW - 3.dp).coerceAtLeast(32.dp))
                                 .height(heightDp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(bg)
-                                .clickable { onClickEvent(block.event) }
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .background(if (isBeingManipulated) bg.copy(alpha = 0.88f) else bg)
+                                .border(
+                                    width = if (isBeingManipulated) 2.dp else 0.dp,
+                                    color = if (isBeingManipulated) tokens.gold else Color.Transparent,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable { onClickEvent(blockEvent) }
+                                .pointerInput(blockEvent.id, safeStart, safeEnd, hourHeightPx, selectedDayMillis) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = {
+                                            HapticsHelper.lightTap(context, hapticsEnabled)
+                                            draggingBlockId = blockEvent.id
+                                            dragPreviewStartMin = block.startMinutesOfDay
+                                            dragPreviewEndMin = block.endMinutesOfDay
+                                            dragAccumulatedPx = 0f
+                                        },
+                                        onDragCancel = {
+                                            draggingBlockId = null
+                                            dragAccumulatedPx = 0f
+                                        },
+                                        onDragEnd = {
+                                            val newS = dragPreviewStartMin
+                                            val newE = dragPreviewEndMin
+                                            draggingBlockId = null
+                                            dragAccumulatedPx = 0f
+                                            if (newS != block.startMinutesOfDay || newE != block.endMinutesOfDay) {
+                                                onUpdateEventTimes(
+                                                    blockEvent,
+                                                    selectedDayMillis + newS * 60_000L,
+                                                    selectedDayMillis + newE * 60_000L
+                                                )
+                                            }
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragAccumulatedPx += dragAmount.y
+                                            val deltaMinutes = (dragAccumulatedPx / hourHeightPx) * 60f
+                                            val maxStart = (maxMinute - durationMin).coerceAtLeast(minMinute)
+                                            val snappedStart = snapMinutes(block.startMinutesOfDay + deltaMinutes, minMinute, maxStart)
+                                            dragPreviewStartMin = snappedStart
+                                            dragPreviewEndMin = (snappedStart + durationMin).coerceAtMost(maxMinute)
+                                        }
+                                    )
+                                }
                         ) {
-                            Column {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 10.dp)
+                            ) {
                                 Text(
-                                    text = block.event.title,
+                                    text = blockEvent.title,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = fg,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (heightDp >= 44.dp) {
+                                if (heightDp >= 46.dp) {
                                     Text(
-                                        text = FormatUtils.formatTime(block.event.startEpochMillis, tz.id, use24Hour),
+                                        text = if (isBeingManipulated) {
+                                            "${FormatUtils.formatHourMinute(dragPreviewStartMin / 60, dragPreviewStartMin % 60, use24Hour)} - ${FormatUtils.formatHourMinute(dragPreviewEndMin / 60, dragPreviewEndMin % 60, use24Hour)}"
+                                        } else {
+                                            FormatUtils.formatTime(blockEvent.startEpochMillis, tz.id, use24Hour)
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = fg.copy(alpha = 0.9f),
                                         maxLines = 1
                                     )
                                 }
+                            }
+
+                            // Bottom-edge drag-to-resize handle
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(14.dp)
+                                    .pointerInput(blockEvent.id, safeEnd, hourHeightPx, selectedDayMillis) {
+                                        detectVerticalDragGestures(
+                                            onDragStart = {
+                                                HapticsHelper.lightTap(context, hapticsEnabled)
+                                                draggingBlockId = blockEvent.id
+                                                dragPreviewStartMin = block.startMinutesOfDay
+                                                dragPreviewEndMin = block.endMinutesOfDay
+                                                dragAccumulatedPx = 0f
+                                            },
+                                            onDragCancel = {
+                                                draggingBlockId = null
+                                                dragAccumulatedPx = 0f
+                                            },
+                                            onDragEnd = {
+                                                val newS = dragPreviewStartMin
+                                                val newE = dragPreviewEndMin
+                                                draggingBlockId = null
+                                                dragAccumulatedPx = 0f
+                                                if (newE != block.endMinutesOfDay) {
+                                                    onUpdateEventTimes(
+                                                        blockEvent,
+                                                        selectedDayMillis + newS * 60_000L,
+                                                        selectedDayMillis + newE * 60_000L
+                                                    )
+                                                }
+                                            },
+                                            onVerticalDrag = { change, dragAmount ->
+                                                change.consume()
+                                                dragAccumulatedPx += dragAmount
+                                                val deltaMinutes = (dragAccumulatedPx / hourHeightPx) * 60f
+                                                val minEnd = (block.startMinutesOfDay + snapStepMinutes).coerceAtMost(maxMinute)
+                                                dragPreviewEndMin = snapMinutes(block.endMinutesOfDay + deltaMinutes, minEnd, maxMinute)
+                                            }
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(24.dp)
+                                        .height(3.dp)
+                                        .clip(CircleShape)
+                                        .background(fg.copy(alpha = 0.55f))
+                                )
                             }
                         }
                     }
@@ -753,6 +983,7 @@ private fun TimeBlockCategoriesDialog(
 private fun TimeBlockEditorDialog(
     initialDayMillis: Long,
     existing: CalendarEventEntity?,
+    prefilledRangeMillis: Pair<Long, Long>? = null,
     categories: List<TimeBlockCategoryEntity>,
     use24Hour: Boolean,
     isDark: Boolean,
@@ -764,8 +995,10 @@ private fun TimeBlockEditorDialog(
     var title by remember { mutableStateOf(existing?.title ?: "") }
     var selectedCatId by remember { mutableStateOf(existing?.categoryId) }
     var colorKey by remember { mutableStateOf(existing?.effectiveColorKey ?: ApprovedAccentColors.first().key) }
-    val initStartCal = remember { Calendar.getInstance(tz).apply { timeInMillis = existing?.startEpochMillis ?: (initialDayMillis + 9 * 3_600_000L) } }
-    val initEndCal = remember { Calendar.getInstance(tz).apply { timeInMillis = existing?.endEpochMillis ?: (initialDayMillis + 10 * 3_600_000L) } }
+    val defaultStart = existing?.startEpochMillis ?: prefilledRangeMillis?.first ?: (initialDayMillis + 9 * 3_600_000L)
+    val defaultEnd = existing?.endEpochMillis ?: prefilledRangeMillis?.second ?: (initialDayMillis + 10 * 3_600_000L)
+    val initStartCal = remember(defaultStart) { Calendar.getInstance(tz).apply { timeInMillis = defaultStart } }
+    val initEndCal = remember(defaultEnd) { Calendar.getInstance(tz).apply { timeInMillis = defaultEnd } }
     var startHour by remember { mutableIntStateOf(initStartCal.get(Calendar.HOUR_OF_DAY)) }
     var startMin by remember { mutableIntStateOf(initStartCal.get(Calendar.MINUTE)) }
     var endHour by remember { mutableIntStateOf(initEndCal.get(Calendar.HOUR_OF_DAY)) }

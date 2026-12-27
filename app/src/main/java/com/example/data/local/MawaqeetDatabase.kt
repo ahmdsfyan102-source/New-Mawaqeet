@@ -63,9 +63,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SakinahDailyLimitEntity::class,
         // v2 Notification Groups & Local Backups
         NotificationGroupEntity::class,
-        BackupMetadataEntity::class
+        BackupMetadataEntity::class,
+        // v3 Occasion attachments & changeable Home card items
+        OccasionAttachmentEntity::class,
+        BallighooItemEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class MawaqeetDatabase : RoomDatabase() {
@@ -81,6 +84,8 @@ abstract class MawaqeetDatabase : RoomDatabase() {
     abstract fun tasksExtendedDao(): TasksExtendedDao
     abstract fun sakinahDao(): SakinahDao
     abstract fun systemMetaDao(): SystemMetaDao
+    abstract fun occasionAttachmentDao(): OccasionAttachmentDao
+    abstract fun ballighooDao(): BallighooDao
 
     companion object {
         const val DB_NAME = "mawaqeet_local.db"
@@ -563,6 +568,48 @@ abstract class MawaqeetDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val newSettingsCols = listOf(
+                    "salawatDailyCount INTEGER NOT NULL DEFAULT 0",
+                    "salawatDateIso TEXT NOT NULL DEFAULT ''",
+                    "ballighooItemIndex INTEGER NOT NULL DEFAULT 0",
+                    "appLockPatternHash TEXT",
+                    "appLockPatternSalt TEXT",
+                    "autoBackupLastStatus TEXT NOT NULL DEFAULT ''",
+                    "autoBackupLastError TEXT NOT NULL DEFAULT ''",
+                    "autoBackupLastRunMillis INTEGER NOT NULL DEFAULT 0"
+                )
+                newSettingsCols.forEach { col ->
+                    db.execSQL("ALTER TABLE app_settings ADD COLUMN $col")
+                }
+
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS occasion_attachments (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        occasionId INTEGER NOT NULL,
+                        displayName TEXT NOT NULL,
+                        localPath TEXT NOT NULL,
+                        mimeType TEXT NOT NULL,
+                        sizeBytes INTEGER NOT NULL,
+                        addedAtMillis INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_occasion_attachments_occasionId ON occasion_attachments(occasionId)")
+
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS ballighoo_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        text TEXT NOT NULL,
+                        sourceLabel TEXT NOT NULL,
+                        isUserAdded INTEGER NOT NULL,
+                        sortOrder INTEGER NOT NULL,
+                        createdAtMillis INTEGER NOT NULL
+                    )"""
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: MawaqeetDatabase? = null
 
@@ -573,7 +620,7 @@ abstract class MawaqeetDatabase : RoomDatabase() {
                     MawaqeetDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

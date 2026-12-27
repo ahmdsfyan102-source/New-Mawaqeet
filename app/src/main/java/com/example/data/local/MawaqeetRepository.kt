@@ -144,6 +144,42 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
         }
     }
 
+    // Salawat daily counter (timezone-aware 00:00 rollover)
+    suspend fun checkSalawatDayRollover(timeZoneId: String) {
+        val today = todayIso(timeZoneId)
+        db.withTransaction {
+            val cur = settingsDao.getSettingsOnce() ?: return@withTransaction
+            if (cur.salawatDateIso != today) {
+                settingsDao.upsertSettings(
+                    cur.copy(salawatDailyCount = 0, salawatDateIso = today, updatedAtMillis = System.currentTimeMillis())
+                )
+            }
+        }
+    }
+
+    suspend fun incrementSalawat(timeZoneId: String): Int {
+        val today = todayIso(timeZoneId)
+        return db.withTransaction {
+            val cur = settingsDao.getSettingsOnce() ?: AppSettingsEntity()
+            val base = if (cur.salawatDateIso == today) cur.salawatDailyCount else 0
+            val next = base + 1
+            settingsDao.upsertSettings(
+                cur.copy(salawatDailyCount = next, salawatDateIso = today, updatedAtMillis = System.currentTimeMillis())
+            )
+            next
+        }
+    }
+
+    suspend fun resetSalawatToday(timeZoneId: String) {
+        val today = todayIso(timeZoneId)
+        db.withTransaction {
+            val cur = settingsDao.getSettingsOnce() ?: AppSettingsEntity()
+            settingsDao.upsertSettings(
+                cur.copy(salawatDailyCount = 0, salawatDateIso = today, updatedAtMillis = System.currentTimeMillis())
+            )
+        }
+    }
+
     // Dhikr
     fun observeDhikrsByCategory(category: String): Flow<List<DhikrItemEntity>> = dhikrDao.observeByCategory(category)
     suspend fun getEnabledFloatingDhikrsOnce(): List<DhikrItemEntity> = dhikrDao.getEnabledFloatingDhikrsOnce()

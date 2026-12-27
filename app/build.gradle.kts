@@ -1,4 +1,3 @@
-import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.io.BufferedInputStream
 import java.io.BufferedReader
 import java.io.BufferedWriter
@@ -17,7 +16,6 @@ plugins {
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
-  alias(libs.plugins.google.services)
 }
 
 android {
@@ -75,6 +73,10 @@ android {
     compose = true
     buildConfig = true
   }
+  androidResources {
+    // Prevent aapt2 from compressing or auto-gunzipping the offline GeoNames archive.
+    noCompress += "gzbin"
+  }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false
@@ -90,8 +92,6 @@ secrets {
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
 
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
-
 // Build-time preparation of the complete GeoNames populated-place catalogue.
 // The APK contains a locally compressed, offline-ready P-class dataset. The full upstream dump
 // is cached in .gradle and only the populated-place records are emitted; no population threshold
@@ -101,7 +101,7 @@ val geoNamesZipFile = geoNamesCacheDir.file("allCountries.zip")
 val geoNamesAdmin1File = geoNamesCacheDir.file("admin1CodesASCII.txt")
 val geoNamesAdmin2File = geoNamesCacheDir.file("admin2Codes.txt")
 val geoNamesGeneratedAssetsDir = geoNamesCacheDir.dir("generated-assets")
-val geoNamesPlacesAsset = geoNamesGeneratedAssetsDir.file("geonames_places.tsv.gz")
+val geoNamesPlacesAsset = geoNamesGeneratedAssetsDir.file("geonames_places.gzbin")
 val geoNamesExpectedCountAsset = geoNamesGeneratedAssetsDir.file("geonames_places.expected_count")
 
 android.sourceSets.getByName("main").assets.srcDir(geoNamesGeneratedAssetsDir)
@@ -147,6 +147,14 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
     val schemaVersion = geoNamesDatasetSchema.get()
     val sourceUrl = geoNamesSourceUrl.get()
     val refreshRequested = refreshGeoNames.get() == "true"
+
+    // Migrate legacy .tsv.gz cache file to .gzbin so aapt2 never strips .gz or inflates the APK.
+    val legacyTsvGz = File(outputFile.parentFile, "geonames_places.tsv.gz")
+    if (!outputFile.exists() && legacyTsvGz.exists() && legacyTsvGz.length() > 1_000_000L) {
+      check(legacyTsvGz.renameTo(outputFile)) { "Could not rename legacy GeoNames asset to .gzbin." }
+    } else if (outputFile.exists() && legacyTsvGz.exists()) {
+      legacyTsvGz.delete()
+    }
 
     val existingManifest = if (manifestFile.exists()) {
       manifestFile.readLines(StandardCharsets.UTF_8)
@@ -246,7 +254,7 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
     val admin1Names = loadAdminNames(admin1)
     val admin2Names = loadAdminNames(admin2)
 
-    val partialOutput = File(outputFile.parentFile, "geonames_places.tsv.gz.part")
+    val partialOutput = File(outputFile.parentFile, "geonames_places.gzbin.part")
     partialOutput.delete()
     var exportedPlaces = 0L
     var scannedRows = 0L
@@ -369,8 +377,9 @@ tasks.named("preBuild").configure {
 // This makes it easy to add them back in the future if needed.
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
-  implementation(platform(libs.firebase.bom))
+  // firebase-bom removed: MAWAQEET is strictly offline-only with zero Firebase runtime dependencies.
   implementation(libs.androidx.activity.compose)
+  implementation(libs.androidx.biometric)
   implementation(libs.androidx.compose.material.icons.core)
   implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)

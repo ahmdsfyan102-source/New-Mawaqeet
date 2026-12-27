@@ -20,6 +20,8 @@ class MawaqeetExtendedRepository(private val db: MawaqeetDatabase) {
     private val sysDao = db.systemMetaDao()
     private val calDao = db.calendarDao()
     private val settingsDao = db.settingsDao()
+    private val occasionAttDao = db.occasionAttachmentDao()
+    private val ballighooDao = db.ballighooDao()
 
     // Streams
     val studySubjectsFlow: Flow<List<StudySubjectEntity>> = studyDao.observeSubjects()
@@ -57,6 +59,8 @@ class MawaqeetExtendedRepository(private val db: MawaqeetDatabase) {
 
     val notificationGroupsFlow: Flow<List<NotificationGroupEntity>> = sysDao.observeNotificationGroups()
     val backupsFlow: Flow<List<BackupMetadataEntity>> = sysDao.observeBackups()
+    val occasionAttachmentsFlow: Flow<List<OccasionAttachmentEntity>> = occasionAttDao.observeAll()
+    val ballighooItemsFlow: Flow<List<BallighooItemEntity>> = ballighooDao.observeAll()
 
     suspend fun ensureDefaults() {
         val defaultGroups = listOf(
@@ -72,6 +76,18 @@ class MawaqeetExtendedRepository(private val db: MawaqeetDatabase) {
             NotificationGroupEntity("SAKINAH", "سكينة والتركيز")
         )
         sysDao.insertDefaultGroupsIgnore(defaultGroups)
+        // Seed only authentic universal short adhkar words already approved in the base app;
+        // zero fabricated verses, hadith, or scholarly attributions.
+        if (ballighooDao.count() == 0) {
+            val baseItems = listOf(
+                BallighooItemEntity(text = "سبحان الله وبحمده، سبحان الله العظيم", sourceLabel = "ذكر مأثور عام", sortOrder = 0),
+                BallighooItemEntity(text = "لا إله إلا الله وحده لا شريك له، له الملك وله الحمد وهو على كل شيء قدير", sourceLabel = "ذكر مأثور عام", sortOrder = 1),
+                BallighooItemEntity(text = "لا حول ولا قوة إلا بالله", sourceLabel = "ذكر مأثور عام", sortOrder = 2),
+                BallighooItemEntity(text = "أستغفر الله العظيم وأتوب إليه", sourceLabel = "استغفار عام", sortOrder = 3),
+                BallighooItemEntity(text = "سبحان الله، والحمد لله، ولا إله إلا الله، والله أكبر", sourceLabel = "الباقيات الصالحات", sortOrder = 4)
+            )
+            ballighooDao.insertAllIgnore(baseItems)
+        }
     }
 
     suspend fun runDailyMaintenance(timeZoneId: String) {
@@ -101,10 +117,33 @@ class MawaqeetExtendedRepository(private val db: MawaqeetDatabase) {
     suspend fun searchGeoPlaces(query: String, limit: Int = 50): List<GeoPlaceEntity> {
         val q = query.trim()
         if (q.isEmpty()) return geoDao.topPlaces(limit)
-        val prefix = geoDao.searchByPrefix(q, limit)
-        if (prefix.size >= 12) return prefix
-        val broad = geoDao.searchBroad(q, limit)
-        return (prefix + broad).distinctBy { it.geoNameId }.take(limit)
+
+        val variants = ArabicSearchNormalizer.buildQueryVariants(q)
+        val normQuery = ArabicSearchNormalizer.normalize(q)
+        val collected = LinkedHashMap<Long, GeoPlaceEntity>()
+
+        // Fast indexed prefix search first across spelling variants
+        for (variant in variants) {
+            if (collected.size >= limit * 2) break
+            geoDao.searchByPrefix(variant, limit).forEach { collected.putIfAbsent(it.geoNameId, it) }
+        }
+
+        // Broad search across alternateNames (Arabic names like القاهرة / الإسكندرية / لندن),
+        // countryName, and admin1 whenever prefix results are sparse or query contains Arabic script.
+        val hasArabic = q.any { it in '\u0600'..'\u06FF' }
+        if (collected.size < 12 || hasArabic) {
+            for (variant in variants) {
+                if (collected.size >= limit * 3) break
+                geoDao.searchBroad(variant, limit).forEach { collected.putIfAbsent(it.geoNameId, it) }
+            }
+        }
+
+        return collected.values
+            .sortedWith(
+                compareByDescending<GeoPlaceEntity> { ArabicSearchNormalizer.rankScore(it, normQuery) }
+                    .thenByDescending { it.population }
+            )
+            .take(limit)
     }
 
     suspend fun findNearestGeoPlace(lat: Double, lon: Double): GeoPlaceEntity? {
@@ -402,9 +441,16 @@ class MawaqeetExtendedRepository(private val db: MawaqeetDatabase) {
     suspend fun upsertDailyLimit(limit: SakinahDailyLimitEntity) = sakinahDao.upsertDailyLimit(limit)
     suspend fun deleteDailyLimit(limit: SakinahDailyLimitEntity) = sakinahDao.deleteDailyLimit(limit)
 
-    // ==================== NOTIFICATION GROUPS & BACKUPS ====================
+    // ==================== NOTIFICATION GROUPS, OCCASIONS & BALLIGHOO ====================
     suspend fun upsertNotificationGroup(group: NotificationGroupEntity) = sysDao.upsertNotificationGroup(group)
     suspend fun recordBackupMetadata(meta: BackupMetadataEntity) = sysDao.insertBackup(meta)
+    suspend fun upsertOccasionAttachment(att: OccasionAttachmentEntity) = occasionAttDao.upsert(att)
+    suspend fun deleteOccasionAttachment(att: OccasionAttachmentEntity) = occasionAttDao.delete(att)
+    suspend fun getOccasionAttachmentsOnce(occasionId: Long): List<OccasionAttachmentEntity> =
+        occasionAttDao.getForOccasionOnce(occasionId)
+    suspend fun deleteAllAttachmentsForOccasion(occasionId: Long) = occasionAttDao.deleteAllForOccasion(occasionId)
+    suspend fun upsertBallighooItem(item: BallighooItemEntity) = ballighooDao.upsert(item)
+    suspend fun deleteBallighooItem(item: BallighooItemEntity) = ballighooDao.delete(item)
 
     // ==================== 3-LEVEL RESET (ALWAYS PRESERVES EXTERNAL BACKUPS) ====================
     suspend fun resetSettingsOnlyKeepingData() {
@@ -435,13 +481,13 @@ class MawaqeetExtendedRepository(private val db: MawaqeetDatabase) {
                 "calendar_events", "time_block_categories", "tasks", "task_folders",
                 "task_categories", "task_category_cross_ref", "task_projects", "task_history",
                 "notes", "note_folders", "note_folder_cross_ref", "note_labels", "note_label_cross_ref", "note_attachments",
-                "occasions", "medication_people", "medications", "medication_doses",
+                "occasions", "occasion_attachments", "medication_people", "medications", "medication_doses",
                 "financial_obligations", "financial_installments", "financial_payments",
                 "study_events", "study_subjects", "study_items", "study_subject_cross_ref", "study_stat_history",
                 "trips", "trip_stops", "trip_bookings", "trip_travelers", "trip_attachments", "trip_reminders",
                 "sakinah_app_lists", "sakinah_presets", "sakinah_schedules", "sakinah_active_sessions",
                 "sakinah_geofences", "sakinah_geofence_logs", "sakinah_daily_limits",
-                "tasbeeh_items", "dhikr_items", "notification_groups"
+                "tasbeeh_items", "dhikr_items", "ballighoo_items", "notification_groups"
             )
             val sdb = db.openHelper.writableDatabase
             tables.forEach { sdb.execSQL("DELETE FROM $it") }
@@ -458,6 +504,22 @@ class MawaqeetExtendedRepository(private val db: MawaqeetDatabase) {
             val daysB = b.weekdaysCsv.split(',').filter { it.isNotBlank() }.toSet()
             if (daysA.intersect(daysB).isEmpty()) return false
             return a.startMinutesOfDay < b.endMinutesOfDay && b.startMinutesOfDay < a.endMinutesOfDay
+        }
+
+        /** Returns true if assigning [newParentId] as the parent of [taskId] would create a cycle. */
+        fun wouldCreateTaskCycle(tasks: List<TaskEntity>, taskId: Long, newParentId: Long?): Boolean {
+            if (newParentId == null) return false
+            if (taskId == 0L) return false
+            if (newParentId == taskId) return true
+            val parentById = tasks.associate { it.id to it.parentTaskId }
+            var current: Long? = newParentId
+            val visited = HashSet<Long>()
+            while (current != null) {
+                if (current == taskId) return true
+                if (!visited.add(current)) return true // already cyclic
+                current = parentById[current]
+            }
+            return false
         }
 
         /** Next 00:00 midnight timestamp in the app's configured timezone. */

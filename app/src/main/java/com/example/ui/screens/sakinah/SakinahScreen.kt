@@ -27,8 +27,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.local.*
 import com.example.domain.format.FormatUtils
+import com.example.platform.SakinahPermissionHelper
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.theme.*
@@ -102,6 +106,19 @@ fun SakinahScreen(
     var showGeofenceDialog by remember { mutableStateOf(false) }
     var showLimitDialog by remember { mutableStateOf(false) }
     var showAppPickerForScope by remember { mutableStateOf<String?>(null) }
+    var showStrictInfoDialog by remember { mutableStateOf(false) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var permStatus by remember { mutableStateOf(SakinahPermissionHelper.check(context)) }
+    DisposableEffect(lifecycleOwner, context) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                permStatus = SakinahPermissionHelper.check(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
 
     if (showSettingsSubPage(activeTab)) {
         SakinahSettingsPage(
@@ -284,6 +301,39 @@ fun SakinahScreen(
             }
         }
 
+        // Live permission readiness card if core monitoring permissions are missing
+        if (!permStatus.usageAccessGranted || !permStatus.accessibilityGranted) {
+            item {
+                MawaqeetCard(tintColor = tokens.goldContainer, borderColor = tokens.gold.copy(alpha = 0.5f)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("أذونات المراقبة الاختيارية لسكينة", style = MaterialTheme.typography.titleSmall, color = tokens.onGoldContainer)
+                        Text(
+                            buildString {
+                                if (!permStatus.usageAccessGranted) append("• الوصول إلى بيانات الاستخدام غير مفعّل (مطلوب لحساب الحدود اليومية).\n")
+                                if (!permStatus.accessibilityGranted) append("• خدمة إمكانية الوصول غير مفعّلة (تُستخدم فقط لمعرفة اسم التطبيق المفتوح لعرض شاشة التذكير، دون قراءة أي محتوى).")
+                            }.trim(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.onGoldContainer
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!permStatus.usageAccessGranted) {
+                                OutlinedButton(
+                                    onClick = { SakinahPermissionHelper.openUsageAccessSettings(context) },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                ) { Text("بيانات الاستخدام") }
+                            }
+                            if (!permStatus.accessibilityGranted) {
+                                OutlinedButton(
+                                    onClick = { SakinahPermissionHelper.openAccessibilitySettings(context) },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                ) { Text("إمكانية الوصول") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Active sessions banner if any
         if (activeSessions.isNotEmpty() && (activeTab == 0 || activeTab == 1)) {
             items(activeSessions, key = { "active_${it.id}" }) { sess ->
@@ -318,7 +368,7 @@ fun SakinahScreen(
                             ) { Text("إيقاف") }
                         } else {
                             AssistChip(
-                                onClick = {},
+                                onClick = { showStrictInfoDialog = true },
                                 label = { Text("مقفل") },
                                 leadingIcon = { Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp)) }
                             )
@@ -601,6 +651,19 @@ fun SakinahScreen(
                 }
             }
         }
+    }
+
+    if (showStrictInfoDialog) {
+        AlertDialog(
+            onDismissRequest = { showStrictInfoDialog = false },
+            title = { Text("الوضع الصارم نشط") },
+            text = {
+                Text("يمنع الوضع الصارم إيقاف الجلسة يدوياً من داخل التطبيق حتى ينتهي الوقت المحدد تلقائياً. لا يمنع التطبيق الوصول لإعدادات أندرويد أو إلغاء التثبيت.")
+            },
+            confirmButton = {
+                TextButton(onClick = { showStrictInfoDialog = false }) { Text("حسناً") }
+            }
+        )
     }
 }
 

@@ -24,9 +24,12 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.data.local.*
 import com.example.domain.format.FormatUtils
+import com.example.platform.AppLockHelper
+import com.example.platform.AutoBackupWorker
 import com.example.platform.BackupInspectionResult
 import com.example.platform.LocalBackupManager
 import com.example.platform.LocalCrypto
+import com.example.platform.PatternLockGrid
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.theme.LocalMawaqeetTokens
 import kotlinx.coroutines.launch
@@ -79,11 +82,21 @@ internal fun PrivacyLockSubPage(
     onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     val tokens = LocalMawaqeetTokens.current
     var pin by remember { mutableStateOf("") }
+    var firstPatternNodes by remember { mutableStateOf<List<Int>?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    val bioAvailable = remember(context) { AppLockHelper.isBiometricAvailable(context) }
+    val bioStatus = remember(context) { AppLockHelper.biometricStatusTextAr(context) }
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val hasAnyCredential = !settings.appLockPinHash.isNullOrBlank() || !settings.appLockPatternHash.isNullOrBlank()
+
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
+        contentPadding = PaddingValues(bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         item { SubPageHeader("قفل التطبيق والخصوصية", onBack) }
         if (message != null) {
             item { MawaqeetCard(tintColor = tokens.goldContainer) { Text(message!!, style = MaterialTheme.typography.bodySmall) } }
@@ -92,21 +105,67 @@ internal fun PrivacyLockSubPage(
             MawaqeetCard {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("تفعيل قفل التطبيق (PIN محلي)", style = MaterialTheme.typography.titleSmall)
-                        Text("مشفر محلياً بخوارزمية PBKDF2 مع Salt عشوائي.", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+                        Text("تفعيل قفل التطبيق المحلي", style = MaterialTheme.typography.titleSmall)
+                        Text("الرمز والنمط مشفران محلياً بخوارزمية PBKDF2 مع Salt عشوائي.", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
                     }
                     Switch(
                         checked = settings.appLockEnabled,
                         onCheckedChange = { en ->
-                            if (en && settings.appLockPinHash.isNullOrBlank()) {
-                                message = "أدخل رمز PIN (4-8 أرقام) واحفظه أولاً."
+                            if (en && !hasAnyCredential) {
+                                message = "قم بتعيين رمز PIN أو نمط سحب أولاً قبل التفعيل."
                             } else {
                                 onUpdateSettings { it.copy(appLockEnabled = en, recentAppsPrivacyEnabled = if (!en) false else it.recentAppsPrivacyEnabled) }
                             }
                         }
                     )
                 }
-                Spacer(Modifier.height(8.dp))
+
+                Spacer(Modifier.height(10.dp))
+                Text("طريقة القفل الأساسية:", style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("PIN" to "رمز PIN", "PATTERN" to "نمط", "BIOMETRIC" to "بصمة").forEach { (method, label) ->
+                        FilterChip(
+                            selected = settings.appLockMethod == method,
+                            onClick = {
+                                if (method == "BIOMETRIC" && !bioAvailable) {
+                                    message = bioStatus
+                                } else if (method == "BIOMETRIC" && !hasAnyCredential) {
+                                    message = "يجب تعيين رمز PIN أو نمط كبديل احتياطي أولاً."
+                                } else {
+                                    onUpdateSettings { it.copy(appLockMethod = method) }
+                                    message = "تم اختيار طريقة القفل: $label."
+                                }
+                            },
+                            label = { Text(label) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(bioStatus, style = MaterialTheme.typography.labelSmall, color = if (bioAvailable) tokens.successColor else tokens.secondaryText)
+
+                Spacer(Modifier.height(10.dp))
+                Text("مهلة إعادة القفل بعد الخروج:", style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(0 to "فوري", 30 to "30 ث", 60 to "دقيقة", 300 to "5 د").forEach { (secs, lbl) ->
+                        FilterChip(
+                            selected = settings.appLockTimeoutSeconds == secs,
+                            onClick = { onUpdateSettings { it.copy(appLockTimeoutSeconds = secs) } },
+                            label = { Text(lbl, maxLines = 1) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // PIN Configuration
+        item {
+            MawaqeetCard {
+                Text("رمز PIN (4-8 أرقام)", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { pin = it.filter(Char::isDigit).take(8) },
@@ -121,14 +180,63 @@ internal fun PrivacyLockSubPage(
                     onClick = {
                         val salt = LocalCrypto.generateSaltBase64()
                         val hash = LocalCrypto.hashPassword(pin, salt)
-                        onUpdateSettings { it.copy(appLockSalt = salt, appLockPinHash = hash, appLockEnabled = true) }
+                        onUpdateSettings {
+                            it.copy(
+                                appLockSalt = salt,
+                                appLockPinHash = hash,
+                                appLockEnabled = true
+                            )
+                        }
                         pin = ""
-                        message = "تم حفظ رمز قفل التطبيق وتفعيله."
+                        message = "تم حفظ رمز PIN وتفعيل القفل."
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text("حفظ رمز القفل") }
+                ) { Text("حفظ رمز PIN") }
             }
         }
+
+        // Pattern Configuration
+        item {
+            MawaqeetCard {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = if (firstPatternNodes == null) "تعيين / تغيير نمط السحب (4 نقاط على الأقل)"
+                        else "أعد رسم نفس النمط للتأكيد",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    PatternLockGrid(
+                        onPatternComplete = { nodes ->
+                            if (firstPatternNodes == null) {
+                                firstPatternNodes = nodes
+                                message = "تم تسجيل النمط الأولي — أعد رسمه للتأكيد."
+                            } else if (firstPatternNodes == nodes) {
+                                val rawPattern = AppLockHelper.serializePattern(nodes)
+                                val salt = LocalCrypto.generateSaltBase64()
+                                val hash = LocalCrypto.hashPassword(rawPattern, salt)
+                                onUpdateSettings {
+                                    it.copy(
+                                        appLockPatternSalt = salt,
+                                        appLockPatternHash = hash,
+                                        appLockMethod = "PATTERN",
+                                        appLockEnabled = true
+                                    )
+                                }
+                                firstPatternNodes = null
+                                message = "تم حفظ النمط وتفعيله بنجاح."
+                            } else {
+                                firstPatternNodes = null
+                                message = "النمطان غير متطابقين. حاول مرة أخرى."
+                            }
+                        }
+                    )
+                    if (firstPatternNodes != null) {
+                        TextButton(onClick = { firstPatternNodes = null }) { Text("إلغاء وإعادة المحاولة") }
+                    }
+                }
+            }
+        }
+
         item {
             MawaqeetCard {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -197,33 +305,44 @@ internal fun BackupSubPage(
         }
     }
 
+    val autoFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
+        if (treeUri != null) {
+            runCatching {
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                context.contentResolver.takePersistableUriPermission(treeUri, flags)
+            }
+            onUpdateSettings { it.copy(autoBackupUri = treeUri.toString()) }
+            statusMsg = "تم اختيار مجلد النسخ الاحتياطي التلقائي بنجاح."
+        }
+    }
+
     if (inspected != null && inspected!!.rawJson != null) {
+        val currentInspection = inspected!!
         AlertDialog(
             onDismissRequest = { inspected = null },
             title = { Text("معاينة النسخة قبل الاستعادة") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(inspected!!.countsSummary)
-                    Text("التحقق من السلامة (SHA-256): ${if (inspected!!.checksumValid) "سليم" else "غير متطابق"}", color = if (inspected!!.checksumValid) tokens.successColor else tokens.errorColor)
+                    Text(if (currentInspection.isZipArchive) "نوع الملف: أرشيف ZIP كامل شامل المرفقات" else "نوع الملف: نسخة JSON قديمة (متوافقة)")
+                    Text(currentInspection.countsSummary)
+                    Text("التحقق من السلامة (SHA-256): ${if (currentInspection.checksumValid) "سليم" else "غير متطابق"}", color = if (currentInspection.checksumValid) tokens.successColor else tokens.errorColor)
                     Text("يُنصح بأخذ نسخة احتياطية إضافية قبل الاستبدال الكامل.", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
                 }
             },
             confirmButton = {
                 Button(onClick = {
-                    val json = inspected!!.rawJson!!
                     inspected = null
                     scope.launch {
-                        val r = LocalBackupManager.restoreFromJson(db, json, replaceExisting = true)
-                        statusMsg = r.fold({ "تم استبدال البيانات واستعادة $it سجل." }, { "فشلت الاستعادة: ${it.message}" })
+                        val r = LocalBackupManager.restoreFromInspection(context, db, currentInspection, replaceExisting = true)
+                        statusMsg = r.fold({ "تم استبدال البيانات واستعادة $it سجل مع المرفقات." }, { "فشلت الاستعادة: ${it.message}" })
                     }
                 }) { Text("استبدال") }
             },
             dismissButton = {
                 TextButton(onClick = {
-                    val json = inspected!!.rawJson!!
                     inspected = null
                     scope.launch {
-                        val r = LocalBackupManager.restoreFromJson(db, json, replaceExisting = false)
+                        val r = LocalBackupManager.restoreFromInspection(context, db, currentInspection, replaceExisting = false)
                         statusMsg = r.fold({ "تم دمج $it سجل مع البيانات الحالية." }, { "فشل الدمج: ${it.message}" })
                     }
                 }) { Text("دمج") }
@@ -238,8 +357,8 @@ internal fun BackupSubPage(
         }
         item {
             MawaqeetCard {
-                Text("إنشاء نسخة احتياطية محلية الآن", style = MaterialTheme.typography.titleSmall)
-                Text("لا توجد قيود على Wi-Fi أو الشحن. النسخة تبقى محلية في المجلد الذي تختاره.", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+                Text("إنشاء نسخة احتياطية شاملة (ZIP + مرفقات)", style = MaterialTheme.typography.titleSmall)
+                Text("لا توجد قيود على Wi-Fi أو الشحن. تشمل قاعدة البيانات وجميع صور ومرفقات الملاحظات والرحلات والمناسبات.", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text("تشفير النسخة بكلمة مرور (AES-256-GCM)", modifier = Modifier.weight(1f))
                     Switch(checked = useEncryption, onCheckedChange = { useEncryption = it })
@@ -252,13 +371,66 @@ internal fun BackupSubPage(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         enabled = !useEncryption || password.length >= 4,
-                        onClick = { exportLauncher.launch("mawaqeet_backup.${if (useEncryption) "mwqb" else "json"}") },
+                        onClick = { exportLauncher.launch("mawaqeet_backup.${if (useEncryption) "mwqb" else "mwqzip"}") },
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    ) { Text("تصدير نسخة") }
+                    ) { Text("تصدير أرشيف") }
                     OutlinedButton(
                         onClick = { importLauncher.launch(arrayOf("*/*")) },
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     ) { Text("فحص واستعادة") }
+                }
+            }
+        }
+        // Auto-Backup WorkManager Card
+        item {
+            MawaqeetCard {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("النسخ الاحتياطي التلقائي", style = MaterialTheme.typography.titleSmall)
+                        Text("يعمل محلياً في الخلفية عبر WorkManager إلى المجلد المحدد.", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+                    }
+                    Switch(
+                        checked = settings.autoBackupEnabled,
+                        onCheckedChange = { en ->
+                            if (en && settings.autoBackupUri.isNullOrBlank()) {
+                                statusMsg = "اختر مجلد الحفظ أولاً ثم فعّل النسخ التلقائي."
+                            } else {
+                                onUpdateSettings { it.copy(autoBackupEnabled = en) }
+                                AutoBackupWorker.reconcile(context, en, settings.autoBackupFreq)
+                            }
+                        }
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("DAILY" to "يومي", "WEEKLY" to "أسبوعي", "MONTHLY" to "شهري").forEach { (freq, lbl) ->
+                        FilterChip(
+                            selected = settings.autoBackupFreq == freq,
+                            onClick = {
+                                onUpdateSettings { it.copy(autoBackupFreq = freq) }
+                                if (settings.autoBackupEnabled) AutoBackupWorker.reconcile(context, true, freq)
+                            },
+                            label = { Text(lbl) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { autoFolderLauncher.launch(null) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) {
+                    Text(if (settings.autoBackupUri.isNullOrBlank()) "اختيار مجلد الحفظ التلقائي (SAF)" else "تغيير مجلد الحفظ التلقائي ✓")
+                }
+                if (settings.autoBackupLastStatus.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    val ok = settings.autoBackupLastStatus == "SUCCESS"
+                    Text(
+                        text = if (ok) "آخر تشغيل تلقائي: نجح (${FormatUtils.formatDateShortAr(settings.autoBackupLastRunMillis, settings.timeZoneId)})"
+                        else "آخر تشغيل تلقائي: فشل — ${settings.autoBackupLastError}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (ok) tokens.successColor else tokens.errorColor
+                    )
                 }
             }
         }
@@ -282,7 +454,7 @@ internal fun BackupSubPage(
             items(backupHistory, key = { it.id }) { b ->
                 MawaqeetCard(contentPadding = 12.dp) {
                     Text(b.displayName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                    Text("${b.sizeBytes / 1024} ك.ب • ${if (b.isEncrypted) "مشفّرة" else "غير مشفّرة"} • ${FormatUtils.formatDateShortAr(b.createdAtMillis, settings.timeZoneId)}", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+                    Text("${b.sizeBytes / 1024} ك.ب • ${b.status} • ${if (b.isEncrypted) "مشفّرة" else "غير مشفّرة"} • ${FormatUtils.formatDateShortAr(b.createdAtMillis, settings.timeZoneId)}", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
                 }
             }
         }
@@ -398,7 +570,7 @@ internal fun AboutSubPage(settings: AppSettingsEntity, onBack: () -> Unit) {
     val context = LocalContext.current
     val tokens = LocalMawaqeetTokens.current
     var cacheBytes by remember { mutableStateOf(folderSize(context.cacheDir)) }
-    val dbFile = remember { context.getDatabasePath("mawaqeet_database") }
+    val dbFile = remember { context.getDatabasePath(MawaqeetDatabase.DB_NAME) }
     val dbSizeMb = remember(dbFile) { if (dbFile.exists()) dbFile.length() / (1024f * 1024f) else 0f }
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

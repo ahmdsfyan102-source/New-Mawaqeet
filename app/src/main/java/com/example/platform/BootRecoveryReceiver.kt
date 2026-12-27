@@ -9,7 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
- * Recovers local scheduled reminders and updates widget after reboot, time/timezone change, or package update.
+ * Recovers ALL local scheduled reminders, Sakinah geofences/sync, location tracking,
+ * and home widget after reboot, time/timezone change, or package update.
  */
 class BootRecoveryReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -33,9 +34,10 @@ class BootRecoveryReceiver : BroadcastReceiver() {
                 val repo = app.container.repository
                 val settings = repo.getSettingsOnce()
                 LocationTrackingManager.reconcile(context.applicationContext, settings)
-                val configs = repo.getAllPrayerConfigsOnce()
-                app.container.reminderScheduler.ensureNotificationChannels()
-                app.container.reminderScheduler.schedulePrayerReminders(settings, configs)
+                ReminderReconciler.reconcileAll(context.applicationContext)
+                SakinahGeofenceManager.reconcileGeofences(context.applicationContext)
+                SakinahScheduler.ensurePeriodicSync(context.applicationContext)
+                SakinahScheduler.runImmediateSync(context.applicationContext)
                 MawaqeetPrayerWidget.requestRefresh(app)
             } finally {
                 pendingResult.finish()

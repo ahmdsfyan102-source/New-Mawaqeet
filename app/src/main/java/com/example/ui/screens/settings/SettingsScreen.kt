@@ -34,6 +34,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.*
 import com.example.domain.prayer.CalculationMethod
 import com.example.domain.prayer.Madhhab
@@ -497,12 +498,18 @@ private fun TimeAndGeoSubPage(
     }
     val scope = rememberCoroutineScope()
 
+    val geoImporting by GeoNamesImporter.isImporting.collectAsStateWithLifecycle()
+    val geoImported by GeoNamesImporter.importedCount.collectAsStateWithLifecycle()
+    val geoExpected by GeoNamesImporter.expectedCount.collectAsStateWithLifecycle()
+
     LaunchedEffect(cityQuery, citySearchRetry) {
         searching = true
         citySearchError = null
-        delay(180L)
         try {
+            if (cityQuery.isNotBlank()) delay(180L)
             cityResults = onSearchCities(cityQuery)
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
         } catch (error: Exception) {
             cityResults = emptyList()
             citySearchError = error.localizedMessage ?: "تعذر تجهيز قاعدة المدن المحلية."
@@ -658,7 +665,22 @@ private fun TimeAndGeoSubPage(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
                 )
-                if (searching) LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                if (geoImporting) {
+                    val ratio = if (geoExpected > 0L) (geoImported.toFloat() / geoExpected.toFloat()).coerceIn(0f, 1f) else null
+                    if (ratio != null) {
+                        LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                    }
+                    Text(
+                        if (geoExpected > 0L) "جارٍ استيراد قاعدة المدن: $geoImported / $geoExpected"
+                        else "جارٍ تجهيز قاعدة المدن المحلية...",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.secondaryText
+                    )
+                } else if (searching) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                }
                 citySearchError?.let { message ->
                     Column {
                         Text(
@@ -671,6 +693,14 @@ private fun TimeAndGeoSubPage(
                             enabled = !searching
                         ) { Text("إعادة المحاولة") }
                     }
+                }
+                if (!searching && !geoImporting && citySearchError == null && cityQuery.isNotBlank() && cityResults.isEmpty()) {
+                    Text(
+                        "لم يتم العثور على مدينة مطابقة. جرّب البحث بالعربية أو الإنجليزية.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.secondaryText,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
                 }
                 cityResults.take(15).forEach { place ->
                     Row(

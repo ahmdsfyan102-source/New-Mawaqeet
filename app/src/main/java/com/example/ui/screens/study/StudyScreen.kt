@@ -72,7 +72,8 @@ fun StudyScreen(
     onUpsertSubject: (StudySubjectEntity) -> Unit,
     onDeleteSubject: (StudySubjectEntity, Boolean) -> Unit,
     onUpsertItem: (StudyItemEntity, List<Long>) -> Unit,
-    onDeleteItem: (StudyItemEntity, Boolean) -> Unit
+    onDeleteItem: (StudyItemEntity, Boolean) -> Unit,
+    onNavigateToCalendar: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val tokens = LocalMawaqeetTokens.current
@@ -246,7 +247,7 @@ fun StudyScreen(
                             countdownText = nearestLesson?.let { FormatUtils.formatCountdown(it.second - nowMillis) },
                             emptyMessage = "لا توجد دروس مجدولة في التقويم",
                             icon = Icons.Rounded.Class,
-                            onClick = {}
+                            onClick = onNavigateToCalendar
                         )
                         1 -> NearestEventCard(
                             badgeLabel = "أقرب اختبار قادم",

@@ -435,3 +435,39 @@ interface SystemMetaDao {
     @Query("DELETE FROM backup_metadata")
     suspend fun clearBackupMetadata()
 }
+
+@Dao
+interface OccasionAttachmentDao {
+    @Query("SELECT * FROM occasion_attachments ORDER BY addedAtMillis DESC")
+    fun observeAll(): Flow<List<OccasionAttachmentEntity>>
+
+    @Query("SELECT * FROM occasion_attachments WHERE occasionId = :occasionId ORDER BY addedAtMillis DESC")
+    suspend fun getForOccasionOnce(occasionId: Long): List<OccasionAttachmentEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(att: OccasionAttachmentEntity): Long
+
+    @Delete
+    suspend fun delete(att: OccasionAttachmentEntity)
+
+    @Query("DELETE FROM occasion_attachments WHERE occasionId = :occasionId")
+    suspend fun deleteAllForOccasion(occasionId: Long)
+}
+
+@Dao
+interface BallighooDao {
+    @Query("SELECT * FROM ballighoo_items ORDER BY sortOrder ASC, id ASC")
+    fun observeAll(): Flow<List<BallighooItemEntity>>
+
+    @Query("SELECT COUNT(*) FROM ballighoo_items")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: BallighooItemEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(items: List<BallighooItemEntity>)
+
+    @Delete
+    suspend fun delete(item: BallighooItemEntity)
+}

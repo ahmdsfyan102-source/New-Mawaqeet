@@ -15,8 +15,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.local.*
 import com.example.platform.LocalCrypto
+import com.example.platform.SakinahPermissionHelper
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.theme.LocalMawaqeetTokens
 
@@ -43,7 +47,17 @@ internal fun SakinahSettingsPage(
     var pinInput by remember { mutableStateOf("") }
     var guardMsg by remember { mutableStateOf<String?>(null) }
 
-    val canOverlay = remember { Settings.canDrawOverlays(context) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var permStatus by remember { mutableStateOf(SakinahPermissionHelper.check(context)) }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                permStatus = SakinahPermissionHelper.check(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -196,21 +210,27 @@ internal fun SakinahSettingsPage(
             }
         }
 
-        // 9. Shared Android Permissions
+        // 9. Shared Android Permissions (verified live on resume)
         item {
             MawaqeetCard {
                 Text("9. الأذونات المطلوبة لسكينة", style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(4.dp))
-                Text("الظهور فوق التطبيقات: ${if (canOverlay) "ممنوح" else "غير ممنوح"}", style = MaterialTheme.typography.bodySmall, color = if (canOverlay) tokens.successColor else tokens.warningColor)
+                Text("بيانات الاستخدام (للحدود اليومية): ${if (permStatus.usageAccessGranted) "ممنوح" else "غير ممنوح"}", style = MaterialTheme.typography.bodySmall, color = if (permStatus.usageAccessGranted) tokens.successColor else tokens.warningColor)
+                Text("إمكانية الوصول (معرفة اسم التطبيق المفتوح فقط): ${if (permStatus.accessibilityGranted) "مفعّلة" else "غير مفعّلة"}", style = MaterialTheme.typography.bodySmall, color = if (permStatus.accessibilityGranted) tokens.successColor else tokens.warningColor)
+                Text("الظهور فوق التطبيقات: ${if (permStatus.overlayGranted) "ممنوح" else "غير ممنوح"}", style = MaterialTheme.typography.bodySmall, color = if (permStatus.overlayGranted) tokens.successColor else tokens.warningColor)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "إفصاح الشفافية: لا تقرأ خدمة إمكانية الوصول محتوى الشاشة أو كلمات المرور أو ترفع أي بيانات؛ تستخدم فقط معرّف الحزمة المفتوحة لتذكيرك بالتركيز.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.secondaryText
+                )
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = {
-                        runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))) }
-                    }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("إذن الظهور") }
-                    OutlinedButton(onClick = {
-                        runCatching { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
-                    }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("بيانات الاستخدام") }
+                    OutlinedButton(onClick = { SakinahPermissionHelper.openUsageAccessSettings(context) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("بيانات الاستخدام") }
+                    OutlinedButton(onClick = { SakinahPermissionHelper.openAccessibilitySettings(context) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("إمكانية الوصول") }
                 }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(onClick = { SakinahPermissionHelper.openOverlaySettings(context) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("إذن الظهور فوق التطبيقات") }
             }
         }
 
@@ -235,6 +255,11 @@ internal fun SakinahSettingsPage(
             MawaqeetCard {
                 Text("12. تحسين البطارية والقيود التقنية", style = MaterialTheme.typography.titleSmall)
                 Text("لضمان ثبات الجداول قد تحتاج لاستثناء التطبيق من توفير البطارية. لا يملك التطبيق صلاحيات نظام تمنع إلغاء التثبيت أو تجاوز إعدادات أندرويد.", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { SakinahPermissionHelper.openBatteryOptimizationSettings(context) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) { Text("فتح إعدادات استثناء البطارية") }
             }
         }
     }

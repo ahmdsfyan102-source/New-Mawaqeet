@@ -7,4 +7,9 @@
     <string name="notif_channel_occasions">المناسبات</string>
     <string name="notif_channel_financial">الالتزامات المالية</string>
     <string name="notif_channel_adhkar">واذكروا الله</string>
+    <string name="notif_channel_study">الدراسة والاختبارات</string>
+    <string name="notif_channel_travel">السفر والرحلات</string>
+    <string name="notif_channel_tasks">المهام</string>
+    <string name="notif_channel_sakinah">سكينة والتركيز</string>
+    <string name="sakinah_accessibility_desc">تُستخدم خدمة إمكانية الوصول فقط لمعرفة اسم التطبيق المفتوح في الواجهة أثناء جلسات سكينة والحدود اليومية التي تفعّلها بنفسك، ولا تقرأ محتوى الشاشة أو كلمات المرور أو ترفع أي بيانات.</string>
 </resources>
