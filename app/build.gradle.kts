@@ -168,7 +168,7 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
             statement.executeQuery("SELECT COUNT(*) FROM geonames_search_names WHERE normalizedName='القاهره'").use { cursor ->
               check(cursor.next() && cursor.getLong(1) > 0L)
             }
-            statement.executeQuery("SELECT COUNT(*) FROM geonames_places_rtree").use { cursor ->
+            statement.executeQuery("SELECT COUNT(*) FROM geonames_places WHERE latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180").use { cursor ->
               check(cursor.next() && cursor.getLong(1) == expected)
             }
           }
@@ -394,10 +394,10 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
           statement.execute("CREATE INDEX idx_geo_country_iso ON geonames_places(countryIso)")
           statement.execute("CREATE INDEX idx_geo_population_desc ON geonames_places(population DESC)")
           statement.execute("CREATE INDEX idx_geo_feature_code ON geonames_places(featureCode)")
+          statement.execute("CREATE INDEX idx_geo_latitude_longitude ON geonames_places(latitude, longitude)")
           statement.execute("CREATE INDEX idx_geo_search_normalized ON geonames_search_names(normalizedName COLLATE NOCASE, geoNameId)")
           statement.execute("CREATE INDEX idx_geo_search_place ON geonames_search_names(geoNameId)")
-          statement.execute("CREATE VIRTUAL TABLE geonames_places_rtree USING rtree(geoNameId, minLat, maxLat, minLon, maxLon)")
-          statement.execute("INSERT INTO geonames_places_rtree SELECT geoNameId, latitude, latitude, longitude, longitude FROM geonames_places")
+          // Android platform SQLite does not guarantee the optional R*Tree module.
         }
 
         database.prepareStatement("INSERT INTO geonames_meta(key, value) VALUES (?, ?)").use { meta ->
@@ -440,8 +440,8 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
           statement.executeQuery("SELECT COUNT(*) FROM geonames_places WHERE population=0").use { cursor ->
             check(cursor.next() && cursor.getLong(1) > 0L) { "Zero-population populated places were not retained." }
           }
-          statement.executeQuery("SELECT COUNT(*) FROM geonames_places_rtree").use { cursor ->
-            check(cursor.next() && cursor.getLong(1) == exportedPlaces) { "Spatial index does not cover every populated place." }
+          statement.executeQuery("SELECT COUNT(*) FROM geonames_places WHERE latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180").use { cursor ->
+            check(cursor.next() && cursor.getLong(1) == exportedPlaces) { "Coordinate coverage validation failed." }
           }
           statement.executeQuery("EXPLAIN QUERY PLAN SELECT geoNameId FROM geonames_search_names WHERE normalizedName LIKE 'cairo%' COLLATE NOCASE").use { cursor ->
             var usesNameIndex = false
@@ -490,7 +490,7 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
 
 val prepareGeoNamesDataset by tasks.registering(PrepareGeoNamesDatasetTask::class) {
   geoNamesCountryCodes.set(arabCountries)
-  geoNamesDatasetSchema.set(5)
+  geoNamesDatasetSchema.set(6)
   refreshGeoNames.set(providers.gradleProperty("refreshGeoNames").orElse("false"))
   cacheDir.set(geoNamesCacheDir)
   countryArchivesDir.set(geoNamesCountryArchivesDir)
