@@ -3,11 +3,10 @@ package com.example.domain.prayer
 import com.example.data.local.PrayerConfigEntity
 import com.batoulapps.adhan2.CalculationMethod as AdhanCalculationMethod
 import com.batoulapps.adhan2.Coordinates
-import com.batoulapps.adhan2.DateComponents
+import com.batoulapps.adhan2.data.DateComponents
 import com.batoulapps.adhan2.HighLatitudeRule as AdhanHighLatitudeRule
 import com.batoulapps.adhan2.Madhab as AdhanMadhab
 import com.batoulapps.adhan2.PrayerTimes as AdhanPrayerTimes
-import kotlinx.datetime.TimeZone as AdhanTimeZone
 import java.time.ZoneId
 import java.util.Calendar
 import java.util.TimeZone
@@ -231,7 +230,8 @@ object PrayerCalculator {
             CalculationMethod.KARACHI -> AdhanCalculationMethod.KARACHI.parameters
             CalculationMethod.GULF -> AdhanCalculationMethod.OTHER.parameters.copy(
                 fajrAngle = method.fajrAngle,
-                ishaInterval = method.ishaIntervalMinutes
+                ishaAngle = method.ishaAngle,
+                ishaInterval = method.ishaIntervalMinutes ?: 0
             )
             CalculationMethod.DUBAI -> AdhanCalculationMethod.DUBAI.parameters
         }
@@ -245,8 +245,8 @@ object PrayerCalculator {
             }
         )
 
-        // Use the location's own IANA zone and Gregorian local date, never the handset zone.
-        val coordinates = Coordinates(lat, lon, AdhanTimeZone.of(tz.id))
+        // DateComponents represents the location's Gregorian local date in its own IANA zone.
+        val coordinates = Coordinates(lat, lon)
         val times = AdhanPrayerTimes(coordinates, DateComponents(year, month, day), parameters)
 
         return mapOf(
