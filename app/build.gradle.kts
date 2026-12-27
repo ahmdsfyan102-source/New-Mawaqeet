@@ -120,10 +120,14 @@ val prepareGeoNamesDataset by tasks.registering {
     val existingManifest = if (geoNamesExpectedCountAsset.asFile.exists()) {
       geoNamesExpectedCountAsset.asFile.readLines(StandardCharsets.UTF_8)
     } else emptyList()
+    val manifestIsValid =
+      existingManifest.getOrNull(0)?.trim()?.toLongOrNull()?.let { it >= 1_000_000L } == true &&
+      !existingManifest.getOrNull(1).isNullOrBlank() &&
+      existingManifest.getOrNull(2) == "3"
     if (!refreshRequested &&
       outputFile.exists() &&
       outputFile.length() > 1_000_000L &&
-      existingManifest.getOrNull(2) == "3"
+      manifestIsValid
     ) {
       logger.lifecycle("GeoNames populated-place asset is already prepared: ${outputFile.length()} bytes")
       return@doLast
@@ -225,9 +229,9 @@ val prepareGeoNamesDataset by tasks.registering {
           zip.closeEntry()
           entry = zip.nextEntry
         }
-        check(entry != null) { "The downloaded ZIP does not contain allCountries.txt." }
+        val dataEntry = entry ?: error("The downloaded ZIP does not contain allCountries.txt.")
         foundSourceFile = true
-        sourceRevision = entry.time.takeIf { it > 0L } ?: zipFile.lastModified()
+        sourceRevision = dataEntry.time.takeIf { it > 0L } ?: zipFile.lastModified()
 
         BufferedReader(InputStreamReader(zip, StandardCharsets.UTF_8), 1024 * 1024).use { reader ->
           GZIPOutputStream(FileOutputStream(partialOutput), 1024 * 1024).use { gzip ->
