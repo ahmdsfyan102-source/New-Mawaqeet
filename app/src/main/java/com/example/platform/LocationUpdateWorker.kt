@@ -10,7 +10,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.example.data.local.GeoNamesImporter
+import com.example.MawaqeetApp
 import java.util.concurrent.TimeUnit
 
 /**
@@ -37,12 +37,6 @@ class LocationUpdateWorker(
             return Result.failure()
         }
 
-        // A first-run allCountries import may still be running. Retry later instead of dropping
-        // the movement event or attempting a multi-minute import inside this worker.
-        if (!GeoNamesImporter.isReady.value) {
-            return Result.retry()
-        }
-
         val location = Location("mawaqeet-workmanager").apply {
             this.latitude = latitude
             this.longitude = longitude
@@ -51,6 +45,9 @@ class LocationUpdateWorker(
         }
 
         return try {
+            // Prepare the separate local catalogue before resolving this background location.
+            val app = applicationContext as MawaqeetApp
+            app.container.extendedRepository.ensureGeoNamesReady()
             LocationUpdateProcessor.process(applicationContext, location)
             Result.success()
         } catch (error: Exception) {

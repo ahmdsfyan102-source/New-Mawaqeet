@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.AppSettingsEntity
-import com.example.data.local.GeoNamesImporter
+import com.example.data.local.GeoNamesStore
 import com.example.domain.prayer.CalculationMethod
 import com.example.domain.prayer.Madhhab
 import com.example.ui.components.*
@@ -77,9 +77,7 @@ fun OnboardingScreen(
     var citySearchError by remember { mutableStateOf<String?>(null) }
     var citySearchRetry by remember { mutableIntStateOf(0) }
 
-    val geoImporting by GeoNamesImporter.isImporting.collectAsStateWithLifecycle()
-    val geoImported by GeoNamesImporter.importedCount.collectAsStateWithLifecycle()
-    val geoExpected by GeoNamesImporter.expectedCount.collectAsStateWithLifecycle()
+    val geoImporting by GeoNamesStore.isPreparing.collectAsStateWithLifecycle()
 
     LaunchedEffect(searchQuery, citySearchRetry) {
         isSearching = true
@@ -386,16 +384,10 @@ fun OnboardingScreen(
 
                             if (geoImporting) {
                                 Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                                    val ratio = if (geoExpected > 0L) (geoImported.toFloat() / geoExpected.toFloat()).coerceIn(0f, 1f) else null
-                                    if (ratio != null) {
-                                        LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth())
-                                    } else {
-                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                                    }
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        if (geoExpected > 0L) "جارٍ تجهيز قاعدة المدن المحلية: $geoImported من $geoExpected سجل..."
-                                        else "جارٍ تجهيز قاعدة المدن المحلية (الاستخدام الأول فقط)...",
+                                        "جارٍ تجهيز قاعدة المدن المحلية للاستخدام دون اتصال...",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = tokens.secondaryText
                                     )

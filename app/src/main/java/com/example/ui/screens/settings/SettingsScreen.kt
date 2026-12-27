@@ -498,9 +498,7 @@ private fun TimeAndGeoSubPage(
     }
     val scope = rememberCoroutineScope()
 
-    val geoImporting by GeoNamesImporter.isImporting.collectAsStateWithLifecycle()
-    val geoImported by GeoNamesImporter.importedCount.collectAsStateWithLifecycle()
-    val geoExpected by GeoNamesImporter.expectedCount.collectAsStateWithLifecycle()
+    val geoImporting by GeoNamesStore.isPreparing.collectAsStateWithLifecycle()
 
     LaunchedEffect(cityQuery, citySearchRetry) {
         searching = true
@@ -666,15 +664,9 @@ private fun TimeAndGeoSubPage(
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
                 )
                 if (geoImporting) {
-                    val ratio = if (geoExpected > 0L) (geoImported.toFloat() / geoExpected.toFloat()).coerceIn(0f, 1f) else null
-                    if (ratio != null) {
-                        LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
-                    } else {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
-                    }
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
                     Text(
-                        if (geoExpected > 0L) "جارٍ استيراد قاعدة المدن: $geoImported / $geoExpected"
-                        else "جارٍ تجهيز قاعدة المدن المحلية...",
+                        "جارٍ تجهيز قاعدة المدن المحلية للاستخدام دون اتصال...",
                         style = MaterialTheme.typography.labelSmall,
                         color = tokens.secondaryText
                     )

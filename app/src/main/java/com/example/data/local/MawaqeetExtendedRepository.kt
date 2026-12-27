@@ -10,8 +10,11 @@ import java.util.TimeZone
  * Travel & Trips, Notes workspace, Tasks workspace, Sakinah, Notification Groups,
  * Backups, Trash management, and 3-level Reset.
  */
-class MawaqeetExtendedRepository(private val db: MawaqeetDatabase) {
-    private val geoDao = db.geoPlaceDao()
+class MawaqeetExtendedRepository(
+    private val db: MawaqeetDatabase,
+    private val geoNamesStore: GeoNamesStore
+) {
+    private val geoDao = geoNamesStore
     private val studyDao = db.studyDao()
     private val travelDao = db.travelDao()
     private val notesExtDao = db.notesExtendedDao()
@@ -114,7 +117,10 @@ class MawaqeetExtendedRepository(private val db: MawaqeetDatabase) {
     }
 
     // ==================== GEONAMES OFFLINE SEARCH ====================
+    suspend fun ensureGeoNamesReady() = geoNamesStore.ensureReady()
+
     suspend fun searchGeoPlaces(query: String, limit: Int = 50): List<GeoPlaceEntity> {
+        geoNamesStore.ensureReady()
         val q = query.trim()
         if (q.isEmpty()) return geoDao.topPlaces(limit)
 
@@ -147,6 +153,7 @@ class MawaqeetExtendedRepository(private val db: MawaqeetDatabase) {
     }
 
     suspend fun findNearestGeoPlace(lat: Double, lon: Double): GeoPlaceEntity? {
+        geoNamesStore.ensureReady()
         if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0) return null
 
         // Expand the search box only until a nearby populated place is found. Never return an

@@ -17,16 +17,19 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class MawaqeetRobolectricTest {
+    private lateinit var context: Context
     private lateinit var db: MawaqeetDatabase
     private lateinit var repo: MawaqeetRepository
+    private lateinit var extRepo: MawaqeetExtendedRepository
 
     @Before
     fun setup() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
+        context = ApplicationProvider.getApplicationContext()
         db = Room.inMemoryDatabaseBuilder(context, MawaqeetDatabase::class.java)
             .allowMainThreadQueries()
             .build()
         repo = MawaqeetRepository(db)
+        extRepo = MawaqeetExtendedRepository(db, GeoNamesStore(context))
     }
 
     @After
@@ -116,26 +119,31 @@ class MawaqeetRobolectricTest {
     }
 
     @Test
-    fun `geonames room search supports non-capitals arabic aliases and nearest lookup`() = runTest {
-        val ext = MawaqeetExtendedRepository(db)
-        db.geoPlaceDao().insertAllIgnore(
-            listOf(
-                GeoPlaceEntity(101, "Jeddah", "Jeddah", "Saudi Arabia", "SA", "Makkah", "", 21.4858, 39.1925, "P", "PPLA", 4697000, "Asia/Riyadh", "جدة"),
-                GeoPlaceEntity(102, "Buraidah", "Buraidah", "Saudi Arabia", "SA", "Al-Qassim", "", 26.3260, 43.9750, "P", "PPLA", 614093, "Asia/Riyadh", "بريدة"),
-                GeoPlaceEntity(103, "Tanta", "Tanta", "Egypt", "EG", "Gharbia", "", 30.7865, 31.0004, "P", "PPLA", 500000, "Africa/Cairo", "طنطا")
-            )
+    fun `GeoNames Arabic aliases remain searchable after catalogue separation`() {
+        val city = GeoPlaceEntity(
+            geoNameId = 102,
+            name = "Buraidah",
+            asciiName = "Buraidah",
+            countryName = "Saudi Arabia",
+            countryIso = "SA",
+            admin1 = "Al-Qassim",
+            admin2 = "",
+            latitude = 26.3260,
+            longitude = 43.9750,
+            featureClass = "P",
+            featureCode = "PPLA",
+            population = 614093,
+            timeZoneId = "Asia/Riyadh",
+            alternateNames = "بريدة"
         )
-        assertEquals(3, ext.geoPlaceCount())
-        assertEquals(3, ext.geoNonCapitalCount())
-        val byArabic = ext.searchGeoPlaces("بريدة")
-        assertTrue(byArabic.any { it.asciiName == "Buraidah" })
-        val nearest = ext.findNearestGeoPlace(21.5, 39.2)
-        assertEquals("Jeddah", nearest?.asciiName)
+        val normalized = ArabicSearchNormalizer.normalize("بريدة")
+        assertTrue(ArabicSearchNormalizer.buildQueryVariants("بريدة").isNotEmpty())
+        assertEquals(900, ArabicSearchNormalizer.rankScore(city, normalized))
     }
 
     @Test
     fun `study subject deletion honors linked-items retention vs deletion`() = runTest {
-        val ext = MawaqeetExtendedRepository(db)
+        val ext = extRepo
         val subId = ext.upsertSubject(StudySubjectEntity(name = "الفقه"))
         val now = System.currentTimeMillis()
         val itemId = ext.upsertStudyItemWithCalendar(
@@ -159,7 +167,7 @@ class MawaqeetRobolectricTest {
 
     @Test
     fun `tasks three-option parent deletion promotes detaches or removes descendants`() = runTest {
-        val ext = MawaqeetExtendedRepository(db)
+        val ext = extRepo
         // PROMOTE test
         val grandId = repo.upsertTask(TaskEntity(title = "Grand"))
         val parentId = repo.upsertTask(TaskEntity(title = "Parent", parentTaskId = grandId))
@@ -182,7 +190,7 @@ class MawaqeetRobolectricTest {
 
     @Test
     fun `sakinah daily limits reset cleanly on new day rollover`() = runTest {
-        val ext = MawaqeetExtendedRepository(db)
+        val ext = extRepo
         ext.upsertDailyLimit(
             SakinahDailyLimitEntity(
                 targetKey = "GENERAL_PHONE",

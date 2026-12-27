@@ -53,12 +53,33 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
-      - name: Build debug APK
-        run: ./gradlew --no-daemon --stacktrace assembleDebug
+      - name: Run unit tests and build debug APK
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug
 
-      - name: Verify APK output
+      - name: Verify APK contents and report GeoNames size
         run: |
-          test -s app/build/outputs/apk/debug/app-debug.apk
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import zipfile
+
+          apk = "app/build/outputs/apk/debug/app-debug.apk"
+          assert os.path.isfile(apk) and os.path.getsize(apk) > 0, "Debug APK is missing or empty"
+          with zipfile.ZipFile(apk) as archive:
+              names = archive.namelist()
+              db_assets = [item for item in archive.infolist() if item.filename == "assets/geonames_places.db"]
+              assert len(db_assets) == 1, f"Expected one prebuilt GeoNames SQLite asset, found {len(db_assets)}"
+              assert not any(name.endswith("geonames_places.gzbin") for name in names), "Legacy GZIP TSV asset is still packaged"
+              manifest = archive.read("assets/geonames_places.expected_count").decode("utf-8").splitlines()
+              assert len(manifest) >= 3 and int(manifest[0]) >= 1_000_000, "GeoNames manifest is missing or incomplete"
+              database = db_assets[0]
+              print(f"APK bytes: {os.path.getsize(apk)}")
+              print(f"GeoNames SQLite asset (uncompressed): {database.file_size} bytes")
+              print(f"GeoNames SQLite asset (stored in APK): {database.compress_size} bytes")
+              print(f"GeoNames asset compression method: {database.compress_type}")
+              print(f"GeoNames populated-place rows: {manifest[0]}")
+              print(f"GeoNames source revision: {manifest[1]}")
+          PY
           ls -lh app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload debug APK

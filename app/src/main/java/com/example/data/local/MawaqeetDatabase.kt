@@ -28,7 +28,6 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FinancialPaymentEntity::class,
         StudyEventEntity::class,
         // v2 GeoNames offline database
-        GeoPlaceEntity::class,
         // v2 Study (6 subsections)
         StudySubjectEntity::class,
         StudyItemEntity::class,
@@ -68,7 +67,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         OccasionAttachmentEntity::class,
         BallighooItemEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class MawaqeetDatabase : RoomDatabase() {
@@ -77,7 +76,6 @@ abstract class MawaqeetDatabase : RoomDatabase() {
     abstract fun tasbeehDao(): TasbeehDao
     abstract fun calendarDao(): CalendarDao
     abstract fun lifeModulesDao(): LifeModulesDao
-    abstract fun geoPlaceDao(): GeoPlaceDao
     abstract fun studyDao(): StudyDao
     abstract fun travelDao(): TravelDao
     abstract fun notesExtendedDao(): NotesExtendedDao
@@ -610,6 +608,17 @@ abstract class MawaqeetDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * GeoNames is a rebuildable reference catalogue, not user data. Version 4 moves it to a
+         * separate read-only SQLite asset and drops only the old derived cache. All user tables
+         * and their rows are left untouched.
+         */
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS geonames_places")
+            }
+        }
+
         @Volatile
         private var INSTANCE: MawaqeetDatabase? = null
 
@@ -620,7 +629,7 @@ abstract class MawaqeetDatabase : RoomDatabase() {
                     MawaqeetDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

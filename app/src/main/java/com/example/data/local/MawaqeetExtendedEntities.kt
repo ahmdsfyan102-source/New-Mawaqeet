@@ -6,15 +6,6 @@ import androidx.room.PrimaryKey
 
 // ==================== GEONAMES OFFLINE WORLDWIDE DATABASE ====================
 
-@Entity(
-    tableName = "geonames_places",
-    indices = [
-        Index("name"),
-        Index("asciiName"),
-        Index("countryIso"),
-        Index("population")
-    ]
-)
 data class GeoPlaceEntity(
     @PrimaryKey val geoNameId: Long,
     val name: String,

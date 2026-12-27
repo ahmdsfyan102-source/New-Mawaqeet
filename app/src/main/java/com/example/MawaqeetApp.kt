@@ -2,10 +2,10 @@ package com.example
 
 import android.app.Application
 import android.util.Log
-import com.example.data.local.GeoNamesImporter
 import com.example.data.local.MawaqeetDatabase
 import com.example.data.local.MawaqeetExtendedRepository
 import com.example.data.local.MawaqeetRepository
+import com.example.data.local.GeoNamesStore
 import com.example.domain.location.OfflineTimeZoneResolver
 import com.example.platform.ReminderScheduler
 import com.example.platform.LocationTrackingManager
@@ -17,7 +17,8 @@ import kotlinx.coroutines.launch
 class AppContainer(val application: Application) {
     val database: MawaqeetDatabase by lazy { MawaqeetDatabase.getInstance(application) }
     val repository: MawaqeetRepository by lazy { MawaqeetRepository(database) }
-    val extendedRepository: MawaqeetExtendedRepository by lazy { MawaqeetExtendedRepository(database) }
+    val geoNamesStore: GeoNamesStore by lazy { GeoNamesStore(application) }
+    val extendedRepository: MawaqeetExtendedRepository by lazy { MawaqeetExtendedRepository(database, geoNamesStore) }
     val reminderScheduler: ReminderScheduler by lazy { ReminderScheduler(application) }
 }
 
@@ -31,8 +32,8 @@ class MawaqeetApp : Application() {
         super.onCreate()
         container = AppContainer(this)
         appScope.launch {
-            // Complete Room schema opening, core defaults, and initial maintenance BEFORE starting
-            // the large GeoNames import. This prevents the dataset writer racing first-run setup.
+            // Initialize user-owned Room data first. The separate GeoNames reference catalogue is
+            // prepared read-only afterward and never writes into the user's database.
             container.repository.ensureInitialized()
             container.extendedRepository.ensureDefaults()
             val settings = container.repository.getSettingsOnce()
@@ -48,12 +49,8 @@ class MawaqeetApp : Application() {
             runCatching { com.example.platform.AutoBackupWorker.reconcile(applicationContext, settings.autoBackupEnabled, settings.autoBackupFreq) }
                 .onFailure { Log.w("Mawaqeet", "AutoBackup reconcile skipped: WorkManager unavailable.", it) }
 
-            // Only after Room initialization and defaults have completed may the large dataset
-            // import start. Search calls share the same serialized importer and await readiness.
-            appScope.launch {
-                runCatching { GeoNamesImporter.ensureImported(applicationContext, container.database) }
-                    .onFailure { Log.e("Mawaqeet", "Offline GeoNames import failed; screens can retry it.", it) }
-            }
+            runCatching { container.extendedRepository.ensureGeoNamesReady() }
+                .onFailure { Log.e("Mawaqeet", "Offline GeoNames reference database could not be prepared; searches can retry it.", it) }
         }
 
         // The polygon timezone index is independent of Room and can initialize in parallel.
