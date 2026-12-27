@@ -432,7 +432,7 @@ private fun AppearanceSubPage(
             }
         }
 
-        // Immediate Fonts with honest availability notice for unbundled slots (e.g. Thmanyah)
+        // Immediate font selection; all bundled families are available locally
         item {
             MawaqeetCard {
                 Text("الخط العربي (يُطبَّق فوراً)", style = MaterialTheme.typography.titleSmall)
@@ -503,7 +503,7 @@ private fun AppearanceSubPage(
                                 themeMode = "LIGHT", isDarkMode = false, highContrast = false,
                                 cardStyle = "SOFT_SHADOWS", cornerRadiusDp = CornerTokens.DEFAULT_BASE_DP,
                                 appBgMode = "DEFAULT", appBgColorHex = "",
-                                fontKey = "CAIRO", textSizeMode = "MEDIUM",
+                                fontKey = "THMANYAH", textSizeMode = "MEDIUM",
                                 textScaleDelta = 0f, spacingMode = "BALANCED"
                             )
                         }
