@@ -451,13 +451,6 @@ private fun AppearanceSubPage(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(fontOpt.labelAr, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = fontOpt.roles.body))
-                            if (!fontOpt.isBundled && !fontOpt.availabilityNoteAr.isNullOrBlank()) {
-                                Text(
-                                    fontOpt.availabilityNoteAr,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = tokens.goldText
-                                )
-                            }
                         }
                         if (active) Icon(Icons.Rounded.CheckCircle, contentDescription = "محدد", tint = tokens.goldText)
                     }

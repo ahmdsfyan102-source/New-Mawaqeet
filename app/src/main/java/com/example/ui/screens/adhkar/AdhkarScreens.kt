@@ -714,7 +714,7 @@ private fun OverlaySampleBubble(
         Text(
             text = text,
             fontSize = fontSizeSp.sp,
-            fontFamily = tokens.activeFont.family,
+            fontFamily = tokens.activeFont.roles.body,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
             maxLines = 2
