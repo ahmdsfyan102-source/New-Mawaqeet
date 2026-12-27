@@ -1,9 +1,13 @@
 package com.example.ui.screens.settings
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +30,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.local.*
 import com.example.domain.prayer.CalculationMethod
 import com.example.domain.prayer.Madhhab
@@ -80,6 +88,7 @@ fun SettingsScreen(
     onSelectFontImmediate: (String) -> Unit,
     onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
     onSearchCities: suspend (String) -> List<GeoPlaceEntity>,
+    onResolveTimeZone: suspend (Double, Double, String) -> String,
     onUpsertNotificationGroup: (NotificationGroupEntity) -> Unit,
     onRecordBackupMetadata: (BackupMetadataEntity) -> Unit,
     onRestoreNotes: (List<Long>) -> Unit,
@@ -100,7 +109,7 @@ fun SettingsScreen(
         when (activeSubPage) {
             "support" -> SupportSubPage(settings, onBack = { activeSubPage = null })
             "appearance" -> AppearanceSubPage(settings, onSelectFontImmediate, onUpdateSettings, onBack = { activeSubPage = null })
-            "time_date" -> TimeAndGeoSubPage(settings, onUpdateSettings, onSearchCities, onBack = { activeSubPage = null })
+            "time_date" -> TimeAndGeoSubPage(settings, onUpdateSettings, onSearchCities, onResolveTimeZone, onBack = { activeSubPage = null })
             "notifications" -> NotificationsSubPage(settings, notificationGroups, onUpdateSettings, onUpsertNotificationGroup, onBack = { activeSubPage = null })
             "sound" -> SoundSubPage(settings, onUpdateSettings, onBack = { activeSubPage = null })
             "home_nav" -> HomeAndNavSubPage(settings, onUpdateSettings, onBack = { activeSubPage = null })
@@ -375,19 +384,131 @@ private fun TimeAndGeoSubPage(
     settings: AppSettingsEntity,
     onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
     onSearchCities: suspend (String) -> List<GeoPlaceEntity>,
+    onResolveTimeZone: suspend (Double, Double, String) -> String,
     onBack: () -> Unit
 ) {
     val tokens = LocalMawaqeetTokens.current
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var backgroundLocationGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_BACKGROUND_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var locationPermissionMessage by remember { mutableStateOf<String?>(null) }
+    var showBackgroundLocationDialog by remember { mutableStateOf(false) }
+    var pendingAutoEnableAfterForegroundGrant by remember { mutableStateOf(false) }
+    var waitingForBackgroundPermissionReturn by remember { mutableStateOf(false) }
+
+    val foregroundLocationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            locationPermissionMessage = null
+            onUpdateSettings {
+                it.copy(
+                    gpsEnabled = true,
+                    autoCityUpdateEnabled = it.autoCityUpdateEnabled ||
+                        (pendingAutoEnableAfterForegroundGrant && backgroundLocationGranted)
+                )
+            }
+            if (pendingAutoEnableAfterForegroundGrant && !backgroundLocationGranted) {
+                waitingForBackgroundPermissionReturn = true
+                showBackgroundLocationDialog = true
+            }
+        } else {
+            locationPermissionMessage = "لم يُمنح إذن الموقع؛ سيحتفظ التطبيق بآخر مدينة صالحة."
+        }
+        pendingAutoEnableAfterForegroundGrant = false
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.ACCESS_BACKGROUND_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED
+                backgroundLocationGranted = granted
+                if (granted && waitingForBackgroundPermissionReturn) {
+                    waitingForBackgroundPermissionReturn = false
+                    onUpdateSettings {
+                        it.copy(gpsEnabled = true, autoCityUpdateEnabled = true)
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    if (showBackgroundLocationDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showBackgroundLocationDialog = false
+                waitingForBackgroundPermissionReturn = false
+            },
+            title = { Text("السماح بتحديث الموقع في الخلفية") },
+            text = {
+                Text(
+                    "لرصد الانتقال بين المدن أثناء إغلاق التطبيق، افتح أذونات مواقيت واختر السماح بالموقع طوال الوقت. " +
+                        "يستخدم التطبيق تحديثات منخفضة التكرار، وقد يؤخر Android بعض التحديثات لتقليل استهلاك البطارية."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showBackgroundLocationDialog = false
+                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.parse("package:${context.packageName}")
+                    }
+                    context.startActivity(intent)
+                }) { Text("فتح إعدادات التطبيق") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showBackgroundLocationDialog = false
+                    waitingForBackgroundPermissionReturn = false
+                }) { Text("ليس الآن") }
+            }
+        )
+    }
+
     var cityQuery by remember { mutableStateOf("") }
     var cityResults by remember { mutableStateOf<List<GeoPlaceEntity>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
-    val timeZones = remember { listOf("Asia/Riyadh", "Africa/Cairo", "Asia/Dubai", "Asia/Amman", "Asia/Kuwait", "Africa/Casablanca", "Europe/London", "Europe/Paris", "America/New_York", "Asia/Jakarta") }
+    var citySearchError by remember { mutableStateOf<String?>(null) }
+    var citySearchRetry by remember { mutableIntStateOf(0) }
+    var timeZoneQuery by remember { mutableStateOf("") }
+    val timeZones = remember { TimeZone.getAvailableIDs().toList().sorted() }
+    val filteredTimeZones = remember(timeZones, timeZoneQuery, settings.timeZoneId) {
+        val query = timeZoneQuery.trim()
+        if (query.isBlank()) {
+            (listOf(settings.timeZoneId) +
+                timeZones.filter { it.startsWith(settings.timeZoneId.substringBefore('/'), ignoreCase = true) })
+                .distinct().take(12)
+        } else {
+            timeZones.filter { it.contains(query, ignoreCase = true) }.take(15)
+        }
+    }
+    val scope = rememberCoroutineScope()
 
-    LaunchedEffect(cityQuery) {
+    LaunchedEffect(cityQuery, citySearchRetry) {
         searching = true
+        citySearchError = null
         delay(180L)
-        cityResults = onSearchCities(cityQuery)
-        searching = false
+        try {
+            cityResults = onSearchCities(cityQuery)
+        } catch (error: Exception) {
+            cityResults = emptyList()
+            citySearchError = error.localizedMessage ?: "تعذر تجهيز قاعدة المدن المحلية."
+        } finally {
+            searching = false
+        }
     }
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -427,9 +548,109 @@ private fun TimeAndGeoSubPage(
                 Text("الموقع والمدينة (قاعدة GeoNames العالمية دون إنترنت)", style = MaterialTheme.typography.titleSmall)
                 Text("المدينة الحالية: ${settings.cityNameAr.ifBlank { settings.cityNameEn }.ifBlank { "غير محددة" }} • ${settings.timeZoneId}", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("تثبيت المدينة يدوياً", modifier = Modifier.weight(1f))
-                    Switch(checked = settings.locationPinned, onCheckedChange = { onUpdateSettings { s -> s.copy(locationPinned = it) } })
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("تثبيت المدينة يدوياً", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "عند التثبيت يظل GPS مفعلاً، لكن لا يستبدل المدينة المختارة حتى تلغي التثبيت.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.secondaryText
+                        )
+                    }
+                    Switch(
+                        checked = settings.locationPinned,
+                        onCheckedChange = { pinned ->
+                            onUpdateSettings { it.copy(locationPinned = pinned) }
+                        }
+                    )
                 }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("تحديد الموقع تلقائياً عبر GPS", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "يحدد موقعك عند طلب التحديث، ولا يرسل الإحداثيات إلى أي خادم.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.secondaryText
+                        )
+                    }
+                    Switch(
+                        checked = settings.gpsEnabled,
+                        onCheckedChange = { enabled ->
+                            if (!enabled) {
+                                onUpdateSettings { it.copy(gpsEnabled = false) }
+                            } else {
+                                val hasForegroundPermission =
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                                if (hasForegroundPermission) {
+                                    onUpdateSettings { it.copy(gpsEnabled = true) }
+                                } else {
+                                    foregroundLocationLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                                            Manifest.permission.ACCESS_FINE_LOCATION
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("تحديث المدينة والمواقيت تلقائياً عند الانتقال", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            when {
+                                settings.locationPinned -> "متوقف مؤقتاً لأن المدينة مثبتة يدوياً."
+                                !settings.gpsEnabled -> "فعّل GPS أولاً."
+                                !backgroundLocationGranted -> "يتطلب إذن الموقع طوال الوقت لمتابعة الانتقال في الخلفية."
+                                else -> "تحديث ذكي كلما رصد النظام انتقالاً جغرافياً مهماً، وعند فتح التطبيق."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.secondaryText
+                        )
+                    }
+                    Switch(
+                        checked = settings.autoCityUpdateEnabled,
+                        enabled = settings.gpsEnabled && !settings.locationPinned,
+                        onCheckedChange = { enabled ->
+                            if (!enabled) {
+                                onUpdateSettings { it.copy(autoCityUpdateEnabled = false) }
+                            } else {
+                                val hasForegroundPermission =
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                                when {
+                                    !hasForegroundPermission -> {
+                                        pendingAutoEnableAfterForegroundGrant = true
+                                        foregroundLocationLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                Manifest.permission.ACCESS_FINE_LOCATION
+                                            )
+                                        )
+                                    }
+                                    !backgroundLocationGranted -> {
+                                        waitingForBackgroundPermissionReturn = true
+                                        showBackgroundLocationDialog = true
+                                    }
+                                    else -> onUpdateSettings { it.copy(gpsEnabled = true, autoCityUpdateEnabled = true) }
+                                }
+                            }
+                        }
+                    )
+                }
+                if (locationPermissionMessage != null) {
+                    Text(
+                        locationPermissionMessage!!,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                Text(
+                    "ملاحظة: قد يقيّد Android تحديثات الخلفية حسب إصدار النظام وإعدادات البطارية؛ يحتفظ التطبيق بآخر موقع صالح عند تعذر التحديث.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.secondaryText
+                )
                 OutlinedTextField(
                     value = cityQuery,
                     onValueChange = { cityQuery = it },
@@ -438,25 +659,46 @@ private fun TimeAndGeoSubPage(
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
                 )
                 if (searching) LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                citySearchError?.let { message ->
+                    Column {
+                        Text(
+                            "تعذر تحميل المدن: $message",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        TextButton(
+                            onClick = { citySearchRetry++ },
+                            enabled = !searching
+                        ) { Text("إعادة المحاولة") }
+                    }
+                }
                 cityResults.take(15).forEach { place ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .clickable {
-                                onUpdateSettings {
-                                    it.copy(
-                                        cityNameAr = place.name,
-                                        cityNameEn = place.asciiName,
-                                        countryNameAr = place.countryName,
-                                        countryNameEn = place.countryName,
-                                        adminRegion = place.admin1,
-                                        geoNameId = place.geoNameId,
-                                        latitude = place.latitude,
-                                        longitude = place.longitude,
-                                        timeZoneId = place.timeZoneId.ifBlank { it.timeZoneId },
-                                        locationSelected = true
-                                    )
+.clickable {
+                                scope.launch {
+                                    val selectedZone = if (settings.manualTimeZoneEnabled) {
+                                        settings.timeZoneId
+                                    } else {
+                                        onResolveTimeZone(place.latitude, place.longitude, place.timeZoneId)
+                                    }
+                                    onUpdateSettings {
+                                        it.copy(
+                                            cityNameAr = place.name,
+                                            cityNameEn = place.asciiName,
+                                            countryNameAr = place.countryName,
+                                            countryNameEn = place.countryName,
+                                            adminRegion = place.admin1,
+                                            geoNameId = place.geoNameId,
+                                            latitude = place.latitude,
+                                            longitude = place.longitude,
+                                            timeZoneId = selectedZone,
+                                            locationSelected = true,
+                                            locationPinned = true
+                                        )
+                                    }
                                 }
                             }
                             .padding(vertical = 6.dp),
@@ -489,9 +731,49 @@ private fun TimeAndGeoSubPage(
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(timeZones) { tz ->
-                        FilterChip(selected = settings.timeZoneId == tz, onClick = { onUpdateSettings { it.copy(timeZoneId = tz, manualTimeZoneEnabled = true) } }, label = { Text(tz) }, modifier = Modifier.heightIn(min = 48.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("تحديد المنطقة الزمنية من الإحداثيات", style = MaterialTheme.typography.bodyMedium)
+                        Text("باستخدام قاعدة حدود المناطق الزمنية المحلية.", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+                    }
+                    Switch(
+                        checked = !settings.manualTimeZoneEnabled,
+                        onCheckedChange = { automatic ->
+                            scope.launch {
+                                val selectedZone = if (automatic) {
+                                    onResolveTimeZone(settings.latitude, settings.longitude, settings.timeZoneId)
+                                } else {
+                                    settings.timeZoneId
+                                }
+                                onUpdateSettings {
+                                    it.copy(manualTimeZoneEnabled = !automatic, timeZoneId = selectedZone)
+                                }
+                            }
+                        }
+                    )
+                }
+                if (settings.manualTimeZoneEnabled) {
+                    OutlinedTextField(
+                        value = timeZoneQuery,
+                        onValueChange = { timeZoneQuery = it },
+                        label = { Text("ابحث عن منطقة زمنية (IANA)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 220.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        items(filteredTimeZones) { tz ->
+                            TextButton(
+                                onClick = {
+                                    onUpdateSettings { it.copy(timeZoneId = tz, manualTimeZoneEnabled = true) }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(tz, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
+                            }
+                        }
                     }
                 }
             }

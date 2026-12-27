@@ -108,12 +108,61 @@ class MawaqeetExtendedRepository(private val db: MawaqeetDatabase) {
     }
 
     suspend fun findNearestGeoPlace(lat: Double, lon: Double): GeoPlaceEntity? {
-        val deltas = listOf(1.0, 3.0, 10.0, 40.0)
-        for (d in deltas) {
-            val hit = geoDao.findNearestInBox(lat, lon, lat - d, lat + d, lon - d, lon + d)
-            if (hit != null) return hit
+        if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0) return null
+
+        // Expand the search box only until a nearby populated place is found. Never return an
+        // unrelated high-population city elsewhere in the world as a fake GPS match.
+        val latitudeRadii = listOf(0.5, 1.0, 3.0, 10.0)
+        val cosLatitude = kotlin.math.abs(kotlin.math.cos(Math.toRadians(lat))).coerceAtLeast(0.000001)
+        val maximumAcceptedDistanceKm = 100.0
+
+        for (radius in latitudeRadii) {
+            val minLat = (lat - radius).coerceAtLeast(-90.0)
+            val maxLat = (lat + radius).coerceAtMost(90.0)
+            val longitudeRadius = (radius / cosLatitude).coerceAtMost(180.0)
+            fun normalizeLongitude(value: Double): Double {
+                var normalized = (value + 180.0) % 360.0
+                if (normalized < 0.0) normalized += 360.0
+                return normalized - 180.0
+            }
+            val minLon = if (longitudeRadius >= 180.0) -180.0 else normalizeLongitude(lon - longitudeRadius)
+            val maxLon = if (longitudeRadius >= 180.0) 180.0 else normalizeLongitude(lon + longitudeRadius)
+
+            val candidates = geoDao.findNearestCandidates(
+                lat = lat,
+                lon = lon,
+                minLat = minLat,
+                maxLat = maxLat,
+                minLon = minLon,
+                maxLon = maxLon,
+                longitudeScale = cosLatitude
+            )
+            if (candidates.isNotEmpty()) {
+                fun distanceKm(place: GeoPlaceEntity): Double {
+                    val earthRadiusKm = 6_371.0088
+                    val lat1 = Math.toRadians(lat)
+                    val lat2 = Math.toRadians(place.latitude)
+                    val deltaLat = Math.toRadians(place.latitude - lat)
+                    val deltaLon = Math.toRadians(place.longitude - lon)
+                    val sinLat = kotlin.math.sin(deltaLat / 2.0)
+                    val sinLon = kotlin.math.sin(deltaLon / 2.0)
+                    val a = (sinLat * sinLat +
+                        kotlin.math.cos(lat1) * kotlin.math.cos(lat2) * sinLon * sinLon)
+                        .coerceIn(0.0, 1.0)
+                    return earthRadiusKm * 2.0 * kotlin.math.atan2(
+                        kotlin.math.sqrt(a),
+                        kotlin.math.sqrt(1.0 - a)
+                    )
+                }
+                val nearest = candidates.minByOrNull(::distanceKm)
+                if (nearest != null && distanceKm(nearest) <= maximumAcceptedDistanceKm) {
+                    return nearest
+                }
+                // A result outside the acceptable radius is not a valid GPS city match. Expand
+                // the candidate box, and ultimately return null rather than inventing a city.
+            }
         }
-        return geoDao.topPlaces(1).firstOrNull()
+        return null
     }
 
     suspend fun geoPlaceCount(): Int = geoDao.countPlaces()

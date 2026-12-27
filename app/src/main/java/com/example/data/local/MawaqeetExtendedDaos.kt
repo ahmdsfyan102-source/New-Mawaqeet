@@ -51,19 +51,38 @@ interface GeoPlaceDao {
         """
         SELECT * FROM geonames_places
         WHERE latitude BETWEEN :minLat AND :maxLat
-          AND longitude BETWEEN :minLon AND :maxLon
-        ORDER BY ((latitude - :lat)*(latitude - :lat) + (longitude - :lon)*(longitude - :lon)) ASC
-        LIMIT 1
+          AND (
+            (:minLon <= :maxLon AND longitude BETWEEN :minLon AND :maxLon)
+            OR
+            (:minLon > :maxLon AND (longitude >= :minLon OR longitude <= :maxLon))
+          )
+        ORDER BY (
+            (latitude - :lat)*(latitude - :lat) +
+            (
+                CASE
+                    WHEN ABS(longitude - :lon) > 180 THEN 360 - ABS(longitude - :lon)
+                    ELSE ABS(longitude - :lon)
+                END
+            ) * :longitudeScale *
+            (
+                CASE
+                    WHEN ABS(longitude - :lon) > 180 THEN 360 - ABS(longitude - :lon)
+                    ELSE ABS(longitude - :lon)
+                END
+            ) * :longitudeScale
+        ) ASC
+        LIMIT 200
         """
     )
-    suspend fun findNearestInBox(
+    suspend fun findNearestCandidates(
         lat: Double,
         lon: Double,
         minLat: Double,
         maxLat: Double,
         minLon: Double,
-        maxLon: Double
-    ): GeoPlaceEntity?
+        maxLon: Double,
+        longitudeScale: Double
+    ): List<GeoPlaceEntity>
 
     @Query("SELECT * FROM geonames_places WHERE featureCode != 'PPLC' LIMIT 1")
     suspend fun sampleNonCapital(): GeoPlaceEntity?

@@ -9,6 +9,10 @@ import com.example.MawaqeetApp
 import com.example.data.local.*
 import com.example.platform.FloatingDhikrService
 import com.example.platform.MawaqeetPrayerWidget
+import com.example.platform.LocationTrackingManager
+import android.util.Log
+import com.example.domain.location.OfflineTimeZoneResolver
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
@@ -165,18 +169,82 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // GeoNames offline async search
+    // City queries wait for the shared importer; first-launch search must not race an empty table.
     suspend fun searchGeoPlaces(query: String, limit: Int = 50): List<GeoPlaceEntity> =
-        withContext(Dispatchers.IO) { extRepository.searchGeoPlaces(query, limit) }
+        withContext(Dispatchers.IO) {
+            repository.ensureInitialized()
+            GeoNamesImporter.ensureImported(app.applicationContext, app.container.database)
+            extRepository.searchGeoPlaces(query, limit)
+        }
 
     suspend fun findNearestGeoPlace(lat: Double, lon: Double): GeoPlaceEntity? =
-        withContext(Dispatchers.IO) { extRepository.findNearestGeoPlace(lat, lon) }
+        withContext(Dispatchers.IO) {
+            repository.ensureInitialized()
+            GeoNamesImporter.ensureImported(app.applicationContext, app.container.database)
+            extRepository.findNearestGeoPlace(lat, lon)
+        }
+
+    suspend fun resolveTimeZoneId(
+        latitude: Double,
+        longitude: Double,
+        fallbackTimeZoneId: String
+    ): String = withContext(Dispatchers.IO) {
+        val resolved = runCatching {
+            OfflineTimeZoneResolver.resolve(latitude, longitude)
+        }.getOrNull()
+        resolved ?: runCatching { ZoneId.of(fallbackTimeZoneId).id }.getOrDefault("UTC")
+    }
+
+    private var lastForegroundLocationRefreshMillis = 0L
 
     fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) {
         viewModelScope.launch {
+            val previousSettings = repository.getSettingsOnce()
             repository.updateSettings(transform)
+            val updatedSettings = repository.getSettingsOnce()
+            LocationTrackingManager.reconcile(app.applicationContext, updatedSettings)
+
+            val locationControlsChanged =
+                previousSettings.gpsEnabled != updatedSettings.gpsEnabled ||
+                previousSettings.autoCityUpdateEnabled != updatedSettings.autoCityUpdateEnabled ||
+                previousSettings.locationPinned != updatedSettings.locationPinned
+
+            if (locationControlsChanged &&
+                updatedSettings.gpsEnabled &&
+                updatedSettings.autoCityUpdateEnabled &&
+                !updatedSettings.locationPinned
+            ) {
+                refreshLocationIfNeeded(force = true)
+            }
             reschedulePrayers()
             MawaqeetPrayerWidget.requestRefresh(app)
+        }
+    }
+
+    /**
+     * Called when the app becomes visible. It refreshes location once, then relies on the OS-
+     * throttled background subscription for meaningful movement events.
+     */
+    fun refreshLocationIfNeeded(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastForegroundLocationRefreshMillis < 15L * 60L * 1_000L) return
+        lastForegroundLocationRefreshMillis = now
+
+        viewModelScope.launch {
+            try {
+                repository.ensureInitialized()
+                val current = repository.getSettingsOnce()
+                LocationTrackingManager.reconcile(app.applicationContext, current)
+                if (!current.gpsEnabled || !current.autoCityUpdateEnabled || current.locationPinned ||
+                    !LocationTrackingManager.hasForegroundPermission(app.applicationContext)
+                ) return@launch
+
+                // Wait for the full local dataset before matching the fresh coordinates.
+                GeoNamesImporter.ensureImported(app.applicationContext, app.container.database)
+                LocationTrackingManager.requestForegroundRefresh(app.applicationContext)
+            } catch (error: Exception) {
+                Log.w("MawaqeetLocation", "Foreground location refresh was skipped.", error)
+            }
         }
     }
 
@@ -190,6 +258,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun completeOnboarding() {
         viewModelScope.launch {
             repository.updateSettings { it.copy(onboardingCompleted = true, onboardingStep = 4) }
+            LocationTrackingManager.reconcile(app.applicationContext, repository.getSettingsOnce())
             reschedulePrayers()
             MawaqeetPrayerWidget.requestRefresh(app)
         }
