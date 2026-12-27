@@ -13,7 +13,7 @@
 - Scope: the full populated-place subset (`featureClass=P`) from `allCountries`; non-populated geographical features are excluded because this app searches for settlements. No minimum-population filter is applied.
 
 ## Timeshape and timezone boundary data
-- Artifact: `net.iakovlev:timeshape:2026f.30`.
+- Artifact: `net.iakovlev:timeshape:2026b.29`.
 - Purpose: offline lookup from geographic coordinates to IANA time-zone IDs.
 - Library code license: MIT.
 - Timezone boundary data is derived from OpenStreetMap through timezone-boundary-builder and is distributed under the Open Database License (ODbL).
