@@ -144,7 +144,7 @@ fun OnboardingScreen(
         }.maxByOrNull { it.time }
         if (cached != null) applyLocation(cached)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             fun requestProvider(index: Int) {
                 if (index >= providers.size) {
                     if (cached == null) {
