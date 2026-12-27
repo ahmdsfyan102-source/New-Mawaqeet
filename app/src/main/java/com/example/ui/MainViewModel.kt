@@ -197,10 +197,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) {
         viewModelScope.launch {
+            val previousSettings = repository.getSettingsOnce()
             repository.updateSettings(transform)
             val updatedSettings = repository.getSettingsOnce()
             LocationTrackingManager.reconcile(app.applicationContext, updatedSettings)
-            if (updatedSettings.gpsEnabled && updatedSettings.autoCityUpdateEnabled && !updatedSettings.locationPinned) {
+
+            val locationControlsChanged =
+                previousSettings.gpsEnabled != updatedSettings.gpsEnabled ||
+                previousSettings.autoCityUpdateEnabled != updatedSettings.autoCityUpdateEnabled ||
+                previousSettings.locationPinned != updatedSettings.locationPinned
+
+            if (locationControlsChanged &&
+                updatedSettings.gpsEnabled &&
+                updatedSettings.autoCityUpdateEnabled &&
+                !updatedSettings.locationPinned
+            ) {
                 refreshLocationIfNeeded(force = true)
             }
             reschedulePrayers()
