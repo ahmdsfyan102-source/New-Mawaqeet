@@ -1,16 +1,8 @@
 package com.example.ui.screens.onboarding
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
-import android.location.Location
-import android.location.LocationListener
-import android.location.LocationManager
-import android.os.Build
-import android.os.Bundle
-import android.os.Looper
-import android.os.Handler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -40,12 +32,12 @@ import com.example.data.local.AppSettingsEntity
 import com.example.data.local.GeoNamesStore
 import com.example.domain.prayer.CalculationMethod
 import com.example.domain.prayer.Madhhab
+import com.example.platform.LocationTrackingManager
 import com.example.ui.components.*
 import com.example.ui.theme.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Dedicated full-screen first-launch onboarding flow (NOT a popup or dialog).
@@ -95,37 +87,18 @@ fun OnboardingScreen(
         }
     }
 
-    @SuppressLint("MissingPermission")
     fun readGpsOnce() {
-        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-        if (locationManager == null) {
-            gpsStatusMsg = "خدمة الموقع غير متاحة على هذا الجهاز."
+        if (!LocationTrackingManager.hasForegroundPermission(context)) {
+            gpsStatusMsg = "إذن الموقع غير متاح. يمكنك اختيار مدينتك من البحث المحلي."
             return
         }
 
-        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-            .filter { provider -> runCatching { locationManager.isProviderEnabled(provider) }.getOrDefault(false) }
-        if (providers.isEmpty()) {
-            gpsStatusMsg = "فعّل خدمات الموقع في الجهاز ثم أعد المحاولة."
-            return
-        }
-
-        gpsStatusMsg = "جارٍ تحديد موقع موثوق؛ لن تُقبل الإحداثيات القديمة أو ضعيفة الدقة..."
-        val now = System.currentTimeMillis()
-        // Only a recent, measured GPS cache may be used as a fallback. Network cache can
-        // represent a coarse tower estimate and is deliberately never used as a fallback.
-        val cachedGps = runCatching {
-            locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-        }.getOrNull()?.takeIf {
-            com.example.platform.LocationFixPolicy.isTrustedForCitySelection(it, now)
-        }
-
-        fun applyLocation(location: Location?) {
-            if (location == null ||
-                !com.example.platform.LocationFixPolicy.isTrustedForCitySelection(location, System.currentTimeMillis())
-            ) {
-                gpsStatusMsg = "رفض التطبيق موقعاً غير موثوق. لم تتغير المدينة؛ حاول مجدداً في مكان مفتوح."
-                return
+        gpsStatusMsg = "جارٍ تحديد موقعك والتحقق من توافق GPS والشبكة..."
+        LocationTrackingManager.requestBestConsistentLocation(context) { location ->
+            if (location == null) {
+                gpsStatusMsg =
+                    "لم نعتمد أي موقع: لم تصل إشارة موثوقة أو كان هناك تعارض بين GPS والشبكة. لم تتغير المدينة؛ أعد المحاولة في مكان مفتوح."
+                return@requestBestConsistentLocation
             }
 
             scope.launch {
@@ -134,7 +107,8 @@ fun OnboardingScreen(
                     // new coordinates paired with the previous city's name or timezone.
                     val nearest = onFindNearestCity(location.latitude, location.longitude)
                     if (nearest == null) {
-                        gpsStatusMsg = "وصل موقع صالح، لكن لم نعثر على مدينة مأهولة قريبة. لم تتغير المدينة."
+                        gpsStatusMsg =
+                            "وصل موقع موثوق، لكن لم نجد سجل مكان مأهول مناسباً. لم تتغير المدينة."
                         return@launch
                     }
 
@@ -160,118 +134,15 @@ fun OnboardingScreen(
                             gpsEnabled = true
                         )
                     }
-                    gpsStatusMsg = "تم تحديد الموقع بدقة ${location.accuracy.toInt()} متر: ${nearest.displayLabel()} • $selectedZone"
+                    gpsStatusMsg =
+                        "تم تحديد الموقع بدقة ${location.accuracy.toInt()} متر " +
+                            "(المصدر: ${location.provider}، ${"%.5f".format(java.util.Locale.US, location.latitude)}, " +
+                            "${"%.5f".format(java.util.Locale.US, location.longitude)}): " +
+                            "${nearest.displayLabel()} • $selectedZone"
                 } catch (error: Exception) {
                     gpsStatusMsg = "تعذر استكمال تحديد المدينة: ${error.localizedMessage ?: "خطأ غير معروف"}"
                 }
             }
-        }
-
-        val completed = AtomicBoolean(false)
-        val handler = Handler(Looper.getMainLooper())
-        var providerIndex = 0
-
-        fun finishWithoutFreshFix() {
-            if (!completed.compareAndSet(false, true)) return
-            handler.removeCallbacksAndMessages(null)
-            if (cachedGps != null) {
-                applyLocation(cachedGps)
-            } else {
-                gpsStatusMsg = "لم يصل موقع GPS موثوق خلال المهلة. لم تتغير المدينة؛ تحقق من إذن الموقع وإشارة GPS ثم أعد المحاولة."
-            }
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            fun requestNextProvider() {
-                if (completed.get()) return
-                if (providerIndex >= providers.size) {
-                    finishWithoutFreshFix()
-                    return
-                }
-
-                val provider = providers[providerIndex++]
-                val providerCompleted = AtomicBoolean(false)
-                val timeout = Runnable {
-                    if (providerCompleted.compareAndSet(false, true)) requestNextProvider()
-                }
-                handler.postDelayed(timeout, 10_000L)
-
-                try {
-                    locationManager.getCurrentLocation(provider, null, context.mainExecutor) { location ->
-                        if (!providerCompleted.compareAndSet(false, true)) return@getCurrentLocation
-                        handler.removeCallbacks(timeout)
-                        val trusted = location != null &&
-                            com.example.platform.LocationFixPolicy.isTrustedForCitySelection(
-                                location, System.currentTimeMillis()
-                            )
-                        if (trusted && completed.compareAndSet(false, true)) {
-                            handler.removeCallbacksAndMessages(null)
-                            applyLocation(location)
-                        } else {
-                            requestNextProvider()
-                        }
-                    }
-                } catch (_: Exception) {
-                    if (providerCompleted.compareAndSet(false, true)) {
-                        handler.removeCallbacks(timeout)
-                        requestNextProvider()
-                    }
-                }
-            }
-            requestNextProvider()
-        } else {
-            val listeners = mutableListOf<LocationListener>()
-
-            fun requestNextProvider() {
-                if (completed.get()) return
-                if (providerIndex >= providers.size) {
-                    finishWithoutFreshFix()
-                    return
-                }
-
-                val provider = providers[providerIndex++]
-                val providerCompleted = AtomicBoolean(false)
-                lateinit var listener: LocationListener
-
-                fun finishProvider(location: Location?) {
-                    if (!providerCompleted.compareAndSet(false, true)) return
-                    runCatching { locationManager.removeUpdates(listener) }
-                    handler.removeCallbacksAndMessages(listener)
-
-                    val trusted = location != null &&
-                        com.example.platform.LocationFixPolicy.isTrustedForCitySelection(
-                            location, System.currentTimeMillis()
-                        )
-                    if (trusted && completed.compareAndSet(false, true)) {
-                        handler.removeCallbacksAndMessages(null)
-                        listeners.forEach { runCatching { locationManager.removeUpdates(it) } }
-                        applyLocation(location)
-                    } else {
-                        requestNextProvider()
-                    }
-                }
-
-                listener = object : LocationListener {
-                    override fun onLocationChanged(location: Location) = finishProvider(location)
-                    @Deprecated("Deprecated by Android")
-                    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
-                    override fun onProviderEnabled(provider: String) = Unit
-                    override fun onProviderDisabled(provider: String) = finishProvider(null)
-                }
-                listeners += listener
-
-                try {
-                    locationManager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
-                    handler.postAtTime(
-                        { finishProvider(null) },
-                        listener,
-                        android.os.SystemClock.uptimeMillis() + 10_000L
-                    )
-                } catch (_: Exception) {
-                    finishProvider(null)
-                }
-            }
-            requestNextProvider()
         }
     }
 
