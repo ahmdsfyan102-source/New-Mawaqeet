@@ -1,9 +1,13 @@
 package com.example.ui.screens.settings
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +30,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.local.*
 import com.example.domain.prayer.CalculationMethod
 import com.example.domain.prayer.Madhhab
@@ -380,6 +388,96 @@ private fun TimeAndGeoSubPage(
     onBack: () -> Unit
 ) {
     val tokens = LocalMawaqeetTokens.current
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var backgroundLocationGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_BACKGROUND_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var locationPermissionMessage by remember { mutableStateOf<String?>(null) }
+    var showBackgroundLocationDialog by remember { mutableStateOf(false) }
+    var pendingAutoEnableAfterForegroundGrant by remember { mutableStateOf(false) }
+    var waitingForBackgroundPermissionReturn by remember { mutableStateOf(false) }
+
+    val foregroundLocationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            locationPermissionMessage = null
+            onUpdateSettings {
+                it.copy(
+                    gpsEnabled = true,
+                    autoCityUpdateEnabled = it.autoCityUpdateEnabled ||
+                        (pendingAutoEnableAfterForegroundGrant && backgroundLocationGranted)
+                )
+            }
+            if (pendingAutoEnableAfterForegroundGrant && !backgroundLocationGranted) {
+                waitingForBackgroundPermissionReturn = true
+                showBackgroundLocationDialog = true
+            }
+        } else {
+            locationPermissionMessage = "لم يُمنح إذن الموقع؛ سيحتفظ التطبيق بآخر مدينة صالحة."
+        }
+        pendingAutoEnableAfterForegroundGrant = false
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.ACCESS_BACKGROUND_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED
+                backgroundLocationGranted = granted
+                if (granted && waitingForBackgroundPermissionReturn) {
+                    waitingForBackgroundPermissionReturn = false
+                    onUpdateSettings {
+                        it.copy(gpsEnabled = true, autoCityUpdateEnabled = true)
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    if (showBackgroundLocationDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showBackgroundLocationDialog = false
+                waitingForBackgroundPermissionReturn = false
+            },
+            title = { Text("السماح بتحديث الموقع في الخلفية") },
+            text = {
+                Text(
+                    "لرصد الانتقال بين المدن أثناء إغلاق التطبيق، افتح أذونات مواقيت واختر السماح بالموقع طوال الوقت. " +
+                        "يستخدم التطبيق تحديثات منخفضة التكرار، وقد يؤخر Android بعض التحديثات لتقليل استهلاك البطارية."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showBackgroundLocationDialog = false
+                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.parse("package:${context.packageName}")
+                    }
+                    context.startActivity(intent)
+                }) { Text("فتح إعدادات التطبيق") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showBackgroundLocationDialog = false
+                    waitingForBackgroundPermissionReturn = false
+                }) { Text("ليس الآن") }
+            }
+        )
+    }
+
     var cityQuery by remember { mutableStateOf("") }
     var cityResults by remember { mutableStateOf<List<GeoPlaceEntity>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
@@ -449,9 +547,109 @@ private fun TimeAndGeoSubPage(
                 Text("الموقع والمدينة (قاعدة GeoNames العالمية دون إنترنت)", style = MaterialTheme.typography.titleSmall)
                 Text("المدينة الحالية: ${settings.cityNameAr.ifBlank { settings.cityNameEn }.ifBlank { "غير محددة" }} • ${settings.timeZoneId}", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("تثبيت المدينة يدوياً", modifier = Modifier.weight(1f))
-                    Switch(checked = settings.locationPinned, onCheckedChange = { onUpdateSettings { s -> s.copy(locationPinned = it) } })
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("تثبيت المدينة يدوياً", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "عند التثبيت يظل GPS مفعلاً، لكن لا يستبدل المدينة المختارة حتى تلغي التثبيت.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.secondaryText
+                        )
+                    }
+                    Switch(
+                        checked = settings.locationPinned,
+                        onCheckedChange = { pinned ->
+                            onUpdateSettings { it.copy(locationPinned = pinned) }
+                        }
+                    )
                 }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("تحديد الموقع تلقائياً عبر GPS", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "يحدد موقعك عند طلب التحديث، ولا يرسل الإحداثيات إلى أي خادم.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.secondaryText
+                        )
+                    }
+                    Switch(
+                        checked = settings.gpsEnabled,
+                        onCheckedChange = { enabled ->
+                            if (!enabled) {
+                                onUpdateSettings { it.copy(gpsEnabled = false) }
+                            } else {
+                                val hasForegroundPermission =
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                                if (hasForegroundPermission) {
+                                    onUpdateSettings { it.copy(gpsEnabled = true) }
+                                } else {
+                                    foregroundLocationLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                                            Manifest.permission.ACCESS_FINE_LOCATION
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("تحديث المدينة والمواقيت تلقائياً عند الانتقال", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            when {
+                                settings.locationPinned -> "متوقف مؤقتاً لأن المدينة مثبتة يدوياً."
+                                !settings.gpsEnabled -> "فعّل GPS أولاً."
+                                !backgroundLocationGranted -> "يتطلب إذن الموقع طوال الوقت لمتابعة الانتقال في الخلفية."
+                                else -> "تحديث ذكي كلما رصد النظام انتقالاً جغرافياً مهماً، وعند فتح التطبيق."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.secondaryText
+                        )
+                    }
+                    Switch(
+                        checked = settings.autoCityUpdateEnabled,
+                        enabled = settings.gpsEnabled && !settings.locationPinned,
+                        onCheckedChange = { enabled ->
+                            if (!enabled) {
+                                onUpdateSettings { it.copy(autoCityUpdateEnabled = false) }
+                            } else {
+                                val hasForegroundPermission =
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                                when {
+                                    !hasForegroundPermission -> {
+                                        pendingAutoEnableAfterForegroundGrant = true
+                                        foregroundLocationLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                Manifest.permission.ACCESS_FINE_LOCATION
+                                            )
+                                        )
+                                    }
+                                    !backgroundLocationGranted -> {
+                                        waitingForBackgroundPermissionReturn = true
+                                        showBackgroundLocationDialog = true
+                                    }
+                                    else -> onUpdateSettings { it.copy(gpsEnabled = true, autoCityUpdateEnabled = true) }
+                                }
+                            }
+                        }
+                    )
+                }
+                if (locationPermissionMessage != null) {
+                    Text(
+                        locationPermissionMessage!!,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                Text(
+                    "ملاحظة: قد يقيّد Android تحديثات الخلفية حسب إصدار النظام وإعدادات البطارية؛ يحتفظ التطبيق بآخر موقع صالح عند تعذر التحديث.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.secondaryText
+                )
                 OutlinedTextField(
                     value = cityQuery,
                     onValueChange = { cityQuery = it },
