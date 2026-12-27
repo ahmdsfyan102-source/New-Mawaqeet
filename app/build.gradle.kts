@@ -98,6 +98,8 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 // is applied. This download runs on the developer's build machine, never on the user's phone.
 val geoNamesCacheDir = layout.projectDirectory.dir(".gradle/geonames")
 val geoNamesZipFile = geoNamesCacheDir.file("allCountries.zip")
+val geoNamesAdmin1File = geoNamesCacheDir.file("admin1CodesASCII.txt")
+val geoNamesAdmin2File = geoNamesCacheDir.file("admin2Codes.txt")
 val geoNamesGeneratedAssetsDir = geoNamesCacheDir.dir("generated-assets")
 val geoNamesPlacesAsset = geoNamesGeneratedAssetsDir.file("geonames_places.tsv.gz")
 val geoNamesExpectedCountAsset = geoNamesGeneratedAssetsDir.file("geonames_places.expected_count")
@@ -106,6 +108,7 @@ android.sourceSets.getByName("main").assets.srcDir(geoNamesGeneratedAssetsDir)
 
 val prepareGeoNamesDataset by tasks.registering {
   inputs.property("geoNamesSourceUrl", "https://download.geonames.org/export/dump/allCountries.zip")
+  inputs.property("geoNamesDatasetSchema", 2)
   inputs.property("refreshGeoNames", providers.gradleProperty("refreshGeoNames").orElse("false"))
   outputs.files(geoNamesPlacesAsset, geoNamesExpectedCountAsset)
 
@@ -153,11 +156,60 @@ val prepareGeoNamesDataset by tasks.registering {
       check(partialZip.renameTo(zipFile)) { "Could not finalize the downloaded GeoNames archive." }
     }
 
+    fun downloadSupportFile(url: String, target: File) {
+      if (!refreshRequested && target.exists() && target.length() > 1_000L) return
+      val partial = File(target.parentFile, target.name + ".part")
+      partial.delete()
+      val connection = URL(url).openConnection().apply {
+        connectTimeout = 30_000
+        readTimeout = 120_000
+        setRequestProperty("User-Agent", "MAWAQEET-Android-Build/1.0")
+      }
+      connection.getInputStream().use { input ->
+        BufferedInputStream(input, 128 * 1024).use { buffered ->
+          FileOutputStream(partial).use { output ->
+            buffered.copyTo(output, 128 * 1024)
+            output.fd.sync()
+          }
+        }
+      }
+      check(partial.length() > 1_000L) { "GeoNames support file download is incomplete: ${target.name}" }
+      if (target.exists()) target.delete()
+      check(partial.renameTo(target)) { "Could not finalize GeoNames support file: ${target.name}" }
+    }
+
+    // These small reference files turn admin codes from allCountries into readable region names.
+    downloadSupportFile(
+      "https://download.geonames.org/export/dump/admin1CodesASCII.txt",
+      geoNamesAdmin1File.asFile
+    )
+    downloadSupportFile(
+      "https://download.geonames.org/export/dump/admin2Codes.txt",
+      geoNamesAdmin2File.asFile
+    )
+
+    fun loadAdminNames(file: File): Map<String, String> {
+      val result = HashMap<String, String>()
+      BufferedReader(InputStreamReader(file.inputStream(), StandardCharsets.UTF_8)).use { reader ->
+        while (true) {
+          val line = reader.readLine() ?: break
+          val fields = line.split('\t', limit = 4)
+          if (fields.size >= 2 && fields[0].isNotBlank() && fields[1].isNotBlank()) {
+            result[fields[0]] = fields[1]
+          }
+        }
+      }
+      return result
+    }
+    val admin1Names = loadAdminNames(geoNamesAdmin1File.asFile)
+    val admin2Names = loadAdminNames(geoNamesAdmin2File.asFile)
+
     val partialOutput = File(outputFile.parentFile, "geonames_places.tsv.gz.part")
     partialOutput.delete()
     var exportedPlaces = 0L
     var scannedRows = 0L
     var foundSourceFile = false
+    var sourceRevision = 0L
 
     try {
       ZipInputStream(BufferedInputStream(zipFile.inputStream(), 1024 * 1024)).use { zip ->
@@ -168,6 +220,7 @@ val prepareGeoNamesDataset by tasks.registering {
         }
         check(entry != null) { "The downloaded ZIP does not contain allCountries.txt." }
         foundSourceFile = true
+        sourceRevision = entry.time.takeIf { it > 0L } ?: zipFile.lastModified()
 
         BufferedReader(InputStreamReader(zip, StandardCharsets.UTF_8), 1024 * 1024).use { reader ->
           GZIPOutputStream(FileOutputStream(partialOutput), 1024 * 1024).use { gzip ->
@@ -198,14 +251,22 @@ val prepareGeoNamesDataset by tasks.registering {
                 val countryNameAr = if (countryIso.isBlank()) "" else {
                   Locale("", countryIso).getDisplayCountry(Locale.forLanguageTag("ar"))
                 }
+                val admin1Code = fields[10]
+                val admin2Code = fields[11]
+                val admin1Name = if (admin1Code.isBlank()) "" else {
+                  admin1Names["$countryIso.$admin1Code"] ?: admin1Code
+                }
+                val admin2Name = if (admin2Code.isBlank()) "" else {
+                  admin2Names["$countryIso.$admin1Code.$admin2Code"] ?: admin2Code
+                }
                 val outputFields = listOf(
                   fields[0],                         // GeoNames ID
                   fields[1],                         // UTF-8 primary name
                   fields[2],                         // ASCII name
                   countryNameAr,                     // localized country name
                   countryIso,
-                  fields[10],                        // admin1 code
-                  fields[11],                        // admin2 code
+                  admin1Name,                        // readable first-level region
+                  admin2Name,                        // readable second-level region
                   fields[4],                         // latitude
                   fields[5],                         // longitude
                   fields[6],                         // feature class (P)
@@ -233,7 +294,7 @@ val prepareGeoNamesDataset by tasks.registering {
       }
       if (outputFile.exists()) outputFile.delete()
       check(partialOutput.renameTo(outputFile)) { "Could not finalize the generated GeoNames asset." }
-      geoNamesExpectedCountAsset.asFile.writeText(exportedPlaces.toString(), StandardCharsets.UTF_8)
+      geoNamesExpectedCountAsset.asFile.writeText("$exportedPlaces\\n$sourceRevision", StandardCharsets.UTF_8)
       logger.lifecycle("GeoNames ready: ${exportedPlaces} populated places; zero-population settlements were retained.")
     } catch (error: Exception) {
       partialOutput.delete()
