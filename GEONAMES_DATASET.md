@@ -13,11 +13,11 @@ The app does not download location data on the user's phone. The Android build p
 
 ## Build behavior
 
-The Gradle task `prepareGeoNamesDataset` downloads the official archive once and caches it under `.gradle/geonames/`. It streams the archive, filters only populated-place rows, and writes the compact app-specific TSV.GZ asset without unpacking the 1.4 GB text file to disk.
+The Gradle task `prepareGeoNamesDataset` downloads the official archive once and caches it under the repository-root `.gradle/geonames/` directory. It streams the archive, filters only populated-place rows, and writes the compact app-specific TSV.GZ asset without unpacking the 1.4 GB text file to disk.
 
 The first build on a new development machine therefore needs a working internet connection and several hundred megabytes of temporary disk space. The Android app itself does not need internet to search cities or calculate prayer times.
 
-To refresh the source data manually, delete `.gradle/geonames/generated-assets/geonames_places.tsv.gz` and `.gradle/geonames/allCountries.zip`, or build with:
+To refresh the source data manually, delete `.gradle/geonames/generated-assets/geonames_places.tsv.gz` and `.gradle/geonames/allCountries.zip` from the repository root, or build with:
 
 ```bash
 ./gradlew :app:prepareGeoNamesDataset -PrefreshGeoNames=true
