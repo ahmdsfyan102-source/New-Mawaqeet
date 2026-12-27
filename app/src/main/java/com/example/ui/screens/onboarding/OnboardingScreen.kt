@@ -10,6 +10,7 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import android.os.Handler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -40,6 +41,7 @@ import com.example.domain.prayer.Madhhab
 import com.example.ui.components.*
 import com.example.ui.theme.*
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Dedicated full-screen first-launch onboarding flow (NOT a popup or dialog).
@@ -142,7 +144,7 @@ fun OnboardingScreen(
         }.maxByOrNull { it.time }
         if (cached != null) applyLocation(cached)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             fun requestProvider(index: Int) {
                 if (index >= providers.size) {
                     if (cached == null) {
@@ -162,11 +164,26 @@ fun OnboardingScreen(
             requestProvider(0)
         } else {
             val listeners = mutableListOf<LocationListener>()
+            val completed = AtomicBoolean(false)
+            val handler = Handler(Looper.getMainLooper())
+            val timeout = Runnable {
+                if (completed.compareAndSet(false, true)) {
+                    listeners.forEach { runCatching { locationManager.removeUpdates(it) } }
+                    if (cached == null) {
+                        gpsStatusMsg = "لم يصل موقع حديث خلال المهلة. تحقق من خدمات الموقع ثم أعد المحاولة."
+                    }
+                }
+            }
+            var registeredCount = 0
+
             providers.forEach { provider ->
                 val listener = object : LocationListener {
                     override fun onLocationChanged(location: Location) {
-                        listeners.forEach { runCatching { locationManager.removeUpdates(it) } }
-                        applyLocation(location)
+                        if (completed.compareAndSet(false, true)) {
+                            handler.removeCallbacks(timeout)
+                            listeners.forEach { runCatching { locationManager.removeUpdates(it) } }
+                            applyLocation(location)
+                        }
                     }
                     @Deprecated("Deprecated by Android")
                     override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
@@ -174,12 +191,17 @@ fun OnboardingScreen(
                     override fun onProviderDisabled(provider: String) = Unit
                 }
                 listeners += listener
-                runCatching {
+                val requested = runCatching {
                     locationManager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
-                }
+                }.isSuccess
+                if (requested) registeredCount++
             }
-            if (cached == null && listeners.isEmpty()) {
+
+            if (registeredCount == 0) {
+                completed.set(true)
                 gpsStatusMsg = "تعذر طلب تحديث موقع من الجهاز."
+            } else {
+                handler.postDelayed(timeout, 25_000L)
             }
         }
     }
@@ -270,9 +292,13 @@ fun OnboardingScreen(
 
                             OutlinedButton(
                                 onClick = {
-                                    val hasPerm = ContextCompat.checkSelfPermission(
-                                        context, Manifest.permission.ACCESS_COARSE_LOCATION
-                                    ) == PackageManager.PERMISSION_GRANTED
+                                    val hasPerm =
+                                        ContextCompat.checkSelfPermission(
+                                            context, Manifest.permission.ACCESS_COARSE_LOCATION
+                                        ) == PackageManager.PERMISSION_GRANTED ||
+                                        ContextCompat.checkSelfPermission(
+                                            context, Manifest.permission.ACCESS_FINE_LOCATION
+                                        ) == PackageManager.PERMISSION_GRANTED
                                     if (hasPerm) readGpsOnce() else showLocationEdu = true
                                 },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("onboarding_gps_btn")
