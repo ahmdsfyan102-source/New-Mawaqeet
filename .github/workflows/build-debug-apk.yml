@@ -31,7 +31,7 @@ jobs:
         run: |
           set -euo pipefail
           yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager --channel=3 "platforms;android-37" "build-tools;37.0.0" || {
+          sdkmanager --channel=3 "platforms;android-37.0" "build-tools;37.0.0" || {
             echo "::error::Android API 37 packages are not available from the configured SDK repositories."
             sdkmanager --list --channel=3
             exit 1
