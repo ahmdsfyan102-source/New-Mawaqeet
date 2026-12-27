@@ -4,6 +4,8 @@ import android.app.Service
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
@@ -17,8 +19,11 @@ import android.view.WindowManager
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import androidx.core.content.res.ResourcesCompat
 import com.example.MawaqeetApp
 import com.example.R
+import com.example.data.local.AppSettingsEntity
+import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.*
 
 /**
@@ -65,7 +70,7 @@ class FloatingDhikrService : Service() {
                         "RANDOM" -> list.random()
                         else -> list[dhikrIndex++ % list.size]
                     }
-                    showOverlayText(item.text, s.overlayPosition, s.overlayDurationSeconds, s.overlayFontSizeStep, s.overlayAlpha, s.overlayLongTextMode, s.isDarkMode, s.overlaySoundEnabled, s.overlaySoundKey, s.overlaySoundVolume, s.overlayHapticEnabled)
+                    showOverlayText(text = item.text, settings = s)
                 }
                 delay((s.overlayIntervalMinutes.coerceAtLeast(1)) * 60_000L)
             }
@@ -73,38 +78,52 @@ class FloatingDhikrService : Service() {
         return START_STICKY
     }
 
-    private fun showOverlayText(
-        text: String,
-        position: String,
-        durationSeconds: Int,
-        fontSizeStep: Int,
-        alpha: Float,
-        longTextMode: String,
-        isDark: Boolean,
-        soundEnabled: Boolean,
-        soundKey: String,
-        soundVol: Float,
-        hapticEnabled: Boolean
-    ) {
+    private fun showOverlayText(text: String, settings: AppSettingsEntity) {
         removeActiveView()
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        val sizeSp = listOf(12f, 14f, 16f, 18.5f, 21f).getOrElse(fontSizeStep) { 16f }
-        val baseBg = if (isDark) Color.parseColor("#332823") else Color.parseColor("#FAF6F0")
-        val fgColor = if (isDark) Color.parseColor("#F4EDE4") else Color.parseColor("#3C1810")
-        val aInt = (alpha.coerceIn(0.35f, 1f) * 255).toInt()
-        val bgWithAlpha = Color.argb(aInt, Color.red(baseBg), Color.green(baseBg), Color.blue(baseBg))
-
+        val sizeSp = listOf(12f, 14f, 16f, 18.5f, 21f).getOrElse(settings.overlayFontSizeStep) { 16f }
+        val themeMode = ThemeMode.fromKey(settings.themeMode, settings.isDarkMode)
+        val isDark = when (themeMode) {
+            ThemeMode.LIGHT -> false
+            ThemeMode.DARK -> true
+            ThemeMode.SYSTEM -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+        }
+        val customBg = parseOverlayColor(settings.appBgMode, settings.appBgColorHex)
+        val baseBg = customBg ?: if (isDark) Color.parseColor("#332823") else Color.parseColor("#FAF6F0")
+        val isLightSurface = (0.2126 * Color.red(baseBg) + 0.7152 * Color.green(baseBg) +
+            0.0722 * Color.blue(baseBg)) / 255.0 >= 0.55
+        val fgColor = if (isLightSurface) Color.parseColor("#3C1810") else Color.parseColor("#F4EDE4")
+        val glassMode = settings.cardStyle == "GLASSMORPHISM"
+        val alpha = settings.overlayAlpha.coerceIn(0.35f, 1f) * if (glassMode) 0.84f else 1f
+        val bgWithAlpha = Color.argb(
+            (alpha * 255).toInt().coerceIn(0, 255),
+            Color.red(baseBg), Color.green(baseBg), Color.blue(baseBg)
+        )
         val bg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(18f)
+            cornerRadius = dp(settings.cornerRadiusDp.coerceIn(4f, 32f))
             setColor(bgWithAlpha)
-            setStroke(dp(1f).toInt(), Color.parseColor("#73C0903C"))
+            setStroke(
+                dp(if (glassMode) 1.5f else 1f).toInt(),
+                Color.argb(if (glassMode) 190 else 115, 0xC6, 0x91, 0x36)
+            )
         }
-
+        val fontRes = when (settings.fontKey) {
+            "CAIRO" -> R.font.cairo_regular
+            "TAJAWAL" -> R.font.tajawal_regular
+            "IBM_PLEX" -> R.font.ibm_plex_sans_arabic_regular
+            "ALMARAI" -> R.font.almarai_regular
+            "AMIRI" -> R.font.amiri_regular
+            else -> R.font.thmanyah_sans_regular
+        }
+        val selectedTypeface = runCatching { ResourcesCompat.getFont(this, fontRes) }
+            .getOrNull() ?: Typeface.DEFAULT
         val tv = TextView(this).apply {
             this.text = text
             setTextColor(fgColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+            typeface = selectedTypeface
             gravity = Gravity.CENTER
             setPadding(dp(20f).toInt(), dp(14f).toInt(), dp(20f).toInt(), dp(14f).toInt())
             setOnClickListener {
@@ -112,8 +131,7 @@ class FloatingDhikrService : Service() {
                 removeActiveView()
             }
         }
-
-        val container: View = if (longTextMode == "SCROLL") {
+        val container: View = if (settings.overlayLongTextMode == "SCROLL") {
             ScrollView(this).apply {
                 background = bg
                 addView(tv)
@@ -125,31 +143,40 @@ class FloatingDhikrService : Service() {
         } else {
             tv.apply { background = bg }
         }
-
         val params = WindowManager.LayoutParams(
             (resources.displayMetrics.widthPixels * 0.86f).toInt(),
-            if (longTextMode == "SCROLL") dp(88f).toInt() else WindowManager.LayoutParams.WRAP_CONTENT,
+            if (settings.overlayLongTextMode == "SCROLL") dp(88f).toInt() else WindowManager.LayoutParams.WRAP_CONTENT,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = (if (position == "BOTTOM") Gravity.BOTTOM else Gravity.TOP) or Gravity.CENTER_HORIZONTAL
+            gravity = (if (settings.overlayPosition == "BOTTOM") Gravity.BOTTOM else Gravity.TOP) or Gravity.CENTER_HORIZONTAL
             y = dp(40f).toInt()
         }
-
         runCatching {
             wm.addView(container, params)
             activeView = container
-            if (soundEnabled) {
-                player = AudioPreviewPlayer(this).also { it.playPreview(soundKey, soundVol) }
+            if (settings.overlaySoundEnabled) {
+                player = AudioPreviewPlayer(this).also {
+                    it.playPreview(settings.overlaySoundKey, settings.overlaySoundVolume)
+                }
             }
-            if (hapticEnabled) HapticsHelper.lightTap(this, true)
-
-            handler.postDelayed({
-                removeActiveView()
-            }, durationSeconds.coerceIn(10, 60) * 1000L)
+            if (settings.overlayHapticEnabled) HapticsHelper.lightTap(this, true)
+            handler.postDelayed({ removeActiveView() }, settings.overlayDurationSeconds.coerceIn(10, 60) * 1000L)
         }
+    }
+
+    private fun parseOverlayColor(mode: String, hex: String): Int? {
+        if (mode == "DEFAULT" || hex.isBlank()) return null
+        val value = hex.trim().removePrefix("#")
+        return runCatching {
+            when (value.length) {
+                6 -> Color.parseColor("#$value")
+                8 -> Color.parseColor("#$value")
+                else -> null
+            }
+        }.getOrNull()
     }
 
     private fun removeActiveView() {

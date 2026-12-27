@@ -10,4 +10,12 @@
         <item name="android:showWhenLocked">true</item>
         <item name="android:turnScreenOn">true</item>
     </style>
+
+    <!-- RemoteViews cannot inherit Compose typography; use the selected app font in widgets. -->
+    <style name="WidgetFont_Thmanyah"><item name="android:fontFamily">@font/thmanyah_sans_regular</item></style>
+    <style name="WidgetFont_Cairo"><item name="android:fontFamily">@font/cairo_regular</item></style>
+    <style name="WidgetFont_Tajawal"><item name="android:fontFamily">@font/tajawal_regular</item></style>
+    <style name="WidgetFont_IbmPlex"><item name="android:fontFamily">@font/ibm_plex_sans_arabic_regular</item></style>
+    <style name="WidgetFont_Almarai"><item name="android:fontFamily">@font/almarai_regular</item></style>
+    <style name="WidgetFont_Amiri"><item name="android:fontFamily">@font/amiri_regular</item></style>
 </resources>
