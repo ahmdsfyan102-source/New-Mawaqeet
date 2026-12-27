@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "build/debug-apk-*"
+      - "fix/geonames-*"
 
 permissions:
   contents: read
