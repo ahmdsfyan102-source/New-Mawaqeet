@@ -8,6 +8,7 @@ import com.example.data.local.MawaqeetExtendedRepository
 import com.example.data.local.MawaqeetRepository
 import com.example.domain.location.OfflineTimeZoneResolver
 import com.example.platform.ReminderScheduler
+import com.example.platform.LocationTrackingManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +36,7 @@ class MawaqeetApp : Application() {
             val s = container.repository.getSettingsOnce()
             container.extendedRepository.runDailyMaintenance(s.timeZoneId)
             container.reminderScheduler.ensureNotificationChannels()
+            LocationTrackingManager.reconcile(applicationContext, s)
         }
         // Initialize the offline timezone boundary index in the background only once.
         appScope.launch {
