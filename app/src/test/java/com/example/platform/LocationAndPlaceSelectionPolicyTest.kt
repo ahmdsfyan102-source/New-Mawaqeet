@@ -67,6 +67,17 @@ class LocationFixPolicyTest {
         val gps = fix("gps", 15f)
         assertSame(gps, LocationFixPolicy.selectConsistentFix(listOf(gps), 1_000_000L))
     }
+
+    @Test fun rejectsNetworkOnlyFixWhenGpsIsRequired() {
+        val network = fix("network", 30f)
+        assertTrue(
+            LocationFixPolicy.selectConsistentFix(
+                listOf(network),
+                1_000_000L,
+                requiredProvider = "gps"
+            ) == null
+        )
+    }
 }
 
 class GeoPlaceSelectionPolicyTest {
