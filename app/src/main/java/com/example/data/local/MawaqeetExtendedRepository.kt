@@ -113,7 +113,8 @@ class MawaqeetExtendedRepository(private val db: MawaqeetDatabase) {
         // Expand the search box only until a nearby populated place is found. Never return an
         // unrelated high-population city elsewhere in the world as a fake GPS match.
         val latitudeRadii = listOf(0.5, 1.0, 3.0, 10.0)
-        val cosLatitude = kotlin.math.abs(kotlin.math.cos(Math.toRadians(lat))).coerceAtLeast(0.01)
+        val cosLatitude = kotlin.math.abs(kotlin.math.cos(Math.toRadians(lat))).coerceAtLeast(0.000001)
+        val maximumAcceptedDistanceKm = 100.0
 
         for (radius in latitudeRadii) {
             val minLat = (lat - radius).coerceAtLeast(-90.0)
@@ -153,7 +154,12 @@ class MawaqeetExtendedRepository(private val db: MawaqeetDatabase) {
                         kotlin.math.sqrt(1.0 - a)
                     )
                 }
-                return candidates.minByOrNull(::distanceKm)
+                val nearest = candidates.minByOrNull(::distanceKm)
+                if (nearest != null && distanceKm(nearest) <= maximumAcceptedDistanceKm) {
+                    return nearest
+                }
+                // A result outside the acceptable radius is not a valid GPS city match. Expand
+                // the candidate box, and ultimately return null rather than inventing a city.
             }
         }
         return null
