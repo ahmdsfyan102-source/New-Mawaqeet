@@ -122,7 +122,7 @@ object LocationTrackingManager {
 
         fun deliver(location: Location?): Boolean {
             if (location == null ||
-                !LocationFixPolicy.isTrusted(location, System.currentTimeMillis())) return false
+                !LocationFixPolicy.isTrustedForCitySelection(location, System.currentTimeMillis())) return false
             if (!completed.compareAndSet(false, true)) return false
             mainHandler.removeCallbacksAndMessages(null)
             LocationUpdateProcessor.enqueue(context.applicationContext, location)
