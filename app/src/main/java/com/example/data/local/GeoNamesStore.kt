@@ -132,7 +132,7 @@ class GeoNamesStore(context: Context) {
             check(readMeta(candidate, "dataset_schema") == manifest.datasetSchema.toString())
             check(readMeta(candidate, "country_count") == "22")
             check(tableExists(candidate, "geonames_search_names"))
-            check(tableExists(candidate, "geonames_places_rtree"))
+            check(indexExists(candidate, "idx_geo_latitude_longitude"))
             check(indexExists(candidate, "idx_geo_search_normalized"))
             candidate.rawQuery(
                 "SELECT normalizedName FROM geonames_search_names WHERE normalizedName = ? LIMIT 1",
@@ -142,8 +142,6 @@ class GeoNamesStore(context: Context) {
                 "SELECT normalizedName FROM geonames_search_names WHERE normalizedName = ? LIMIT 1",
                 arrayOf(ArabicSearchNormalizer.normalize("القاهرة"))
             ).use { check(it.moveToFirst()) }
-            candidate.rawQuery("SELECT geoNameId FROM geonames_places_rtree LIMIT 1", null)
-                .use { check(it.moveToFirst()) }
             candidate
         } catch (error: Exception) {
             lastValidationFailure = error.message ?: error.javaClass.simpleName
@@ -234,12 +232,11 @@ class GeoNamesStore(context: Context) {
             """
                 SELECT $PLACE_COLUMNS
                 FROM geonames_places p
-                INNER JOIN geonames_places_rtree r ON r.geoNameId = p.geoNameId
-                WHERE r.maxLat >= ? AND r.minLat <= ?
+                WHERE p.latitude >= ? AND p.latitude <= ?
                   AND (
-                    (? <= ? AND r.maxLon >= ? AND r.minLon <= ?)
+                    (? <= ? AND p.longitude >= ? AND p.longitude <= ?)
                     OR
-                    (? > ? AND (r.maxLon >= ? OR r.minLon <= ?))
+                    (? > ? AND (p.longitude >= ? OR p.longitude <= ?))
                   )
                 ORDER BY (
                     (p.latitude - ?)*(p.latitude - ?) +
@@ -309,7 +306,7 @@ class GeoNamesStore(context: Context) {
         const val DB_NAME = "geonames_reference.db"
         private const val MIN_EXPECTED_ROWS = 10_000L
         private const val MIN_DATABASE_BYTES = 100_000L
-        private const val EXPECTED_DATASET_SCHEMA = 5L
+        private const val EXPECTED_DATASET_SCHEMA = 6L
         private const val DATABASE_SCHEMA_VERSION = 1
         private const val MAX_LIMIT = 200
         private const val PLACE_COLUMNS =
