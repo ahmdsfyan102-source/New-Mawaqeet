@@ -37,6 +37,18 @@ class LocationFixPolicyTest {
             time = 1_000_000L
         }
         assertFalse(LocationFixPolicy.isTrusted(location, 1_000_000L))
+        assertFalse(LocationFixPolicy.isTrustedForCitySelection(location, 1_000_000L))
+    }
+
+    @Test fun citySelectionRejectsCoarseButOtherwiseFreshFix() {
+        val coarse = fix("network", 300f)
+        assertTrue(LocationFixPolicy.isTrusted(coarse, 1_000_000L))
+        assertFalse(LocationFixPolicy.isTrustedForCitySelection(coarse, 1_000_000L))
+    }
+
+    @Test fun citySelectionAcceptsFreshFixWithinStrictAccuracyLimit() {
+        val precise = fix("gps", 45f)
+        assertTrue(LocationFixPolicy.isTrustedForCitySelection(precise, 1_000_000L))
     }
 }
 
