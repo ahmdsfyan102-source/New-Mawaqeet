@@ -158,8 +158,8 @@ class GeoNamesStore(context: Context) {
             check(readMeta(candidate, "dataset_revision") == manifest.revision)
             check(readMeta(candidate, "dataset_schema") == manifest.datasetSchema.toString())
 
-            candidate.rawQuery("SELECT geoNameId FROM geonames_places LIMIT 1", null).use {
-                check(it.moveToFirst())
+            candidate.rawQuery("SELECT COUNT(*) FROM geonames_places", null).use { cursor ->
+                check(cursor.moveToFirst() && cursor.getLong(0) == manifest.rowCount)
             }
             candidate
         } catch (_: Exception) {
