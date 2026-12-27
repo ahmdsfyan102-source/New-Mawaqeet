@@ -1,0 +1,64 @@
+package com.example.platform
+
+import android.location.Location
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LocationFixPolicyTest {
+    private fun fix(provider: String, accuracy: Float, ageMs: Long = 0L, now: Long = 1_000_000L): Location =
+        Location(provider).apply {
+            latitude = 31.0
+            longitude = 31.0
+            this.accuracy = accuracy
+            time = now - ageMs
+        }
+
+    @Test fun acceptsFreshAccurateFix() {
+        assertTrue(LocationFixPolicy.isTrusted(fix("gps", 12f), 1_000_000L))
+    }
+
+    @Test fun rejectsOldFix() {
+        assertFalse(LocationFixPolicy.isTrusted(fix("network", 30f, 180_000L), 1_000_000L))
+    }
+
+    @Test fun rejectsPoorAccuracyFix() {
+        assertFalse(LocationFixPolicy.isTrusted(fix("network", 900f), 1_000_000L))
+    }
+
+    @Test fun rejectsFixWithoutAccuracy() {
+        val location = Location("network").apply {
+            latitude = 31.0
+            longitude = 31.0
+            time = 1_000_000L
+        }
+        assertFalse(LocationFixPolicy.isTrusted(location, 1_000_000L))
+    }
+}
+
+class GeoPlaceSelectionPolicyTest {
+    private data class Place(val name: String, val distance: Double, val code: String, val population: Long)
+
+    private fun choose(vararg places: Place): Place? = GeoPlaceSelectionPolicy.choose(
+        places.toList(), { it.distance }, { it.code }, { it.population }
+    )
+
+    @Test fun prefersNearbyAdministrativeCentreOverHamlet() {
+        val hamlet = Place("hamlet", 0.4, "PPL", 120)
+        val town = Place("town", 1.1, "PPLA2", 18_000)
+        assertSame(town, choose(hamlet, town))
+    }
+
+    @Test fun doesNotForceAdministrativeCentreWhenTooFar() {
+        val village = Place("village", 0.4, "PPL", 800)
+        val town = Place("town", 3.0, "PPLA2", 18_000)
+        assertSame(village, choose(village, town))
+    }
+
+    @Test fun keepsNearestPlaceWhenNoAdministrativeCentreExists() {
+        val farther = Place("farther", 2.2, "PPL", 20_000)
+        val nearest = Place("nearest", 0.7, "PPL", 200)
+        assertSame(nearest, choose(farther, nearest))
+    }
+}
