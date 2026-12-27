@@ -27,7 +27,7 @@ object LocationUpdateProcessor {
     suspend fun process(context: Context, location: Location) {
         val lat = location.latitude
         val lon = location.longitude
-        if (!LocationFixPolicy.isTrusted(location, System.currentTimeMillis())) {
+        if (!LocationFixPolicy.isTrustedForCitySelection(location, System.currentTimeMillis())) {
             val ageMs = System.currentTimeMillis() - location.time
             val accuracy = if (location.hasAccuracy()) location.accuracy else Float.NaN
             Log.i(TAG, "Ignoring untrusted location fix: provider=${location.provider}, accuracyMeters=$accuracy, ageMs=$ageMs.")
