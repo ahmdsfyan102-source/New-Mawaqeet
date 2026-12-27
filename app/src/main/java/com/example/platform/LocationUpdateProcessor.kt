@@ -27,7 +27,12 @@ object LocationUpdateProcessor {
     suspend fun process(context: Context, location: Location) {
         val lat = location.latitude
         val lon = location.longitude
-        if (!lat.isFinite() || lat !in -90.0..90.0 || !lon.isFinite()) return
+        if (!LocationFixPolicy.isTrusted(location, System.currentTimeMillis())) {
+            val ageMs = System.currentTimeMillis() - location.time
+            val accuracy = if (location.hasAccuracy()) location.accuracy else Float.NaN
+            Log.i(TAG, "Ignoring untrusted location fix: provider=${location.provider}, accuracyMeters=$accuracy, ageMs=$ageMs.")
+            return
+        }
 
         val app = context.applicationContext as? MawaqeetApp ?: return
         val repo = app.container.repository
