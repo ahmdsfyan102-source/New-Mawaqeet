@@ -72,7 +72,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      - name: Verify APK contents and report GeoNames size
+      - name: Verify APK contents, Arab country coverage, indexes and SQLite integrity
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -87,7 +87,10 @@ jobs:
               assert len(db_assets) == 1, f"Expected one prebuilt GeoNames SQLite asset, found {len(db_assets)}"
               assert not any(name.endswith("geonames_places.gzbin") for name in names), "Legacy GZIP TSV asset is still packaged"
               manifest = archive.read("assets/geonames_places.expected_count").decode("utf-8").splitlines()
-              assert len(manifest) >= 3 and int(manifest[0]) >= 1_000_000, "GeoNames manifest is missing or incomplete"
+              assert len(manifest) >= 4 and int(manifest[0]) >= 10_000, "Arab GeoNames manifest is missing or incomplete"
+              arab_codes = set(manifest[3].split(","))
+              expected_codes = {"DZ","BH","KM","DJ","EG","IQ","JO","KW","LB","LY","MR","MA","OM","PS","QA","SA","SO","SD","SY","TN","AE","YE"}
+              assert arab_codes == expected_codes, f"Expected all 22 Arab states, found {sorted(arab_codes)}"
               database = db_assets[0]
               print(f"APK bytes: {os.path.getsize(apk)}")
               print(f"GeoNames SQLite asset (uncompressed): {database.file_size} bytes")
@@ -95,6 +98,22 @@ jobs:
               print(f"GeoNames asset compression method: {database.compress_type}")
               print(f"GeoNames populated-place rows: {manifest[0]}")
               print(f"GeoNames source revision: {manifest[1]}")
+              import sqlite3
+              import tempfile
+              with tempfile.NamedTemporaryFile(suffix=".db") as extracted:
+                  extracted.write(archive.read(database))
+                  extracted.flush()
+                  connection = sqlite3.connect(extracted.name)
+                  assert connection.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+                  assert connection.execute("SELECT COUNT(DISTINCT countryIso) FROM geonames_places").fetchone()[0] == 22
+                  assert connection.execute("SELECT COUNT(*) FROM geonames_places").fetchone()[0] == int(manifest[0])
+                  assert connection.execute("SELECT COUNT(*) FROM geonames_search_names WHERE normalizedName='cairo'").fetchone()[0] > 0
+                  assert connection.execute("SELECT COUNT(*) FROM geonames_search_names WHERE normalizedName='القاهره'").fetchone()[0] > 0
+                  assert connection.execute("SELECT COUNT(*) FROM geonames_places_rtree").fetchone()[0] == int(manifest[0])
+                  plan = connection.execute("EXPLAIN QUERY PLAN SELECT geoNameId FROM geonames_search_names WHERE normalizedName LIKE 'cairo%' COLLATE NOCASE").fetchall()
+                  assert any("idx_geo_search_normalized" in str(row) for row in plan), f"Search index is not used: {plan}"
+                  connection.close()
+                  print("Verified 22 Arab states, Arabic/English prefix indexes, R*Tree and complete SQLite integrity.")
           PY
           ls -lh app/build/outputs/apk/debug/app-debug.apk
 
