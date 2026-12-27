@@ -31,9 +31,14 @@ internal object LocationFixPolicy {
      * If GPS and network disagree materially, neither is safe to use for renaming
      * the city. A single available trusted provider remains usable.
      */
-    fun selectConsistentFix(locations: List<Location>, nowMillis: Long): Location? {
+    fun selectConsistentFix(
+        locations: List<Location>,
+        nowMillis: Long,
+        requiredProvider: String? = null
+    ): Location? {
         val trusted = locations.filter { isTrustedForCitySelection(it, nowMillis) }
         if (trusted.isEmpty()) return null
+        if (requiredProvider != null && trusted.none { it.provider == requiredProvider }) return null
 
         for (i in trusted.indices) {
             for (j in i + 1 until trusted.size) {
