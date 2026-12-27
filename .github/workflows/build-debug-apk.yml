@@ -61,8 +61,39 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
+      - name: Set up Gradle dependency cache
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Run unit tests and build debug APK
-        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug
+        shell: bash
+        run: |
+          set -euo pipefail
+          max_attempts=4
+          for attempt in $(seq 1 "$max_attempts"); do
+            log_file="$(mktemp)"
+            echo "Gradle build attempt $attempt/$max_attempts"
+            set +e
+            ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug 2>&1 | tee "$log_file"
+            status=${PIPESTATUS[0]}
+            set -e
+
+            if [ "$status" -eq 0 ]; then
+              rm -f "$log_file"
+              exit 0
+            fi
+
+            if grep -Eqi 'status code 429|HTTP 429|Too Many Requests' "$log_file" && [ "$attempt" -lt "$max_attempts" ]; then
+              delay=$((attempt * 30))
+              echo "::warning::Maven Central rate-limited this build (HTTP 429). Retrying after ${delay}s; tests remain enabled."
+              rm -f "$log_file"
+              sleep "$delay"
+              continue
+            fi
+
+            echo "::error::Gradle failed for a reason other than a retryable Maven Central HTTP 429, or retry limit was reached."
+            rm -f "$log_file"
+            exit "$status"
+          done
 
       - name: Upload test diagnostics on failure
         if: failure()
