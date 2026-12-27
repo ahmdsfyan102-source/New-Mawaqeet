@@ -20,6 +20,8 @@ class GeoNamesStore(context: Context) {
     @Volatile private var database: SQLiteDatabase? = null
     @Volatile private var openedRevision: String? = null
 
+    @Volatile private var lastValidationFailure: String = "لم يبدأ التحقق بعد."
+
     private data class DatasetManifest(
         val rowCount: Long,
         val sourceRevision: String,
@@ -65,7 +67,7 @@ class GeoNamesStore(context: Context) {
                     }
                 }
                 val stagedDatabase = openValidated(staged, manifest)
-                    ?: throw IllegalStateException("ملف GeoNames الإقليمي المرفق غير مكتمل أو غير مطابق.")
+                    ?: throw IllegalStateException("تعذر قبول ملف GeoNames الإقليمي المرفق. السبب المحدد: $lastValidationFailure (الحجم: ${staged.length()} بايت).")
                 stagedDatabase.close()
 
                 val previous = File(target.parentFile, "$DB_NAME.previous")
@@ -143,7 +145,8 @@ class GeoNamesStore(context: Context) {
             candidate.rawQuery("SELECT geoNameId FROM geonames_places_rtree LIMIT 1", null)
                 .use { check(it.moveToFirst()) }
             candidate
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            lastValidationFailure = error.message ?: error.javaClass.simpleName
             candidate?.close()
             null
         }
