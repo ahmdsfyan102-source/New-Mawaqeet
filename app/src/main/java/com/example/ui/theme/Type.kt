@@ -146,7 +146,7 @@ enum class AppFontOption(
     );
 
     companion object {
-        fun fromKey(key: String): AppFontOption = entries.firstOrNull { it.key == key } ?: CAIRO
+        fun fromKey(key: String): AppFontOption = entries.firstOrNull { it.key == key } ?: THMANYAH
     }
 }
 

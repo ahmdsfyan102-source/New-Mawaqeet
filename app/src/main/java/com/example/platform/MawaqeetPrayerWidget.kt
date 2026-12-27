@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
+import android.content.res.Configuration
 import android.content.Context
 import android.content.Intent
 import android.graphics.*
@@ -20,6 +21,7 @@ import com.example.domain.prayer.PrayerKey
 import com.example.ui.theme.ContrastUtils
 import com.example.ui.theme.MutedGoldTextDay
 import com.example.ui.theme.NightGoldText
+import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.accentColorByKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -68,19 +70,27 @@ object MawaqeetWidgetRenderer {
             val remainingMs = (sched.nextPrayer.adjustedEpochMillis - now).coerceAtLeast(1_000L)
             val chronoBase = SystemClock.elapsedRealtime() + remainingMs
 
-            val isDark = settings.isDarkMode
+            val isDark = when (ThemeMode.fromKey(settings.themeMode, settings.isDarkMode)) {
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+                ThemeMode.SYSTEM -> (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                    Configuration.UI_MODE_NIGHT_YES
+            }
             val accentCompose = if (settings.widgetAccentKey == "IDENTITY") {
                 if (isDark) NightGoldText else MutedGoldTextDay
             } else {
                 accentColorByKey(settings.widgetAccentKey).resolve(isDark)
             }
-            val surfaceCompose = if (isDark) androidx.compose.ui.graphics.Color(0xFF28201B)
-            else androidx.compose.ui.graphics.Color(0xFFEEE7DC)
+            val bgBaseRgb = parseWidgetBackground(settings.appBgMode, settings.appBgColorHex)
+                ?: if (isDark) Color.rgb(0x28, 0x20, 0x1B) else Color.rgb(0xEE, 0xE7, 0xDC)
+            val surfaceCompose = androidx.compose.ui.graphics.Color(bgBaseRgb)
             val readableAccent = ContrastUtils.ensureReadableText(accentCompose, surfaceCompose, isDark, 4.5).toArgb()
-            val primaryTxt = if (isDark) Color.parseColor("#F4EDE4") else Color.parseColor("#3C1810")
-            val bgAlpha = (settings.widgetTransparency.coerceIn(0.50f, 1.0f) * 255).toInt()
-            val bgBaseRgb = if (isDark) Color.rgb(0x28, 0x20, 0x1B) else Color.rgb(0xEE, 0xE7, 0xDC)
-            val borderRgb = if (isDark) Color.argb(140, 0xC6, 0x91, 0x36) else Color.argb(110, 0xC6, 0x91, 0x36)
+            val primaryTxt = if (isLightSurface(bgBaseRgb)) Color.parseColor("#3C1810") else Color.parseColor("#F4EDE4")
+            val glassMode = settings.cardStyle == "GLASSMORPHISM"
+            val transparency = settings.widgetTransparency.coerceIn(0.50f, 1.0f) * if (glassMode) 0.84f else 1f
+            val bgAlpha = (transparency.coerceIn(0.40f, 1.0f) * 255).toInt()
+            val borderRgb = if (isDark) Color.argb(if (glassMode) 190 else 140, 0xC6, 0x91, 0x36)
+                else Color.argb(if (glassMode) 155 else 110, 0xC6, 0x91, 0x36)
             val roundedBg = drawRoundedBackground(
                 width = 480,
                 height = 220,
@@ -122,6 +132,9 @@ object MawaqeetWidgetRenderer {
                 val views = when (style) {
                     Style.MINIMAL -> RemoteViews(context.packageName, R.layout.widget_prayer_minimal).apply {
                         setImageViewBitmap(R.id.widget_bg_image, roundedBg)
+                        applyWidgetFont(this, settings.fontKey, intArrayOf(
+                            R.id.widget_next_prayer_label, R.id.widget_next_prayer_time, R.id.widget_chronometer
+                        ))
                         setTextViewText(R.id.widget_next_prayer_label, "القادمة: ${sched.nextPrayer.key.labelAr}")
                         setTextColor(R.id.widget_next_prayer_label, readableAccent)
                         setTextViewText(R.id.widget_next_prayer_time, nextTime)
@@ -139,6 +152,12 @@ object MawaqeetWidgetRenderer {
                         }
                         RemoteViews(context.packageName, R.layout.widget_prayer_schedule).apply {
                             setImageViewBitmap(R.id.widget_bg_image, roundedBg)
+                            applyWidgetFont(this, settings.fontKey, intArrayOf(
+                                R.id.widget_schedule_header, R.id.widget_hijri_date, R.id.widget_chronometer,
+                                R.id.widget_slot_fajr, R.id.widget_slot_dhuhr, R.id.widget_slot_asr,
+                                R.id.widget_slot_maghrib, R.id.widget_slot_isha,
+                                R.id.widget_calendar_btn, R.id.widget_refresh_btn
+                            ))
                             setTextViewText(R.id.widget_schedule_header, "مواقيت ${settings.cityNameAr.ifBlank { "اليوم" }}")
                             setTextColor(R.id.widget_schedule_header, primaryTxt)
                             setTextViewText(R.id.widget_hijri_date, "${hijri.day} ${hijri.monthNameAr} ${hijri.year} هـ")
@@ -168,6 +187,10 @@ object MawaqeetWidgetRenderer {
                         val ringBitmap = drawProgressRing(progress, isDark, readableAccent, primaryTxt)
                         RemoteViews(context.packageName, R.layout.widget_prayer).apply {
                             setImageViewBitmap(R.id.widget_bg_image, roundedBg)
+                            applyWidgetFont(this, settings.fontKey, intArrayOf(
+                                R.id.widget_current_time, R.id.widget_next_prayer_label,
+                                R.id.widget_next_prayer_time, R.id.widget_chronometer, R.id.widget_refresh_btn
+                            ))
                             setTextViewText(R.id.widget_current_time, "$nowTime • ${hijri.day} ${hijri.monthNameAr}")
                             setTextColor(R.id.widget_current_time, primaryTxt)
                             setTextViewText(R.id.widget_next_prayer_label, "القادمة: ${sched.nextPrayer.key.labelAr}")
@@ -186,6 +209,36 @@ object MawaqeetWidgetRenderer {
                 mgr.updateAppWidget(widgetId, views)
             }
         }
+    }
+
+    private fun parseWidgetBackground(mode: String, hex: String): Int? {
+        if (mode == "DEFAULT" || hex.isBlank()) return null
+        val normalized = hex.trim().removePrefix("#")
+        return runCatching {
+            when (normalized.length) {
+                6 -> Color.parseColor("#$normalized")
+                8 -> Color.parseColor("#$normalized")
+                else -> null
+            }
+        }.getOrNull()
+    }
+
+    private fun isLightSurface(color: Int): Boolean {
+        val luminance = (0.2126 * Color.red(color) + 0.7152 * Color.green(color) +
+            0.0722 * Color.blue(color)) / 255.0
+        return luminance >= 0.55
+    }
+
+    private fun applyWidgetFont(views: RemoteViews, fontKey: String, viewIds: IntArray) {
+        val appearance = when (fontKey) {
+            "CAIRO" -> R.style.WidgetFont_Cairo
+            "TAJAWAL" -> R.style.WidgetFont_Tajawal
+            "IBM_PLEX" -> R.style.WidgetFont_IbmPlex
+            "ALMARAI" -> R.style.WidgetFont_Almarai
+            "AMIRI" -> R.style.WidgetFont_Amiri
+            else -> R.style.WidgetFont_Thmanyah
+        }
+        viewIds.forEach { viewId -> views.setInt(viewId, "setTextAppearance", appearance) }
     }
 
     private fun drawRoundedBackground(

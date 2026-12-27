@@ -329,6 +329,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.updateSettings { it.copy(fontKey = fontKey) }
             _optimisticSettings.value = null
+            MawaqeetPrayerWidget.requestRefresh(app)
         }
     }
 
