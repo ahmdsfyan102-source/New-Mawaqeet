@@ -8,6 +8,7 @@ internal object LocationFixPolicy {
     const val MAX_FUTURE_SKEW_MS = 10_000L
     const val MAX_ACCURACY_METERS = 500f
     const val MAX_CITY_ACCURACY_METERS = 250f
+    const val MAX_PROVIDER_DISAGREEMENT_METERS = 1_500.0
 
     fun isTrusted(location: Location, nowMillis: Long): Boolean {
         if (!location.latitude.isFinite() || location.latitude !in -90.0..90.0) return false
@@ -24,6 +25,49 @@ internal object LocationFixPolicy {
         isTrusted(location, nowMillis) &&
             location.hasAccuracy() &&
             location.accuracy <= MAX_CITY_ACCURACY_METERS
+
+    /**
+     * Compares independent provider fixes before using them for city selection.
+     * If GPS and network disagree materially, neither is safe to use for renaming
+     * the city. A single available trusted provider remains usable.
+     */
+    fun selectConsistentFix(locations: List<Location>, nowMillis: Long): Location? {
+        val trusted = locations.filter { isTrustedForCitySelection(it, nowMillis) }
+        if (trusted.isEmpty()) return null
+
+        for (i in trusted.indices) {
+            for (j in i + 1 until trusted.size) {
+                val separation = distanceMeters(trusted[i], trusted[j])
+                val uncertaintyAllowance =
+                    (trusted[i].accuracy + trusted[j].accuracy).toDouble() * 2.0
+                val allowedSeparation = maxOf(
+                    MAX_PROVIDER_DISAGREEMENT_METERS,
+                    uncertaintyAllowance
+                )
+                if (separation > allowedSeparation) return null
+            }
+        }
+
+        return trusted.minWithOrNull(
+            compareBy<Location> { it.accuracy }
+                .thenByDescending { it.time }
+        )
+    }
+
+    private fun distanceMeters(first: Location, second: Location): Double {
+        val earthRadiusMeters = 6_371_008.8
+        val lat1 = Math.toRadians(first.latitude)
+        val lat2 = Math.toRadians(second.latitude)
+        val deltaLat = Math.toRadians(second.latitude - first.latitude)
+        val deltaLon = Math.toRadians(second.longitude - first.longitude)
+        val sinLat = kotlin.math.sin(deltaLat / 2.0)
+        val sinLon = kotlin.math.sin(deltaLon / 2.0)
+        val a = (sinLat * sinLat +
+            kotlin.math.cos(lat1) * kotlin.math.cos(lat2) * sinLon * sinLon)
+            .coerceIn(0.0, 1.0)
+        return earthRadiusMeters * 2.0 *
+            kotlin.math.atan2(kotlin.math.sqrt(a), kotlin.math.sqrt(1.0 - a))
+    }
 }
 
 /**
