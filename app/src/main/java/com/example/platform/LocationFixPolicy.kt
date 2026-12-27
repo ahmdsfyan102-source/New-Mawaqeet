@@ -89,7 +89,7 @@ internal object GeoPlaceSelectionPolicy {
     ): T? {
         val valid = candidates.mapNotNull { place ->
             val distance = distanceKm(place)
-            if (distance.isFinite() && distance >= 0.0 && distance <= 100.0) place to distance else null
+            if (distance.isFinite() && distance >= 0.0 && distance <= MAX_AUTOMATIC_CITY_DISTANCE_KM) place to distance else null
         }
         if (valid.isEmpty()) return null
         val nearestDistance = valid.minOf { it.second }
