@@ -550,7 +550,7 @@ private fun TimeAndGeoSubPage(
         // Current city & GeoNames offline search
         item {
             MawaqeetCard {
-                Text("الموقع والمدينة (قاعدة GeoNames العالمية دون إنترنت)", style = MaterialTheme.typography.titleSmall)
+                Text("الموقع والمدينة (قاعدة الأماكن المأهولة في الدول العربية دون إنترنت)", style = MaterialTheme.typography.titleSmall)
                 Text("المدينة الحالية: ${settings.cityNameAr.ifBlank { settings.cityNameEn }.ifBlank { "غير محددة" }} • ${settings.timeZoneId}", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -659,7 +659,7 @@ private fun TimeAndGeoSubPage(
                 OutlinedTextField(
                     value = cityQuery,
                     onValueChange = { cityQuery = it },
-                    label = { Text("ابحث عن مدينة في العالم (عربي أو إنجليزي)") },
+                    label = { Text("ابحث عن مدينة في العالم العربي (عربي أو إنجليزي)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
                 )

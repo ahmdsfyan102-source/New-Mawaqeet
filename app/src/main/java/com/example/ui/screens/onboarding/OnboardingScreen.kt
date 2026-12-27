@@ -118,13 +118,13 @@ fun OnboardingScreen(
             scope.launch {
                 try {
                     // Save the device fix immediately; the city database is only needed for labels.
-                    val selectedZone = if (settings.manualTimeZoneEnabled) settings.timeZoneId
+                    val provisionalZone = if (settings.manualTimeZoneEnabled) settings.timeZoneId
                         else onResolveTimeZone(location.latitude, location.longitude, settings.timeZoneId)
                     onUpdateSettings {
                         it.copy(
                             latitude = location.latitude,
                             longitude = location.longitude,
-                            timeZoneId = selectedZone,
+                            timeZoneId = provisionalZone,
                             locationSelected = true,
                             locationPinned = false,
                             gpsEnabled = true
@@ -137,6 +137,10 @@ fun OnboardingScreen(
                         gpsStatusMsg = "تم حفظ الإحداثيات، لكن لم نعثر على مدينة مأهولة ضمن النطاق القريب."
                         return@launch
                     }
+                    // If polygon lookup cannot resolve a zone, use the matched city's own
+                    // GeoNames timezone rather than retaining an unrelated previous city zone.
+                    val selectedZone = if (settings.manualTimeZoneEnabled) settings.timeZoneId
+                        else onResolveTimeZone(location.latitude, location.longitude, nearest.timeZoneId)
                     onUpdateSettings {
                         it.copy(
                             cityNameAr = nearest.arabicName.ifBlank { nearest.name },
