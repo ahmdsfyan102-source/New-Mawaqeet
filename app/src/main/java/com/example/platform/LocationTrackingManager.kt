@@ -107,9 +107,11 @@ object LocationTrackingManager {
     fun requestForegroundRefresh(context: Context) {
         if (!hasForegroundPermission(context)) return
         val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
+        // Request the higher-precision provider first. A bad GPS fix is rejected and
+        // falls through to network rather than being accepted simply because it arrived first.
         val providers = listOf(
-            LocationManager.NETWORK_PROVIDER,
-            LocationManager.GPS_PROVIDER
+            LocationManager.GPS_PROVIDER,
+            LocationManager.NETWORK_PROVIDER
         ).filter { provider ->
             runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
         }
@@ -118,11 +120,13 @@ object LocationTrackingManager {
         val completed = AtomicBoolean(false)
         val mainHandler = Handler(Looper.getMainLooper())
 
-        fun deliver(location: Location?) {
-            if (location != null && completed.compareAndSet(false, true)) {
-                mainHandler.removeCallbacksAndMessages(null)
-                LocationUpdateProcessor.enqueue(context.applicationContext, location)
-            }
+        fun deliver(location: Location?): Boolean {
+            if (location == null ||
+                !LocationFixPolicy.isTrusted(location, System.currentTimeMillis())) return false
+            if (!completed.compareAndSet(false, true)) return false
+            mainHandler.removeCallbacksAndMessages(null)
+            LocationUpdateProcessor.enqueue(context.applicationContext, location)
+            return true
         }
 
         // LocationManager.getCurrentLocation is available from API 30 (Android 11). Android 10 (API 29)
@@ -135,7 +139,7 @@ object LocationTrackingManager {
                 try {
                     manager.getCurrentLocation(provider, null, context.mainExecutor) { location ->
                         if (!providerCompleted.compareAndSet(false, true)) return@getCurrentLocation
-                        if (location != null) deliver(location) else requestNext(index + 1)
+                        if (!deliver(location)) requestNext(index + 1)
                     }
                     mainHandler.postDelayed({
                         if (providerCompleted.compareAndSet(false, true)) requestNext(index + 1)
@@ -156,7 +160,7 @@ object LocationTrackingManager {
         manager: LocationManager,
         providers: List<String>,
         context: Context,
-        deliver: (Location?) -> Unit
+        deliver: (Location?) -> Boolean
     ) {
         val handler = Handler(Looper.getMainLooper())
         var providerIndex = 0
@@ -174,7 +178,7 @@ object LocationTrackingManager {
                 if (!finished.compareAndSet(false, true)) return
                 runCatching { manager.removeUpdates(listener) }
                 handler.removeCallbacksAndMessages(listener)
-                if (location != null) deliver(location) else requestNext()
+                if (!deliver(location)) requestNext()
             }
 
             listener = object : LocationListener {
