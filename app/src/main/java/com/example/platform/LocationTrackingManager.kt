@@ -28,7 +28,7 @@ object LocationTrackingManager {
     private const val REQUEST_CODE = 73_921
     private const val MIN_UPDATE_INTERVAL_MS = 30L * 60L * 1_000L
     private const val MIN_UPDATE_DISTANCE_METERS = 10_000f
-    private const val CURRENT_LOCATION_TIMEOUT_MS = 20_000L
+    private const val CURRENT_LOCATION_TIMEOUT_MS = 10_000L
 
     fun hasForegroundPermission(context: Context): Boolean {
         val coarse = ContextCompat.checkSelfPermission(
@@ -127,7 +127,7 @@ object LocationTrackingManager {
 
         // LocationManager.getCurrentLocation is available from API 30 (Android 11). Android 10 (API 29)
         // uses a one-shot listener with an explicit timeout instead.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             fun requestNext(index: Int) {
                 if (index >= providers.size || completed.get()) return
                 val provider = providers[index]

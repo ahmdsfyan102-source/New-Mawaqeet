@@ -183,14 +183,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun searchGeoPlaces(query: String, limit: Int = 50): List<GeoPlaceEntity> =
         withContext(Dispatchers.IO) {
             repository.ensureInitialized()
-            extRepository.ensureGeoNamesReady()
             extRepository.searchGeoPlaces(query, limit)
         }
 
     suspend fun findNearestGeoPlace(lat: Double, lon: Double): GeoPlaceEntity? =
         withContext(Dispatchers.IO) {
             repository.ensureInitialized()
-            extRepository.ensureGeoNamesReady()
             extRepository.findNearestGeoPlace(lat, lon)
         }
 
@@ -249,8 +247,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     !LocationTrackingManager.hasForegroundPermission(app.applicationContext)
                 ) return@launch
 
-                // Wait for the full local dataset before matching the fresh coordinates.
-                extRepository.ensureGeoNamesReady()
+                // Request GPS immediately; city matching runs after the local catalogue is ready.
                 LocationTrackingManager.requestForegroundRefresh(app.applicationContext)
             } catch (error: Exception) {
                 Log.w("MawaqeetLocation", "Foreground location refresh was skipped.", error)
