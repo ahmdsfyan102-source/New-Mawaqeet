@@ -23,7 +23,9 @@ object GeoNamesImporter {
     private const val MIN_EXPECTED_PLACES = 1_000_000
     private const val PREFS_NAME = "mawaqeet_geonames_meta"
     private const val KEY_IMPORTED_VERSION = "imported_version"
+    private const val KEY_IMPORTED_DATASET_REVISION = "imported_dataset_revision"
     private const val KEY_IMPORT_STARTED_VERSION = "import_started_version"
+    private const val KEY_IMPORT_STARTED_DATASET_REVISION = "import_started_dataset_revision"
     private const val EXPECTED_COUNT_ASSET = "geonames_places.expected_count"
 
     private val _isImporting = MutableStateFlow(false)
@@ -45,14 +47,21 @@ object GeoNamesImporter {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val existingCount = db.geoPlaceDao().countPlaces()
             val savedVersion = prefs.getInt(KEY_IMPORTED_VERSION, 0)
-            val expectedCount = context.assets.open(EXPECTED_COUNT_ASSET).bufferedReader(Charsets.UTF_8).use {
-                it.readText().trim().toLongOrNull()
-            } ?: error("ملف بيانات المدن لا يحتوي على عدد السجلات المتوقع.")
-            check(expectedCount >= MIN_EXPECTED_PLACES.toLong()) {
-                "بيانات GeoNames المعبأة أصغر من الحجم المتوقع؛ أعد تجهيز allCountries."
+            val manifest = context.assets.open(EXPECTED_COUNT_ASSET).bufferedReader(Charsets.UTF_8).use {
+                it.readLines()
             }
+            val expectedCount = manifest.getOrNull(0)?.trim()?.toLongOrNull()
+                ?: error("ملف بيانات المدن لا يحتوي على عدد السجلات المتوقع.")
+            val datasetRevision = manifest.getOrNull(1)?.trim().orEmpty()
+            check(expectedCount >= MIN_EXPECTED_PLACES.toLong() && datasetRevision.isNotBlank()) {
+                "بيانات GeoNames أو رقم نسختها غير صالحين؛ أعد تجهيز allCountries."
+            }
+            val savedDatasetRevision = prefs.getString(KEY_IMPORTED_DATASET_REVISION, null)
 
-            if (savedVersion >= CURRENT_VERSION && existingCount.toLong() >= expectedCount) {
+            if (savedVersion >= CURRENT_VERSION &&
+                savedDatasetRevision == datasetRevision &&
+                existingCount.toLong() >= expectedCount
+            ) {
                 _importedCount.value = existingCount
                 _lastError.value = null
                 _isReady.value = true
@@ -69,11 +78,15 @@ object GeoNamesImporter {
                 // populated-place record from allCountries. Clear the old derived cache once,
                 // then preserve partial progress on retry if an import is interrupted.
                 val startedVersion = prefs.getInt(KEY_IMPORT_STARTED_VERSION, 0)
-                if (startedVersion < CURRENT_VERSION) {
+                val startedDatasetRevision = prefs.getString(KEY_IMPORT_STARTED_DATASET_REVISION, null)
+                if (startedVersion < CURRENT_VERSION || startedDatasetRevision != datasetRevision) {
+                    // A different official dump means this is a new dataset, even when its
+                    // populated-place row count happens to be identical.
                     sdb.execSQL("DELETE FROM geonames_places")
                     check(
                         prefs.edit()
                             .putInt(KEY_IMPORT_STARTED_VERSION, CURRENT_VERSION)
+                            .putString(KEY_IMPORT_STARTED_DATASET_REVISION, datasetRevision)
                             .commit()
                     ) { "تعذر حفظ حالة بدء تحديث قاعدة المدن." }
                 }
@@ -87,7 +100,9 @@ object GeoNamesImporter {
                 check(
                     prefs.edit()
                         .putInt(KEY_IMPORTED_VERSION, CURRENT_VERSION)
+                        .putString(KEY_IMPORTED_DATASET_REVISION, datasetRevision)
                         .remove(KEY_IMPORT_STARTED_VERSION)
+                        .remove(KEY_IMPORT_STARTED_DATASET_REVISION)
                         .commit()
                 ) { "تعذر حفظ إصدار قاعدة بيانات المدن." }
 
