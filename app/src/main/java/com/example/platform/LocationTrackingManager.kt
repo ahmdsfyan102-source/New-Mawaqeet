@@ -13,7 +13,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.data.local.AppSettingsEntity
@@ -28,7 +27,8 @@ object LocationTrackingManager {
     private const val REQUEST_CODE = 73_921
     private const val MIN_UPDATE_INTERVAL_MS = 30L * 60L * 1_000L
     private const val MIN_UPDATE_DISTANCE_METERS = 10_000f
-    private const val CURRENT_LOCATION_TIMEOUT_MS = 10_000L
+    private const val PROVIDER_TIMEOUT_MS = 10_000L
+    private const val OVERALL_TIMEOUT_MS = 12_000L
 
     fun hasForegroundPermission(context: Context): Boolean {
         val coarse = ContextCompat.checkSelfPermission(
@@ -51,8 +51,6 @@ object LocationTrackingManager {
         val intent = Intent(context, LocationChangeReceiver::class.java).apply {
             action = "com.mawaqeet.app.ACTION_SMART_CITY_LOCATION"
         }
-        // LocationManager must add location extras to this PendingIntent. It therefore
-        // needs to be mutable on Android 12+, while the explicit receiver keeps it scoped.
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) PendingIntent.FLAG_MUTABLE else 0
         return PendingIntent.getBroadcast(context, REQUEST_CODE, intent, flags)
@@ -102,105 +100,140 @@ object LocationTrackingManager {
         if (!registered) Log.w(TAG, "No background location provider could be registered.")
     }
 
-    /** Gets one fresh fix when the app is in the foreground. */
+    /**
+     * Obtains fresh fixes from every enabled foreground provider and validates agreement
+     * before returning a location that is allowed to rename the selected city.
+     *
+     * A single trusted provider is accepted. When GPS and network both respond but disagree
+     * by more than the uncertainty allowance, the result is rejected rather than guessing.
+     */
     @SuppressLint("MissingPermission")
-    fun requestForegroundRefresh(context: Context) {
-        if (!hasForegroundPermission(context)) return
-        val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
-        // Request the higher-precision provider first. A bad GPS fix is rejected and
-        // falls through to network rather than being accepted simply because it arrived first.
+    fun requestBestConsistentLocation(context: Context, onResult: (Location?) -> Unit) {
+        if (!hasForegroundPermission(context)) {
+            onResult(null)
+            return
+        }
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        if (manager == null) {
+            onResult(null)
+            return
+        }
         val providers = listOf(
             LocationManager.GPS_PROVIDER,
             LocationManager.NETWORK_PROVIDER
         ).filter { provider ->
             runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
         }
-        if (providers.isEmpty()) return
-
-        val completed = AtomicBoolean(false)
-        val mainHandler = Handler(Looper.getMainLooper())
-
-        fun deliver(location: Location?): Boolean {
-            if (location == null ||
-                !LocationFixPolicy.isTrustedForCitySelection(location, System.currentTimeMillis())) return false
-            if (!completed.compareAndSet(false, true)) return false
-            mainHandler.removeCallbacksAndMessages(null)
-            LocationUpdateProcessor.enqueue(context.applicationContext, location)
-            return true
+        if (providers.isEmpty()) {
+            onResult(null)
+            return
         }
 
-        // LocationManager.getCurrentLocation is available from API 30 (Android 11). Android 10 (API 29)
-        // uses a one-shot listener with an explicit timeout instead.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            fun requestNext(index: Int) {
-                if (index >= providers.size || completed.get()) return
-                val provider = providers[index]
-                val providerCompleted = AtomicBoolean(false)
-                try {
-                    manager.getCurrentLocation(provider, null, context.mainExecutor) { location ->
-                        if (!providerCompleted.compareAndSet(false, true)) return@getCurrentLocation
-                        if (!deliver(location)) requestNext(index + 1)
-                    }
-                    mainHandler.postDelayed({
-                        if (providerCompleted.compareAndSet(false, true)) requestNext(index + 1)
-                    }, CURRENT_LOCATION_TIMEOUT_MS)
-                } catch (error: Exception) {
-                    Log.w(TAG, "Fresh location request failed for $provider.", error)
-                    requestNext(index + 1)
+        val completed = AtomicBoolean(false)
+        val handler = Handler(Looper.getMainLooper())
+        val completedProviders = mutableSetOf<String>()
+        val receivedLocations = mutableListOf<Location>()
+        val legacyListeners = mutableListOf<LocationListener>()
+
+        fun finish() {
+            if (!completed.compareAndSet(false, true)) return
+            handler.removeCallbacksAndMessages(null)
+            legacyListeners.forEach { listener ->
+                runCatching { manager.removeUpdates(listener) }
+            }
+
+            val now = System.currentTimeMillis()
+            val trustedCount = receivedLocations.count {
+                LocationFixPolicy.isTrustedForCitySelection(it, now)
+            }
+            val selected = LocationFixPolicy.selectConsistentFix(receivedLocations, now)
+            if (selected == null && trustedCount > 1) {
+                Log.w(
+                    TAG,
+                    "Rejected conflicting location providers: " +
+                        receivedLocations.joinToString { location ->
+                            "${location.provider}@${location.latitude},${location.longitude}" +
+                                " accuracy=${location.accuracy}m time=${location.time}"
+                        }
+                )
+            } else if (selected != null) {
+                Log.i(
+                    TAG,
+                    "Accepted consistent location: provider=${selected.provider}, " +
+                        "lat=${selected.latitude}, lon=${selected.longitude}, " +
+                        "accuracyMeters=${selected.accuracy}, time=${selected.time}, " +
+                        "trustedProviderCount=$trustedCount"
+                )
+            } else {
+                Log.i(TAG, "No fresh trusted location fix was received from enabled providers.")
+            }
+            runCatching { onResult(selected) }
+                .onFailure { Log.e(TAG, "Location result callback failed.", it) }
+        }
+
+        fun finishProvider(provider: String, location: Location?) {
+            if (completed.get()) return
+            val allFinished = synchronized(completedProviders) {
+                if (!completedProviders.add(provider)) {
+                    false
+                } else {
+                    if (location != null) receivedLocations += location
+                    completedProviders.size == providers.size
                 }
             }
-            requestNext(0)
-        } else {
-            requestApi29Or30SingleUpdate(manager, providers, context, ::deliver)
+            if (allFinished) finish()
+        }
+
+        handler.postDelayed({ finish() }, OVERALL_TIMEOUT_MS)
+
+        providers.forEach { provider ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    manager.getCurrentLocation(provider, null, context.mainExecutor) { location ->
+                        finishProvider(provider, location)
+                    }
+                } catch (error: Exception) {
+                    Log.w(TAG, "Fresh location request failed for $provider.", error)
+                    finishProvider(provider, null)
+                }
+            } else {
+                lateinit var listener: LocationListener
+                val providerTimeout = Runnable { finishProvider(provider, null) }
+                listener = object : LocationListener {
+                    override fun onLocationChanged(location: Location) {
+                        handler.removeCallbacks(providerTimeout)
+                        finishProvider(provider, location)
+                    }
+
+                    @Deprecated("Deprecated by Android")
+                    override fun onStatusChanged(providerName: String?, status: Int, extras: Bundle?) = Unit
+
+                    override fun onProviderEnabled(providerName: String) = Unit
+
+                    override fun onProviderDisabled(providerName: String) {
+                        handler.removeCallbacks(providerTimeout)
+                        finishProvider(provider, null)
+                    }
+                }
+                legacyListeners += listener
+                try {
+                    manager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+                    handler.postDelayed(providerTimeout, PROVIDER_TIMEOUT_MS)
+                } catch (error: Exception) {
+                    handler.removeCallbacks(providerTimeout)
+                    Log.w(TAG, "Fresh location request failed for $provider.", error)
+                    finishProvider(provider, null)
+                }
+            }
         }
     }
 
-    @SuppressLint("MissingPermission")
-    private fun requestApi29Or30SingleUpdate(
-        manager: LocationManager,
-        providers: List<String>,
-        context: Context,
-        deliver: (Location?) -> Boolean
-    ) {
-        val handler = Handler(Looper.getMainLooper())
-        var providerIndex = 0
-
-        fun requestNext() {
-            if (providerIndex >= providers.size) {
-                deliver(null)
-                return
-            }
-            val provider = providers[providerIndex++]
-            val finished = AtomicBoolean(false)
-            lateinit var listener: LocationListener
-
-            fun finish(location: Location?) {
-                if (!finished.compareAndSet(false, true)) return
-                runCatching { manager.removeUpdates(listener) }
-                handler.removeCallbacksAndMessages(listener)
-                if (!deliver(location)) requestNext()
-            }
-
-            listener = object : LocationListener {
-                override fun onLocationChanged(location: Location) = finish(location)
-                @Deprecated("Deprecated by Android")
-                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
-                override fun onProviderEnabled(provider: String) = Unit
-                override fun onProviderDisabled(provider: String) = finish(null)
-            }
-
-            try {
-                manager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
-                handler.postAtTime(
-                    { finish(null) },
-                    listener,
-                    SystemClock.uptimeMillis() + CURRENT_LOCATION_TIMEOUT_MS
-                )
-            } catch (error: Exception) {
-                Log.w(TAG, "Fresh location request failed for $provider.", error)
-                finish(null)
+    /** Same provider validation is used by both the onboarding button and automatic refresh. */
+    fun requestForegroundRefresh(context: Context) {
+        requestBestConsistentLocation(context) { location ->
+            if (location != null) {
+                LocationUpdateProcessor.enqueue(context.applicationContext, location)
             }
         }
-        requestNext()
     }
 }
