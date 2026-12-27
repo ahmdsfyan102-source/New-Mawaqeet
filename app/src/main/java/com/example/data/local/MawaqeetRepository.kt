@@ -2,9 +2,14 @@ package com.example.data.local
 
 import androidx.room.withTransaction
 import com.example.domain.adhkar.DefaultAdhkarCatalog
+import com.example.domain.recurrence.RecurrenceEngine
+import com.example.domain.recurrence.RecurrenceScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -12,6 +17,7 @@ import java.util.UUID
 
 class MawaqeetRepository(private val db: MawaqeetDatabase) {
     private val settingsDao = db.settingsDao()
+    private val customSoundDao = db.customSoundDao()
     private val dhikrDao = db.dhikrDao()
     private val tasbeehDao = db.tasbeehDao()
     private val calendarDao = db.calendarDao()
@@ -19,6 +25,7 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
 
     val settingsFlow: Flow<AppSettingsEntity> = settingsDao.observeSettings()
         .map { it ?: AppSettingsEntity() }
+    val customSoundsFlow: Flow<List<CustomSoundEntity>> = customSoundDao.observeAll()
 
     val prayerConfigsFlow: Flow<List<PrayerConfigEntity>> = settingsDao.observePrayerConfigs()
     val sunnahProgressFlow: Flow<SunnahRawatibProgressEntity> = settingsDao.observeSunnahProgress()
@@ -380,6 +387,162 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
     suspend fun updateWholeSeries(event: CalendarEventEntity) {
         val sid = event.recurrenceSeriesId ?: return calendarDao.updateEvent(event).let {}
         calendarDao.updateWholeSeries(sid, event.title, event.description, event.location, event.effectiveColorKey, event.reminderMinutesBefore)
+    }
+
+    // Custom Sounds Library (does NOT delete original device files)
+    suspend fun upsertCustomSound(sound: CustomSoundEntity): Long = customSoundDao.upsert(sound)
+    suspend fun deleteCustomSound(sound: CustomSoundEntity) = customSoundDao.delete(sound)
+    suspend fun getAllCustomSoundsOnce(): List<CustomSoundEntity> = customSoundDao.getAllOnce()
+
+    // Transactional 3-scope recurring edit & delete for Calendar events and Time Blocks
+    suspend fun applyRecurringEdit(
+        originalOccurrence: CalendarEventEntity,
+        updated: CalendarEventEntity,
+        scope: RecurrenceScope,
+        timeZoneId: String
+    ) {
+        val zone = runCatching { ZoneId.of(timeZoneId) }.getOrDefault(ZoneId.systemDefault())
+        val occDateIso = originalOccurrence.exceptionOriginalDateIso?.takeIf { it.isNotBlank() }
+            ?: Instant.ofEpochMilli(originalOccurrence.startEpochMillis).atZone(zone).toLocalDate().toString()
+        val seriesId = originalOccurrence.recurrenceSeriesId
+
+        db.withTransaction {
+            if (seriesId.isNullOrBlank()) {
+                calendarDao.upsertEvent(updated)
+                return@withTransaction
+            }
+            when (scope) {
+                RecurrenceScope.THIS_ONLY -> {
+                    val override = updated.copy(
+                        id = if (originalOccurrence.isExceptionOverride) originalOccurrence.id else 0L,
+                        recurrenceType = "NONE",
+                        recurrenceSeriesId = seriesId,
+                        isExceptionOverride = true,
+                        exceptionOriginalDateIso = occDateIso,
+                        isDeletedOccurrence = false
+                    )
+                    calendarDao.upsertEvent(override)
+                }
+                RecurrenceScope.THIS_AND_FUTURE -> {
+                    val occDate = runCatching { LocalDate.parse(occDateIso) }
+                        .getOrDefault(Instant.ofEpochMilli(originalOccurrence.startEpochMillis).atZone(zone).toLocalDate())
+                    val prevDay = occDate.minusDays(1)
+                    val master = calendarDao.getSeriesMasterOnce(seriesId)
+                    val masterStartDate = master?.let {
+                        it.recurrenceStartDateIso?.takeIf { s -> s.isNotBlank() }
+                            ?.let { s -> runCatching { LocalDate.parse(s) }.getOrNull() }
+                            ?: Instant.ofEpochMilli(it.startEpochMillis).atZone(zone).toLocalDate()
+                    }
+                    if (master != null && masterStartDate != null && !prevDay.isBefore(masterStartDate)) {
+                        val endOfPrevDay = prevDay.atTime(23, 59, 59).atZone(zone).toInstant().toEpochMilli()
+                        calendarDao.truncateSeriesEnd(seriesId, prevDay.toString(), endOfPrevDay)
+                    } else if (master != null) {
+                        calendarDao.deleteEvent(master)
+                    }
+                    // Delete any materialized overrides/tombstones on or after occDate
+                    calendarDao.deleteFutureOccurrences(seriesId, originalOccurrence.startEpochMillis)
+                    val newSeriesId = if (updated.recurrenceType != "NONE") UUID.randomUUID().toString() else null
+                    calendarDao.upsertEvent(
+                        updated.copy(
+                            id = 0L,
+                            recurrenceSeriesId = newSeriesId,
+                            recurrenceStartDateIso = if (updated.recurrenceType != "NONE") occDate.toString() else null,
+                            isExceptionOverride = false,
+                            exceptionOriginalDateIso = null,
+                            isDeletedOccurrence = false
+                        )
+                    )
+                }
+                RecurrenceScope.ENTIRE_SERIES -> {
+                    val master = calendarDao.getSeriesMasterOnce(seriesId)
+                    if (master != null) {
+                        val masterStartZdt = Instant.ofEpochMilli(master.startEpochMillis).atZone(zone)
+                        val updatedStartZdt = Instant.ofEpochMilli(updated.startEpochMillis).atZone(zone)
+                        val updatedDurationMs = (updated.endEpochMillis - updated.startEpochMillis).coerceAtLeast(15L * 60_000L)
+                        val preservedStartMs = java.time.ZonedDateTime.of(
+                            masterStartZdt.toLocalDate(),
+                            updatedStartZdt.toLocalTime(),
+                            zone
+                        ).toInstant().toEpochMilli()
+                        val preservedStartIso = if (updated.recurrenceType != "NONE") {
+                            master.recurrenceStartDateIso?.takeIf { it.isNotBlank() }
+                                ?: masterStartZdt.toLocalDate().toString()
+                        } else null
+                        calendarDao.upsertEvent(
+                            updated.copy(
+                                id = master.id,
+                                startEpochMillis = preservedStartMs,
+                                endEpochMillis = preservedStartMs + updatedDurationMs,
+                                recurrenceStartDateIso = preservedStartIso,
+                                recurrenceSeriesId = if (updated.recurrenceType != "NONE") seriesId else null,
+                                isExceptionOverride = false,
+                                exceptionOriginalDateIso = null,
+                                isDeletedOccurrence = false
+                            )
+                        )
+                    } else {
+                        calendarDao.upsertEvent(updated)
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun applyRecurringDelete(
+        occurrence: CalendarEventEntity,
+        scope: RecurrenceScope,
+        timeZoneId: String
+    ) {
+        val zone = runCatching { ZoneId.of(timeZoneId) }.getOrDefault(ZoneId.systemDefault())
+        val occDateIso = occurrence.exceptionOriginalDateIso?.takeIf { it.isNotBlank() }
+            ?: Instant.ofEpochMilli(occurrence.startEpochMillis).atZone(zone).toLocalDate().toString()
+        val seriesId = occurrence.recurrenceSeriesId
+
+        db.withTransaction {
+            if (seriesId.isNullOrBlank()) {
+                calendarDao.deleteEvent(occurrence)
+                return@withTransaction
+            }
+            when (scope) {
+                RecurrenceScope.THIS_ONLY -> {
+                    if (occurrence.isExceptionOverride) {
+                        calendarDao.updateEvent(occurrence.copy(isDeletedOccurrence = true))
+                    } else {
+                        calendarDao.upsertEvent(
+                            occurrence.copy(
+                                id = 0L,
+                                recurrenceType = "NONE",
+                                recurrenceSeriesId = seriesId,
+                                isExceptionOverride = false,
+                                exceptionOriginalDateIso = occDateIso,
+                                isDeletedOccurrence = true
+                            )
+                        )
+                    }
+                }
+                RecurrenceScope.THIS_AND_FUTURE -> {
+                    val occDate = runCatching { LocalDate.parse(occDateIso) }
+                        .getOrDefault(Instant.ofEpochMilli(occurrence.startEpochMillis).atZone(zone).toLocalDate())
+                    val prevDay = occDate.minusDays(1)
+                    val master = calendarDao.getSeriesMasterOnce(seriesId)
+                    val masterStartDate = master?.let {
+                        it.recurrenceStartDateIso?.takeIf { s -> s.isNotBlank() }
+                            ?.let { s -> runCatching { LocalDate.parse(s) }.getOrNull() }
+                            ?: Instant.ofEpochMilli(it.startEpochMillis).atZone(zone).toLocalDate()
+                    }
+                    if (master != null && masterStartDate != null && !prevDay.isBefore(masterStartDate)) {
+                        val endOfPrevDay = prevDay.atTime(23, 59, 59).atZone(zone).toInstant().toEpochMilli()
+                        calendarDao.truncateSeriesEnd(seriesId, prevDay.toString(), endOfPrevDay)
+                        calendarDao.deleteFutureOccurrences(seriesId, occurrence.startEpochMillis)
+                    } else {
+                        calendarDao.deleteWholeSeries(seriesId)
+                    }
+                }
+                RecurrenceScope.ENTIRE_SERIES -> {
+                    calendarDao.deleteWholeSeries(seriesId)
+                }
+            }
+        }
     }
 
     // Tasks & Notes

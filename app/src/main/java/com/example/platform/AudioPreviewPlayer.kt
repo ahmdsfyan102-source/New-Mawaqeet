@@ -1,28 +1,136 @@
 package com.example.platform
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.media.ToneGenerator
 import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.annotation.RawRes
+import com.example.R
 
-data class BuiltInSound(val key: String, val labelAr: String)
+data class BuiltInSound(
+    val key: String,
+    val labelAr: String,
+    @RawRes val rawResId: Int? = null,
+    val isAdhan: Boolean = false
+)
+
+enum class PlaybackStatus {
+    PLAYING_SELECTED,
+    PLAYING_FALLBACK_MISSING_URI,
+    SILENT,
+    FAILED
+}
+
+data class PlaybackResult(
+    val status: PlaybackStatus,
+    val resolvedUri: Uri? = null,
+    val messageAr: String? = null
+)
 
 object BuiltInSounds {
-    val adhanSounds = listOf(
-        BuiltInSound("DEFAULT_ADHAN", "الأذان الافتراضي (نغمة النظام)"),
-        BuiltInSound("SOFT_ADHAN", "تنبيه هادئ للصلاة"),
-        BuiltInSound("FAJR_TONE", "نغمة الفجر الهادئة")
+    const val KEY_DEFAULT = "DEFAULT"
+    const val KEY_DEFAULT_ADHAN = "DEFAULT_ADHAN"
+    const val KEY_ADHAN_MOHAMMED_ALQASSAS = "ADHAN_MOHAMMED_ALQASSAS"
+    const val KEY_CUSTOM = "CUSTOM"
+    const val KEY_SILENT = "SILENT"
+
+    val adhanSounds: List<BuiltInSound> = listOf(
+        BuiltInSound(KEY_ADHAN_MOHAMMED_ALQASSAS, "أذان محمد القصاص", rawResId = R.raw.adhan_mohammed_alqassas, isAdhan = true),
+        BuiltInSound(KEY_DEFAULT_ADHAN, "الأذان الافتراضي (نغمة النظام)", isAdhan = true),
+        BuiltInSound("SOFT_ADHAN", "تنبيه هادئ للصلاة", isAdhan = true),
+        BuiltInSound("FAJR_TONE", "نغمة الفجر الهادئة", isAdhan = true),
+        BuiltInSound(KEY_SILENT, "صامت", isAdhan = true)
     )
 
-    val reminderSounds = listOf(
+    val reminderSounds: List<BuiltInSound> = listOf(
+        BuiltInSound(KEY_DEFAULT, "النغمة الافتراضية للنظام"),
         BuiltInSound("SOFT_BELL", "جرس ناعم"),
         BuiltInSound("SOFT_CHIME", "رنين لطيف"),
         BuiltInSound("GENTLE_PING", "نقرة صوتية خفيفة"),
-        BuiltInSound("SILENT", "صامت")
+        BuiltInSound(KEY_SILENT, "صامت")
     )
+
+    fun findByKey(key: String): BuiltInSound? =
+        adhanSounds.firstOrNull { it.key == key } ?: reminderSounds.firstOrNull { it.key == key }
+
+    fun displayLabel(key: String, customName: String? = null, isAdhan: Boolean = false): String {
+        if (key == KEY_CUSTOM) return customName?.takeIf { it.isNotBlank() } ?: "ملف صوتي من الجهاز"
+        findByKey(key)?.let { return it.labelAr }
+        return if (isAdhan) "الأذان الافتراضي (نغمة النظام)" else "النغمة الافتراضية للنظام"
+    }
+
+    fun rawResourceUri(context: Context, @RawRes resId: Int): Uri =
+        Uri.parse("android.resource://${context.packageName}/$resId")
+
+    fun resolveAudioUri(
+        context: Context,
+        soundKey: String,
+        customUri: String?,
+        isAdhan: Boolean = false
+    ): Pair<Uri?, Boolean> {
+        if (soundKey == KEY_SILENT) return null to false
+        if (!customUri.isNullOrBlank()) {
+            val parsed = runCatching { Uri.parse(customUri) }.getOrNull()
+            if (parsed != null && isUriReadable(context, parsed)) {
+                return parsed to false
+            }
+            // Custom URI is missing, moved, or permission revoked -> fallback to default sound
+            return defaultSystemUri(isAdhan) to true
+        }
+        val builtIn = findByKey(soundKey)
+        if (builtIn?.rawResId != null) {
+            return rawResourceUri(context, builtIn.rawResId) to false
+        }
+        return when (soundKey) {
+            KEY_DEFAULT_ADHAN -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) to false
+            "SOFT_ADHAN", "FAJR_TONE" -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION) to false
+            "SOFT_BELL", "SOFT_CHIME", "GENTLE_PING", KEY_DEFAULT -> defaultSystemUri(isAdhan) to false
+            else -> defaultSystemUri(isAdhan) to false
+        }
+    }
+
+    fun defaultSystemUri(isAdhan: Boolean): Uri? {
+        return if (isAdhan) {
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        } else {
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+        }
+    }
+
+    fun isUriReadable(context: Context, uri: Uri): Boolean {
+        return try {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun takePersistableReadPermission(context: Context, uri: Uri): Boolean {
+        return runCatching {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+            context.contentResolver.takePersistableUriPermission(uri, flags)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun queryDisplayName(context: Context, uri: Uri): String {
+        val fromCursor = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull()
+        val raw = fromCursor?.takeIf { it.isNotBlank() }
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
+            ?: "ملف صوتي مخصص"
+        return raw.trim().take(80)
+    }
 }
 
 class AudioPreviewPlayer(private val context: Context) {
@@ -33,28 +141,37 @@ class AudioPreviewPlayer(private val context: Context) {
     val isPlaying: Boolean get() = mediaPlayer?.isPlaying == true || toneGenerator != null
     val currentKey: String? get() = activeKey
 
-    fun playPreview(soundKey: String, volume: Float, customUri: String? = null) {
+    fun playPreview(
+        soundKey: String,
+        volume: Float,
+        customUri: String? = null,
+        isAdhan: Boolean = soundKey in BuiltInSounds.adhanSounds.map { it.key },
+        usageAlarm: Boolean = false
+    ): PlaybackResult {
         stop()
-        if (soundKey == "SILENT") return
-        activeKey = soundKey
+        if (soundKey == BuiltInSounds.KEY_SILENT) {
+            return PlaybackResult(PlaybackStatus.SILENT)
+        }
+        activeKey = if (!customUri.isNullOrBlank()) customUri else soundKey
         val vol = volume.coerceIn(0f, 1f)
 
+        val (resolvedUri, usedFallback) = BuiltInSounds.resolveAudioUri(
+            context = context,
+            soundKey = soundKey,
+            customUri = customUri,
+            isAdhan = isAdhan
+        )
+
         try {
-            val uri: Uri? = when {
-                !customUri.isNullOrBlank() -> Uri.parse(customUri)
-                soundKey == "DEFAULT_ADHAN" -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                soundKey == "SOFT_ADHAN" || soundKey == "FAJR_TONE" -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                else -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            }
-            if (uri != null) {
+            if (resolvedUri != null) {
                 val mp = MediaPlayer().apply {
                     setAudioAttributes(
                         AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .setUsage(if (usageAlarm) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_MEDIA)
+                            .setContentType(if (isAdhan) AudioAttributes.CONTENT_TYPE_MUSIC else AudioAttributes.CONTENT_TYPE_SONIFICATION)
                             .build()
                     )
-                    setDataSource(context, uri)
+                    setDataSource(context, resolvedUri)
                     setVolume(vol, vol)
                     isLooping = false
                     setOnCompletionListener { stop() }
@@ -62,11 +179,28 @@ class AudioPreviewPlayer(private val context: Context) {
                     start()
                 }
                 mediaPlayer = mp
+                return if (usedFallback) {
+                    PlaybackResult(
+                        status = PlaybackStatus.PLAYING_FALLBACK_MISSING_URI,
+                        resolvedUri = resolvedUri,
+                        messageAr = "الملف الصوتي غير متاح حالياً، تم استخدام الصوت الافتراضي."
+                    )
+                } else {
+                    PlaybackResult(PlaybackStatus.PLAYING_SELECTED, resolvedUri)
+                }
             } else {
                 playFallbackTone(vol)
+                return PlaybackResult(
+                    status = if (usedFallback) PlaybackStatus.PLAYING_FALLBACK_MISSING_URI else PlaybackStatus.PLAYING_SELECTED,
+                    messageAr = if (usedFallback) "الملف الصوتي غير متاح حالياً، تم تشغيل نغمة بديلة." else null
+                )
             }
         } catch (_: Exception) {
             playFallbackTone(vol)
+            return PlaybackResult(
+                status = if (usedFallback || !customUri.isNullOrBlank()) PlaybackStatus.PLAYING_FALLBACK_MISSING_URI else PlaybackStatus.FAILED,
+                messageAr = "تعذّر تشغيل الملف الصوتي المحدد، تم تشغيل نغمة بديلة."
+            )
         }
     }
 
@@ -76,13 +210,13 @@ class AudioPreviewPlayer(private val context: Context) {
             gen.startTone(ToneGenerator.TONE_PROP_BEEP, 350)
             toneGenerator = gen
         } catch (_: Exception) {
-            // Device may be muted/restricted
+            // Device may be muted/restricted or JVM test environment
         }
     }
 
     fun updateVolume(volume: Float) {
         val vol = volume.coerceIn(0f, 1f)
-        mediaPlayer?.setVolume(vol, vol)
+        runCatching { mediaPlayer?.setVolume(vol, vol) }
     }
 
     fun playSoftClick(enabled: Boolean) {

@@ -20,6 +20,7 @@ import com.example.platform.SakinahGeofenceManager
 import com.example.platform.SakinahScheduler
 import android.util.Log
 import com.example.domain.location.OfflineTimeZoneResolver
+import com.example.domain.recurrence.RecurrenceScope
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -169,6 +170,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val occasionAttachments: StateFlow<List<OccasionAttachmentEntity>> = extRepository.occasionAttachmentsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val ballighooItems: StateFlow<List<BallighooItemEntity>> = extRepository.ballighooItemsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val customSounds: StateFlow<List<CustomSoundEntity>> = repository.customSoundsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Chronological aggregator over genuinely persisted local entries for the Home carousel.
@@ -469,6 +472,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.changeBlockColorSingle(event, colorKey) }
     fun changeCategoryAndAllBlocksColor(categoryId: Long, colorKey: String) =
         viewModelScope.launch { repository.changeCategoryAndAllBlocksColor(categoryId, colorKey) }
+    fun upsertCustomSound(sound: CustomSoundEntity) = viewModelScope.launch { repository.upsertCustomSound(sound) }
+    fun deleteCustomSound(sound: CustomSoundEntity) = viewModelScope.launch { repository.deleteCustomSound(sound) }
+
+    fun applyRecurringEdit(original: CalendarEventEntity, updated: CalendarEventEntity, scope: RecurrenceScope) =
+        viewModelScope.launch {
+            repository.applyRecurringEdit(original, updated, scope, settings.value.timeZoneId)
+            ReminderReconciler.reconcileAll(app.applicationContext)
+        }
+
+    fun applyRecurringDelete(occurrence: CalendarEventEntity, scope: RecurrenceScope) =
+        viewModelScope.launch {
+            repository.applyRecurringDelete(occurrence, scope, settings.value.timeZoneId)
+            ReminderReconciler.reconcileAll(app.applicationContext)
+        }
+
     fun upsertEvent(event: CalendarEventEntity) = viewModelScope.launch {
         val id = repository.upsertEvent(event)
         val saved = event.copy(id = if (event.id == 0L) id else event.id)
@@ -522,10 +540,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun recordDoseAction(log: MedicationDoseLogEntity, status: String) =
         viewModelScope.launch { repository.recordDoseAction(log, status) }
     fun saveObligation(ob: FinancialObligationEntity, installments: List<FinancialInstallmentEntity>) =
-        viewModelScope.launch { repository.saveObligationWithInstallments(ob, installments) }
+        viewModelScope.launch {
+            val id = repository.saveObligationWithInstallments(ob, installments)
+            ReminderReconciler.scheduleFinancial(scheduler, ob.copy(id = if (ob.id == 0L) id else ob.id), settings.value.timeZoneId)
+        }
     fun recordPayment(obligationId: Long, amount: Double, method: String, notes: String) =
         viewModelScope.launch { repository.recordPartialPayment(obligationId, amount, method, notes) }
-    fun deleteObligation(ob: FinancialObligationEntity) = viewModelScope.launch { repository.deleteObligation(ob) }
+    fun deleteObligation(ob: FinancialObligationEntity) = viewModelScope.launch {
+        ReminderReconciler.cancelFinancial(scheduler, ob.id)
+        repository.deleteObligation(ob)
+    }
 
     // Study
     fun upsertStudySubject(s: StudySubjectEntity) = viewModelScope.launch { extRepository.upsertSubject(s) }
@@ -533,7 +557,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { extRepository.deleteSubject(s, deleteLinked) }
     fun upsertStudyItem(item: StudyItemEntity, subjectIds: List<Long>) = viewModelScope.launch {
         val id = extRepository.upsertStudyItemWithCalendar(item, subjectIds)
-        ReminderReconciler.scheduleStudyItem(scheduler, item.copy(id = if (item.id == 0L) id else item.id))
+        ReminderReconciler.scheduleStudyItem(scheduler, item.copy(id = if (item.id == 0L) id else item.id), settings.value.timeZoneId)
     }
     fun deleteStudyItem(item: StudyItemEntity, deleteStats: Boolean) = viewModelScope.launch {
         ReminderReconciler.cancelStudyItem(scheduler, item.id)
@@ -604,11 +628,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             task.copy(parentTaskId = tasks.value.firstOrNull { it.id == task.id }?.parentTaskId)
         } else task
         val id = repository.upsertTask(safeTask)
-        if (safeTask.isCompleted) extRepository.logTaskHistory(if (safeTask.id == 0L) id else safeTask.id, safeTask.title, "COMPLETED")
+        val saved = safeTask.copy(id = if (safeTask.id == 0L) id else safeTask.id)
+        ReminderReconciler.scheduleTask(scheduler, saved, settings.value.timeZoneId)
+        if (saved.isCompleted) extRepository.logTaskHistory(saved.id, saved.title, "COMPLETED")
     }
-    fun deleteTaskPermanent(task: TaskEntity) = viewModelScope.launch { repository.deleteTask(task) }
+    fun deleteTaskPermanent(task: TaskEntity) = viewModelScope.launch {
+        ReminderReconciler.cancelTask(scheduler, task.id)
+        repository.deleteTask(task)
+    }
     fun deleteParentTask(task: TaskEntity, policy: String, softTrash: Boolean = true) =
-        viewModelScope.launch { extRepository.deleteParentTask(task, policy, softTrash) }
+        viewModelScope.launch {
+            ReminderReconciler.cancelTask(scheduler, task.id)
+            extRepository.deleteParentTask(task, policy, softTrash)
+        }
     fun restoreTask(task: TaskEntity) = viewModelScope.launch { extRepository.restoreTask(task) }
     fun upsertTaskFolder(f: TaskFolderEntity) = viewModelScope.launch { extRepository.upsertTaskFolder(f) }
     fun upsertTaskCategory(c: TaskCategoryEntity) = viewModelScope.launch { extRepository.upsertTaskCategory(c) }

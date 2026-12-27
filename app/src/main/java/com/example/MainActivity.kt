@@ -157,6 +157,7 @@ private fun MawaqeetRootApp(
     val notificationGroups by vm.notificationGroups.collectAsStateWithLifecycle()
     val backupHistory by vm.backupHistory.collectAsStateWithLifecycle()
     val occasionAttachments by vm.occasionAttachments.collectAsStateWithLifecycle()
+    val customSounds by vm.customSounds.collectAsStateWithLifecycle()
     val carouselItems by vm.upcomingCarouselItems.collectAsStateWithLifecycle()
 
     // Independent FLAG_SECURE toggle: only active when BOTH appLockEnabled AND recentAppsPrivacyEnabled are true
@@ -367,8 +368,11 @@ private fun MawaqeetRootApp(
                             settings = settings,
                             prayerConfigs = prayerConfigs,
                             nowMillis = nowMillis,
+                            customSounds = customSounds,
                             onSaveConfig = vm::savePrayerConfig,
-                            onTogglePrayerSnooze = { enabled -> vm.updateSettings { it.copy(prayerSnoozeEnabled = enabled) } }
+                            onTogglePrayerSnooze = { enabled -> vm.updateSettings { it.copy(prayerSnoozeEnabled = enabled) } },
+                            onAddCustomSound = vm::upsertCustomSound,
+                            onRemoveCustomSound = vm::deleteCustomSound
                         )
                     }
                     composable("sunnah_rawatib") {
@@ -417,10 +421,13 @@ private fun MawaqeetRootApp(
                         WadhkuruAllahScreen(
                             settings = settings,
                             allDhikrs = allDhikrs,
+                            customSounds = customSounds,
                             onUpdateSettings = vm::updateSettings,
                             onToggleOverlayService = vm::toggleFloatingDhikrService,
                             onUpsertDhikr = vm::upsertDhikr,
-                            onUpdateDhikr = vm::updateDhikr
+                            onUpdateDhikr = vm::updateDhikr,
+                            onAddCustomSound = vm::upsertCustomSound,
+                            onRemoveCustomSound = vm::deleteCustomSound
                         )
                     }
                     composable("tasbeeh") {
@@ -442,14 +449,19 @@ private fun MawaqeetRootApp(
                             events = events,
                             categories = categories,
                             tasks = tasks.filter { it.trashDeletedAtMillis == null },
+                            customSounds = customSounds,
                             onUpdateSettings = vm::updateSettings,
                             onUpsertEvent = vm::upsertEvent,
                             onDeleteEvent = vm::deleteEvent,
+                            onRecurringEdit = vm::applyRecurringEdit,
+                            onRecurringDelete = vm::applyRecurringDelete,
                             onUpsertCategory = vm::upsertCategory,
                             onDeleteCategory = vm::deleteCategory,
                             onChangeBlockColorSingle = vm::changeBlockColorSingle,
                             onChangeCategoryAndAllBlocksColor = vm::changeCategoryAndAllBlocksColor,
-                            onToggleTask = { t -> vm.upsertTask(t.copy(isCompleted = !t.isCompleted)) }
+                            onToggleTask = { t -> vm.upsertTask(t.copy(isCompleted = !t.isCompleted)) },
+                            onAddCustomSound = vm::upsertCustomSound,
+                            onRemoveCustomSound = vm::deleteCustomSound
                         )
                     }
                     composable("tasks") {
@@ -460,13 +472,16 @@ private fun MawaqeetRootApp(
                             categories = taskCategories,
                             projects = taskProjects,
                             history = taskHistory,
+                            customSounds = customSounds,
                             onUpdateSettings = vm::updateSettings,
                             onUpsertTask = vm::upsertTask,
                             onDeleteParentTask = vm::deleteParentTask,
                             onRestoreTask = vm::restoreTask,
                             onDeleteTaskPermanent = vm::deleteTaskPermanent,
                             onUpsertFolder = vm::upsertTaskFolder,
-                            onUpsertProject = vm::upsertTaskProject
+                            onUpsertProject = vm::upsertTaskProject,
+                            onAddCustomSound = vm::upsertCustomSound,
+                            onRemoveCustomSound = vm::deleteCustomSound
                         )
                     }
                     composable("notes") {
@@ -541,7 +556,10 @@ private fun MawaqeetRootApp(
                             onRestoreTrip = vm::restoreTrip,
                             onDeleteTripPermanent = vm::deleteTrip,
                             onResetSettingsOnly = vm::resetSettingsOnly,
-                            onFullResetPreservingBackups = vm::fullResetPreservingBackups
+                            onFullResetPreservingBackups = vm::fullResetPreservingBackups,
+                            customSounds = customSounds,
+                            onAddCustomSound = vm::upsertCustomSound,
+                            onRemoveCustomSound = vm::deleteCustomSound
                         )
                     }
                     composable("trash_hub") {
@@ -566,11 +584,16 @@ private fun MawaqeetRootApp(
                             settings = settings,
                             events = events,
                             nowMillis = nowMillis,
+                            customSounds = customSounds,
                             onUpdateSettings = vm::updateSettings,
                             onUpsert = vm::upsertEvent,
                             onDelete = vm::deleteEvent,
                             onDeleteFuture = vm::deleteFutureOccurrences,
-                            onUpdateSeries = vm::updateWholeSeries
+                            onUpdateSeries = vm::updateWholeSeries,
+                            onRecurringEdit = vm::applyRecurringEdit,
+                            onRecurringDelete = vm::applyRecurringDelete,
+                            onAddCustomSound = vm::upsertCustomSound,
+                            onRemoveCustomSound = vm::deleteCustomSound
                         )
                     }
                     composable("occasions") {
@@ -578,11 +601,14 @@ private fun MawaqeetRootApp(
                             settings = settings,
                             occasions = occasions,
                             attachments = occasionAttachments,
+                            customSounds = customSounds,
                             onUpdateSettings = vm::updateSettings,
                             onUpsert = vm::upsertOccasion,
                             onDelete = vm::deleteOccasion,
                             onUpsertAttachment = vm::upsertOccasionAttachment,
-                            onDeleteAttachment = vm::deleteOccasionAttachment
+                            onDeleteAttachment = vm::deleteOccasionAttachment,
+                            onAddCustomSound = vm::upsertCustomSound,
+                            onRemoveCustomSound = vm::deleteCustomSound
                         )
                     }
                     composable("medication") {
@@ -590,10 +616,13 @@ private fun MawaqeetRootApp(
                             medications = medications,
                             people = medPeople,
                             doseLogs = doseLogs,
+                            customSounds = customSounds,
                             onUpsertPerson = vm::upsertPerson,
                             onUpsertMed = vm::upsertMedication,
                             onDeleteMed = vm::deleteMedication,
-                            onRecordDose = vm::recordDoseAction
+                            onRecordDose = vm::recordDoseAction,
+                            onAddCustomSound = vm::upsertCustomSound,
+                            onRemoveCustomSound = vm::deleteCustomSound
                         )
                     }
                     composable("financial") {
@@ -602,10 +631,13 @@ private fun MawaqeetRootApp(
                             obligations = obligations,
                             distinctParties = distinctParties,
                             nowMillis = nowMillis,
+                            customSounds = customSounds,
                             onUpdateSettings = vm::updateSettings,
                             onSaveObligation = vm::saveObligation,
                             onRecordPayment = vm::recordPayment,
-                            onDeleteObligation = vm::deleteObligation
+                            onDeleteObligation = vm::deleteObligation,
+                            onAddCustomSound = vm::upsertCustomSound,
+                            onRemoveCustomSound = vm::deleteCustomSound
                         )
                     }
                     composable("study") {
@@ -618,11 +650,14 @@ private fun MawaqeetRootApp(
                             calendarEvents = events,
                             sakinahPresets = sakinahPresets,
                             nowMillis = nowMillis,
+                            customSounds = customSounds,
                             onUpsertSubject = vm::upsertStudySubject,
                             onDeleteSubject = vm::deleteStudySubject,
                             onUpsertItem = vm::upsertStudyItem,
                             onDeleteItem = vm::deleteStudyItem,
-                            onNavigateToCalendar = { navController.navigate("calendar") }
+                            onNavigateToCalendar = { navController.navigate("calendar") },
+                            onAddCustomSound = vm::upsertCustomSound,
+                            onRemoveCustomSound = vm::deleteCustomSound
                         )
                     }
                     composable("travel") {
@@ -637,6 +672,7 @@ private fun MawaqeetRootApp(
                             reminders = tripReminders,
                             tasks = tasks,
                             nowMillis = nowMillis,
+                            customSounds = customSounds,
                             onUpdateSettings = vm::updateSettings,
                             onUpsertTrip = vm::upsertTrip,
                             onDeleteTrip = vm::deleteTrip,
@@ -651,7 +687,9 @@ private fun MawaqeetRootApp(
                             onDeleteAttachment = vm::deleteTripAttachment,
                             onUpsertReminder = vm::upsertTripReminder,
                             onDeleteReminder = vm::deleteTripReminder,
-                            onUpsertTask = vm::upsertTask
+                            onUpsertTask = vm::upsertTask,
+                            onAddCustomSound = vm::upsertCustomSound,
+                            onRemoveCustomSound = vm::deleteCustomSound
                         )
                     }
                 }

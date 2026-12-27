@@ -53,6 +53,7 @@ class AlertActivity : ComponentActivity() {
     private var subtitleText = ""
     private var alertMode = "FULLSCREEN"
     private var soundKey = "SOFT_BELL"
+    private var soundUri: String? = null
     private var volume = 0.85f
 
     private val shakeProgressState = mutableStateOf(0 to 3)
@@ -81,6 +82,7 @@ class AlertActivity : ComponentActivity() {
         val autoVibrate = intent.getBooleanExtra("auto_vibrate", true)
         snoozeAllowed = intent.getBooleanExtra("snooze_allowed", true)
         soundKey = intent.getStringExtra("sound_key") ?: "SOFT_BELL"
+        soundUri = intent.getStringExtra("sound_uri")
         volume = intent.getFloatExtra("volume", 0.85f)
 
         val db = MawaqeetDatabase.getInstance(applicationContext)
@@ -102,7 +104,13 @@ class AlertActivity : ComponentActivity() {
         }
 
         previewPlayer = AudioPreviewPlayer(this).also {
-            it.playPreview(soundKey, volume)
+            it.playPreview(
+                soundKey = soundKey,
+                volume = volume,
+                customUri = soundUri,
+                isAdhan = section == "PRAYER" && soundKey in BuiltInSounds.adhanSounds.map { s -> s.key },
+                usageAlarm = true
+            )
         }
         if (autoVibrate) HapticsHelper.gentlePulse(this, true)
 
@@ -177,6 +185,7 @@ class AlertActivity : ComponentActivity() {
             autoVibrate = true,
             snoozeAllowed = snoozeAllowed,
             soundKey = soundKey,
+            soundUri = soundUri,
             volume = volume
         )
         stopAndFinish()

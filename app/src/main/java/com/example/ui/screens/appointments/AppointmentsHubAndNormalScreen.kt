@@ -4,8 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -17,18 +19,23 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.CalendarEventEntity
+import com.example.data.local.CustomSoundEntity
 import com.example.domain.format.FormatUtils
-import com.example.domain.recurrence.MissingDayPolicy
 import com.example.domain.recurrence.RecurrenceEngine
-import com.example.domain.recurrence.RecurrenceType
+import com.example.domain.recurrence.RecurrenceRule
+import com.example.domain.recurrence.RecurrenceScope
 import com.example.ui.components.CircularTimePickerDialog
 import com.example.ui.components.MawaqeetCard
-import com.example.ui.components.MawaqeetSearchField
 import com.example.ui.components.MawaqeetEmptyState
+import com.example.ui.components.MawaqeetSearchField
 import com.example.ui.components.NearestEventCard
+import com.example.ui.components.RecurrenceConfigSection
+import com.example.ui.components.SoundPickerField
 import com.example.ui.theme.ApprovedAccentColors
 import com.example.ui.theme.LocalMawaqeetTokens
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
 import java.util.Calendar
 import java.util.TimeZone
 import java.util.UUID
@@ -76,11 +83,21 @@ fun NormalAppointmentsScreen(
     settings: AppSettingsEntity,
     events: List<CalendarEventEntity>,
     nowMillis: Long,
+    customSounds: List<CustomSoundEntity> = emptyList(),
     onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
     onUpsert: (CalendarEventEntity) -> Unit,
     onDelete: (CalendarEventEntity) -> Unit,
     onDeleteFuture: (String, Long) -> Unit,
-    onUpdateSeries: (CalendarEventEntity) -> Unit
+    onUpdateSeries: (CalendarEventEntity) -> Unit,
+    onRecurringEdit: (original: CalendarEventEntity, updated: CalendarEventEntity, scope: RecurrenceScope) -> Unit = { _, ev, sc ->
+        if (sc == RecurrenceScope.ENTIRE_SERIES) onUpdateSeries(ev) else onUpsert(ev.copy(isExceptionOverride = sc == RecurrenceScope.THIS_ONLY))
+    },
+    onRecurringDelete: (occurrence: CalendarEventEntity, scope: RecurrenceScope) -> Unit = { ev, sc ->
+        if (sc == RecurrenceScope.THIS_AND_FUTURE && ev.recurrenceSeriesId != null) onDeleteFuture(ev.recurrenceSeriesId, ev.startEpochMillis)
+        else onDelete(ev)
+    },
+    onAddCustomSound: (CustomSoundEntity) -> Unit = {},
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {}
 ) {
     val tokens = LocalMawaqeetTokens.current
     val tz = remember(settings.timeZoneId) { TimeZone.getTimeZone(settings.timeZoneId) }
@@ -91,7 +108,6 @@ fun NormalAppointmentsScreen(
     var showAdd by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<CalendarEventEntity?>(null) }
     var deleteScopeTarget by remember { mutableStateOf<CalendarEventEntity?>(null) }
-    var editScopePending by remember { mutableStateOf<CalendarEventEntity?>(null) }
 
     val normalAppointments = remember(events, nowMillis, settings.timeZoneId, searchQuery) {
         RecurrenceEngine.expandEventsInRange(
@@ -108,15 +124,21 @@ fun NormalAppointmentsScreen(
         normalAppointments.firstOrNull { it.startEpochMillis >= nowMillis }
     }
 
+    var editScopePending by remember { mutableStateOf<Pair<CalendarEventEntity, CalendarEventEntity>?>(null) }
+
     if (showAdd || editing != null) {
         AppointmentEditorDialog(
             existing = editing,
             use24Hour = settings.use24Hour,
             tz = tz,
+            customSounds = customSounds,
+            onAddCustomSound = onAddCustomSound,
+            onRemoveCustomSound = onRemoveCustomSound,
             onDismiss = { showAdd = false; editing = null },
             onSave = { ev ->
-                if (editing != null && editing!!.recurrenceSeriesId != null && editing!!.recurrenceType != "NONE") {
-                    editScopePending = ev
+                val orig = editing
+                if (orig != null && orig.recurrenceSeriesId != null && orig.recurrenceType != "NONE") {
+                    editScopePending = orig to ev
                 } else {
                     onUpsert(ev)
                 }
@@ -127,20 +149,29 @@ fun NormalAppointmentsScreen(
     }
 
     if (editScopePending != null) {
-        val pending = editScopePending!!
+        val (orig, pending) = editScopePending!!
         AlertDialog(
             onDismissRequest = { editScopePending = null },
             title = { Text("تعديل موعد متكرر") },
-            text = { Text("هل تريد تطبيق التعديل على هذا الموعد فقط أم على جميع المواعيد في السلسلة؟") },
-            confirmButton = {
-                Button(onClick = { onUpdateSeries(pending); editScopePending = null }) { Text("جميع المواعيد في السلسلة") }
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("اختر نطاق تطبيق التعديل:")
+                    Button(
+                        onClick = { onRecurringEdit(orig, pending, RecurrenceScope.THIS_ONLY); editScopePending = null },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) { Text(RecurrenceScope.THIS_ONLY.labelAr) }
+                    OutlinedButton(
+                        onClick = { onRecurringEdit(orig, pending, RecurrenceScope.THIS_AND_FUTURE); editScopePending = null },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) { Text(RecurrenceScope.THIS_AND_FUTURE.labelAr) }
+                    OutlinedButton(
+                        onClick = { onRecurringEdit(orig, pending, RecurrenceScope.ENTIRE_SERIES); editScopePending = null },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) { Text(RecurrenceScope.ENTIRE_SERIES.labelAr) }
+                }
             },
-            dismissButton = {
-                OutlinedButton(onClick = {
-                    onUpsert(pending.copy(isExceptionOverride = true))
-                    editScopePending = null
-                }) { Text("هذا الموعد فقط") }
-            }
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { editScopePending = null }) { Text("إلغاء") } }
         )
     }
 
@@ -149,30 +180,46 @@ fun NormalAppointmentsScreen(
         AlertDialog(
             onDismissRequest = { deleteScopeTarget = null },
             title = { Text("حذف موعد متكرر") },
-            text = { Text("اختر نطاق الحذف (لن تُحذف المواعيد السابقة عند حذف المستقبلية).") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        target.recurrenceSeriesId?.let { onDeleteFuture(it, target.startEpochMillis) }
-                        deleteScopeTarget = null
-                        scope.launch {
-                            val res = snackbarHostState.showSnackbar("تم حذف الموعد والمواعيد المستقبلية", actionLabel = "تراجع")
-                            if (res == SnackbarResult.ActionPerformed) onUpsert(target)
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = tokens.errorColor)
-                ) { Text("هذا الموعد واللاحقة") }
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("اختر نطاق الحذف (لا تُحذف المواعيد السابقة عند حذف المستقبلية):")
+                    OutlinedButton(
+                        onClick = {
+                            onRecurringDelete(target, RecurrenceScope.THIS_ONLY)
+                            deleteScopeTarget = null
+                            scope.launch {
+                                val res = snackbarHostState.showSnackbar("تم حذف هذا الموعد فقط", actionLabel = "تراجع")
+                                if (res == SnackbarResult.ActionPerformed) onUpsert(target)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) { Text(RecurrenceScope.THIS_ONLY.labelAr) }
+                    Button(
+                        onClick = {
+                            onRecurringDelete(target, RecurrenceScope.THIS_AND_FUTURE)
+                            deleteScopeTarget = null
+                            scope.launch {
+                                snackbarHostState.showSnackbar("تم حذف هذا الموعد والمواعيد اللاحقة")
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = tokens.errorColor),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) { Text(RecurrenceScope.THIS_AND_FUTURE.labelAr) }
+                    Button(
+                        onClick = {
+                            onRecurringDelete(target, RecurrenceScope.ENTIRE_SERIES)
+                            deleteScopeTarget = null
+                            scope.launch {
+                                snackbarHostState.showSnackbar("تم حذف السلسلة كاملة")
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = tokens.errorColor),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) { Text(RecurrenceScope.ENTIRE_SERIES.labelAr) }
+                }
             },
-            dismissButton = {
-                OutlinedButton(onClick = {
-                    onDelete(target)
-                    deleteScopeTarget = null
-                    scope.launch {
-                        val res = snackbarHostState.showSnackbar("تم حذف الموعد", actionLabel = "تراجع")
-                        if (res == SnackbarResult.ActionPerformed) onUpsert(target)
-                    }
-                }) { Text("هذا الموعد فقط") }
-            }
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { deleteScopeTarget = null }) { Text("إلغاء") } }
         )
     }
 
@@ -286,6 +333,9 @@ private fun AppointmentEditorDialog(
     existing: CalendarEventEntity?,
     use24Hour: Boolean,
     tz: TimeZone,
+    customSounds: List<CustomSoundEntity>,
+    onAddCustomSound: (CustomSoundEntity) -> Unit,
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit,
     onDismiss: () -> Unit,
     onSave: (CalendarEventEntity) -> Unit
 ) {
@@ -296,9 +346,26 @@ private fun AppointmentEditorDialog(
     var hour by remember { mutableIntStateOf(initCal.get(Calendar.HOUR_OF_DAY)) }
     var minute by remember { mutableIntStateOf(initCal.get(Calendar.MINUTE)) }
     var pickTime by remember { mutableStateOf(false) }
-    var recType by remember { mutableStateOf(existing?.recurrenceType ?: "NONE") }
-    var intervalText by remember { mutableStateOf((existing?.recurrenceInterval ?: 1).toString()) }
-    var missingPolicy by remember { mutableStateOf(existing?.recurrenceMissingDayPolicy ?: "LAST_DAY") }
+    val defaultDateIso = remember(existing?.startEpochMillis, tz) {
+        Instant.ofEpochMilli(existing?.startEpochMillis ?: System.currentTimeMillis())
+            .atZone(ZoneId.of(tz.id)).toLocalDate().toString()
+    }
+    var recRule by remember {
+        mutableStateOf(
+            RecurrenceRule(
+                type = existing?.recurrenceType ?: "NONE",
+                interval = existing?.recurrenceInterval ?: 1,
+                unit = existing?.recurrenceUnit ?: "DAY",
+                weekdaysCsv = existing?.recurrenceWeekdaysCsv ?: "",
+                startDateIso = existing?.recurrenceStartDateIso ?: defaultDateIso,
+                endDateIso = existing?.recurrenceEndDateIso,
+                missingDayPolicy = existing?.recurrenceMissingDayPolicy ?: "LAST_DAY"
+            )
+        )
+    }
+    var reminderEnabled by remember { mutableStateOf(existing?.reminderEnabled ?: true) }
+    var soundKey by remember { mutableStateOf(existing?.alertSoundKey ?: "DEFAULT") }
+    var soundUri by remember { mutableStateOf(existing?.alertSoundUri) }
 
     if (pickTime) {
         CircularTimePickerDialog(
@@ -314,7 +381,10 @@ private fun AppointmentEditorDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null) "موعد جديد" else "تعديل الموعد") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("عنوان الموعد") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedButton(onClick = { pickTime = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -324,37 +394,33 @@ private fun AppointmentEditorDialog(
                 OutlinedTextField(value = location, onValueChange = { location = it }, label = { Text("المكان (اختياري)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("الوصف (اختياري)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
-                Text("التكرار", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf(RecurrenceType.NONE, RecurrenceType.DAILY, RecurrenceType.EVERY_N_DAYS, RecurrenceType.MONTHLY_DATE).forEach { rt ->
-                        FilterChip(
-                            selected = recType == rt.id,
-                            onClick = { recType = rt.id },
-                            label = { Text(rt.labelAr.take(10), maxLines = 1) },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                        )
-                    }
+                RecurrenceConfigSection(
+                    rule = recRule,
+                    defaultStartDateIso = defaultDateIso,
+                    onRuleChange = { recRule = it }
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("تفعيل التنبيه", style = MaterialTheme.typography.labelLarge)
+                    Switch(checked = reminderEnabled, onCheckedChange = { reminderEnabled = it })
                 }
-                if (recType == "EVERY_N_DAYS") {
-                    OutlinedTextField(
-                        value = intervalText,
-                        onValueChange = { intervalText = it.filter { c -> c.isDigit() }.take(3) },
-                        label = { Text("كل كم يوم؟ (مثال: 31 يوماً بدقة)") },
-                        singleLine = true
+
+                if (reminderEnabled) {
+                    SoundPickerField(
+                        label = "نغمة تنبيه الموعد",
+                        selectedSoundKey = soundKey,
+                        selectedSoundUri = soundUri,
+                        isAdhan = false,
+                        customSounds = customSounds,
+                        onSelect = { k, u -> soundKey = k; soundUri = u },
+                        onAddCustomSound = onAddCustomSound,
+                        onRemoveCustomSound = onRemoveCustomSound,
+                        testTag = "appointment_sound_picker"
                     )
-                }
-                if (recType == "MONTHLY_DATE") {
-                    Text("إذا لم يوجد هذا اليوم في أحد الأشهر:", style = MaterialTheme.typography.bodySmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        MissingDayPolicy.entries.forEach { p ->
-                            FilterChip(
-                                selected = missingPolicy == p.id,
-                                onClick = { missingPolicy = p.id },
-                                label = { Text(p.labelAr, maxLines = 1) },
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            )
-                        }
-                    }
                 }
             }
         },
@@ -368,7 +434,7 @@ private fun AppointmentEditorDialog(
                         set(Calendar.SECOND, 0)
                         set(Calendar.MILLISECOND, 0)
                     }
-                    val seriesId = if (recType != "NONE") existing?.recurrenceSeriesId ?: UUID.randomUUID().toString() else null
+                    val seriesId = if (recRule.isRecurring) existing?.recurrenceSeriesId ?: UUID.randomUUID().toString() else null
                     onSave(
                         existing?.copy(
                             title = title.trim(),
@@ -376,10 +442,17 @@ private fun AppointmentEditorDialog(
                             description = desc.trim(),
                             startEpochMillis = cal.timeInMillis,
                             endEpochMillis = cal.timeInMillis + 3_600_000L,
-                            recurrenceType = recType,
-                            recurrenceInterval = intervalText.toIntOrNull()?.coerceAtLeast(1) ?: 1,
-                            recurrenceMissingDayPolicy = missingPolicy,
-                            recurrenceSeriesId = seriesId
+                            recurrenceType = recRule.type,
+                            recurrenceInterval = recRule.interval.coerceAtLeast(1),
+                            recurrenceUnit = recRule.unit,
+                            recurrenceWeekdaysCsv = recRule.weekdaysCsv,
+                            recurrenceStartDateIso = if (recRule.isRecurring) recRule.startDateIso ?: defaultDateIso else null,
+                            recurrenceEndDateIso = if (recRule.isRecurring) recRule.endDateIso else null,
+                            recurrenceMissingDayPolicy = recRule.missingDayPolicy,
+                            recurrenceSeriesId = seriesId,
+                            reminderEnabled = reminderEnabled,
+                            alertSoundKey = soundKey,
+                            alertSoundUri = soundUri
                         ) ?: CalendarEventEntity(
                             title = title.trim(),
                             location = location.trim(),
@@ -388,10 +461,17 @@ private fun AppointmentEditorDialog(
                             endEpochMillis = cal.timeInMillis + 3_600_000L,
                             isTimeBlock = false,
                             effectiveColorKey = ApprovedAccentColors.first().key,
-                            recurrenceType = recType,
-                            recurrenceInterval = intervalText.toIntOrNull()?.coerceAtLeast(1) ?: 1,
-                            recurrenceMissingDayPolicy = missingPolicy,
-                            recurrenceSeriesId = seriesId
+                            recurrenceType = recRule.type,
+                            recurrenceInterval = recRule.interval.coerceAtLeast(1),
+                            recurrenceUnit = recRule.unit,
+                            recurrenceWeekdaysCsv = recRule.weekdaysCsv,
+                            recurrenceStartDateIso = if (recRule.isRecurring) recRule.startDateIso ?: defaultDateIso else null,
+                            recurrenceEndDateIso = if (recRule.isRecurring) recRule.endDateIso else null,
+                            recurrenceMissingDayPolicy = recRule.missingDayPolicy,
+                            recurrenceSeriesId = seriesId,
+                            reminderEnabled = reminderEnabled,
+                            alertSoundKey = soundKey,
+                            alertSoundUri = soundUri
                         )
                     )
                 },

@@ -175,16 +175,28 @@ data class PrayerConfigEntity(
     val minuteOffset: Int = 0,
     val adhanEnabled: Boolean = true,
     val adhanSoundKey: String = "DEFAULT_ADHAN",
+    val adhanSoundUri: String? = null,
     val adhanVolume: Float = 0.85f,
     val preReminderEnabled: Boolean = false,
     val preReminderMinutes: Int = 15,
     val preReminderSoundKey: String = "SOFT_BELL",
+    val preReminderSoundUri: String? = null,
     val postReminderEnabled: Boolean = false,
     val postReminderMinutes: Int = 10,
     val postReminderSoundKey: String = "SOFT_CHIME",
+    val postReminderSoundUri: String? = null,
     val alertMode: String = "FULLSCREEN",
     val shakeToDismiss: Boolean = false,
     val autoVibrate: Boolean = true
+)
+
+@Entity(tableName = "custom_sounds", indices = [Index("scope")])
+data class CustomSoundEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val displayName: String,
+    val uriString: String,
+    val scope: String = "ALERT", // ADHAN | ALERT
+    val addedAtMillis: Long = System.currentTimeMillis()
 )
 
 @Entity(tableName = "sunnah_rawatib_progress")
@@ -268,7 +280,10 @@ data class CalendarEventEntity(
     val effectiveColorKey: String = "ROYAL_BLUE",
     val recurrenceType: String = "NONE",
     val recurrenceInterval: Int = 1,
+    val recurrenceUnit: String = "DAY", // DAY | WEEK | MONTH | YEAR
     val recurrenceWeekdaysCsv: String = "",
+    val recurrenceStartDateIso: String? = null,
+    val recurrenceEndDateIso: String? = null,
     val recurrenceOrdinal: Int = 1,
     val recurrenceMissingDayPolicy: String = "LAST_DAY",
     val recurrenceEndEpochMillis: Long? = null,
@@ -280,6 +295,8 @@ data class CalendarEventEntity(
     val reminderMinutesBefore: Int = 15,
     val reminderEnabled: Boolean = true,
     val alertMode: String = "POPUP",
+    val alertSoundKey: String = "DEFAULT",
+    val alertSoundUri: String? = null,
     val shakeToDismiss: Boolean = false,
     val autoVibrate: Boolean = true,
     // Bidirectional canonical source link
@@ -312,7 +329,14 @@ data class TaskEntity(
     val linkedSakinahPresetId: Long? = null,
     val recurrenceType: String = "NONE",
     val recurrenceInterval: Int = 1,
+    val recurrenceUnit: String = "DAY",
+    val recurrenceWeekdaysCsv: String = "",
+    val recurrenceStartDateIso: String? = null,
+    val recurrenceEndDateIso: String? = null,
     val reminderOffsetsCsv: String = "",
+    val reminderEnabled: Boolean = false,
+    val alertSoundKey: String = "DEFAULT",
+    val alertSoundUri: String? = null,
     val isCompleted: Boolean = false,
     val completedAtMillis: Long? = null,
     val trashDeletedAtMillis: Long? = null,
@@ -364,10 +388,17 @@ data class OccasionEntity(
     val budgetText: String = "",
     val privateNotes: String = "",
     val recurrenceType: String = "ANNUAL",
+    val recurrenceInterval: Int = 1,
+    val recurrenceUnit: String = "YEAR",
+    val recurrenceWeekdaysCsv: String = "",
+    val recurrenceStartDateIso: String? = null,
+    val recurrenceEndDateIso: String? = null,
     val showAgeOrYears: Boolean = false,
     val baseYear: Int? = null,
     val reminderOffsetsCsv: String = "1440,0",
-    val alertMode: String = "POPUP"
+    val alertMode: String = "POPUP",
+    val alertSoundKey: String = "DEFAULT",
+    val alertSoundUri: String? = null
 )
 
 @Entity(tableName = "medication_people")
@@ -396,6 +427,7 @@ data class MedicationEntity(
     val prescriber: String = "",
     val notes: String = "",
     val alertSoundKey: String = "SOFT_BELL",
+    val alertSoundUri: String? = null,
     val alertVolume: Float = 0.85f,
     val alertMode: String = "FULLSCREEN",
     val keepOverdueUntilAction: Boolean = true,
@@ -442,10 +474,16 @@ data class FinancialObligationEntity(
     val dueDateEpochMillis: Long,
     val recurrenceType: String = "NONE",
     val recurrenceInterval: Int = 1,
+    val recurrenceUnit: String = "MONTH",
+    val recurrenceWeekdaysCsv: String = "",
+    val recurrenceStartDateIso: String? = null,
+    val recurrenceEndDateIso: String? = null,
     val missingDayPolicy: String = "LAST_DAY",
     val reminderOffsetsCsv: String = "1440,0",
     val isSettled: Boolean = false,
-    val alertMode: String = "POPUP"
+    val alertMode: String = "POPUP",
+    val alertSoundKey: String = "DEFAULT",
+    val alertSoundUri: String? = null
 )
 
 @Entity(

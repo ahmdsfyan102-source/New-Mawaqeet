@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.data.local.AppSettingsEntity
+import com.example.data.local.CustomSoundEntity
 import com.example.data.local.PrayerConfigEntity
 import com.example.data.local.SunnahRawatibProgressEntity
 import com.example.domain.format.FormatUtils
@@ -33,6 +34,7 @@ import com.example.platform.AudioPreviewPlayer
 import com.example.platform.BuiltInSounds
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetEmptyState
+import com.example.ui.components.SoundPickerField
 import com.example.ui.theme.*
 
 @Composable
@@ -82,8 +84,11 @@ fun ObligatoryPrayersScreen(
     settings: AppSettingsEntity,
     prayerConfigs: List<PrayerConfigEntity>,
     nowMillis: Long,
+    customSounds: List<CustomSoundEntity> = emptyList(),
     onSaveConfig: (PrayerConfigEntity) -> Unit,
-    onTogglePrayerSnooze: (Boolean) -> Unit
+    onTogglePrayerSnooze: (Boolean) -> Unit,
+    onAddCustomSound: (CustomSoundEntity) -> Unit = {},
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {}
 ) {
     val context = LocalContext.current
     val tokens = LocalMawaqeetTokens.current
@@ -280,31 +285,54 @@ fun ObligatoryPrayersScreen(
                             )
                         }
 
-                        // Sound Selection & Live Preview
-                        Text(if (prayer.key.isSunrise) "صوت التذكير" else "صوت الأذان", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(4.dp))
-                        val soundPool = if (prayer.key.isSunrise) BuiltInSounds.reminderSounds else BuiltInSounds.adhanSounds
+                        // Sound Selection (built-in including أذان محمد القصاص + device audio import)
+                        Spacer(Modifier.height(6.dp))
+                        SoundPickerField(
+                            label = if (prayer.key.isSunrise) "صوت تذكير الشروق" else "صوت الأذان",
+                            selectedSoundKey = cfg.adhanSoundKey,
+                            selectedSoundUri = cfg.adhanSoundUri,
+                            isAdhan = !prayer.key.isSunrise,
+                            customSounds = customSounds,
+                            volume = cfg.adhanVolume,
+                            onSelect = { key, uri ->
+                                onSaveConfig(cfg.copy(adhanSoundKey = key, adhanSoundUri = uri))
+                            },
+                            onAddCustomSound = onAddCustomSound,
+                            onRemoveCustomSound = onRemoveCustomSound,
+                            testTag = "prayer_adhan_sound_${prayer.key.name}"
+                        )
+                        Spacer(Modifier.height(6.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            soundPool.forEach { snd ->
-                                val active = cfg.adhanSoundKey == snd.key
-                                FilterChip(
-                                    selected = active,
-                                    onClick = {
-                                        onSaveConfig(cfg.copy(adhanSoundKey = snd.key))
-                                        previewPlayer.playPreview(snd.key, cfg.adhanVolume)
-                                        playingPreviewKey = "${prayer.key.name}_${snd.key}"
-                                    },
-                                    label = { Text(snd.labelAr.take(12), maxLines = 1) },
-                                    modifier = Modifier.heightIn(min = 48.dp)
+                            Text("مستوى الصوت: ${(cfg.adhanVolume * 100).toInt()}%", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            TextButton(
+                                onClick = {
+                                    if (playingPreviewKey == prayer.key.name) {
+                                        previewPlayer.stop()
+                                        playingPreviewKey = null
+                                    } else {
+                                        previewPlayer.playPreview(
+                                            soundKey = cfg.adhanSoundKey,
+                                            volume = cfg.adhanVolume,
+                                            customUri = cfg.adhanSoundUri,
+                                            isAdhan = !prayer.key.isSunrise
+                                        )
+                                        playingPreviewKey = prayer.key.name
+                                    }
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Icon(
+                                    if (playingPreviewKey == prayer.key.name) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (playingPreviewKey == prayer.key.name) "إيقاف المعاينة" else "معاينة"
                                 )
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (playingPreviewKey == prayer.key.name) "إيقاف" else "معاينة")
                             }
                         }
-
-                        // Volume Slider updating active preview live
-                        Text("مستوى الصوت: ${(cfg.adhanVolume * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
                         Slider(
                             value = cfg.adhanVolume,
                             onValueChange = { v ->
@@ -332,6 +360,20 @@ fun ObligatoryPrayersScreen(
                                 valueRange = 5f..60f,
                                 steps = 10
                             )
+                            SoundPickerField(
+                                label = "نغمة التذكير قبل الأذان",
+                                selectedSoundKey = cfg.preReminderSoundKey,
+                                selectedSoundUri = cfg.preReminderSoundUri,
+                                isAdhan = false,
+                                customSounds = customSounds,
+                                volume = cfg.adhanVolume,
+                                onSelect = { key, uri ->
+                                    onSaveConfig(cfg.copy(preReminderSoundKey = key, preReminderSoundUri = uri))
+                                },
+                                onAddCustomSound = onAddCustomSound,
+                                onRemoveCustomSound = onRemoveCustomSound,
+                                testTag = "prayer_pre_sound_${prayer.key.name}"
+                            )
                         }
 
                         // Independent Post-Adhan Reminder
@@ -357,6 +399,20 @@ fun ObligatoryPrayersScreen(
                                 onValueChange = { onSaveConfig(cfg.copy(postReminderMinutes = it.toInt())) },
                                 valueRange = 5f..45f,
                                 steps = 7
+                            )
+                            SoundPickerField(
+                                label = "نغمة التذكير بعد الأذان",
+                                selectedSoundKey = cfg.postReminderSoundKey,
+                                selectedSoundUri = cfg.postReminderSoundUri,
+                                isAdhan = false,
+                                customSounds = customSounds,
+                                volume = cfg.adhanVolume,
+                                onSelect = { key, uri ->
+                                    onSaveConfig(cfg.copy(postReminderSoundKey = key, postReminderSoundUri = uri))
+                                },
+                                onAddCustomSound = onAddCustomSound,
+                                onRemoveCustomSound = onRemoveCustomSound,
+                                testTag = "prayer_post_sound_${prayer.key.name}"
                             )
                         }
                     }

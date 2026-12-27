@@ -4,7 +4,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -15,11 +17,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.local.*
 import com.example.domain.format.FormatUtils
+import com.example.domain.recurrence.RecurrenceRule
 import com.example.ui.components.MawaqeetCard
-import com.example.ui.components.MawaqeetSearchField
 import com.example.ui.components.MawaqeetEmptyState
+import com.example.ui.components.MawaqeetSearchField
 import com.example.ui.components.NearestEventCard
+import com.example.ui.components.RecurrenceConfigSection
+import com.example.ui.components.SoundPickerField
 import com.example.ui.theme.LocalMawaqeetTokens
+import java.time.Instant
+import java.time.ZoneId
 
 private val FinancialTypes = listOf(
     "BILLS" to "فواتير وخدمات",
@@ -38,10 +45,13 @@ fun FinancialScreen(
     obligations: List<FinancialObligationEntity>,
     distinctParties: List<String>,
     nowMillis: Long,
+    customSounds: List<CustomSoundEntity> = emptyList(),
     onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
     onSaveObligation: (FinancialObligationEntity, List<FinancialInstallmentEntity>) -> Unit,
     onRecordPayment: (Long, Double, String, String) -> Unit,
-    onDeleteObligation: (FinancialObligationEntity) -> Unit
+    onDeleteObligation: (FinancialObligationEntity) -> Unit,
+    onAddCustomSound: (CustomSoundEntity) -> Unit = {},
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {}
 ) {
     val tokens = LocalMawaqeetTokens.current
     var showAdd by remember { mutableStateOf(false) }
@@ -72,6 +82,10 @@ fun FinancialScreen(
     if (showAdd) {
         FinancialEditorDialog(
             distinctParties = distinctParties,
+            timeZoneId = settings.timeZoneId,
+            customSounds = customSounds,
+            onAddCustomSound = onAddCustomSound,
+            onRemoveCustomSound = onRemoveCustomSound,
             onDismiss = { showAdd = false },
             onSave = { ob, insts ->
                 onSaveObligation(ob, insts)
@@ -230,6 +244,10 @@ fun FinancialScreen(
 @Composable
 private fun FinancialEditorDialog(
     distinctParties: List<String>,
+    timeZoneId: String,
+    customSounds: List<CustomSoundEntity>,
+    onAddCustomSound: (CustomSoundEntity) -> Unit,
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit,
     onDismiss: () -> Unit,
     onSave: (FinancialObligationEntity, List<FinancialInstallmentEntity>) -> Unit
 ) {
@@ -240,12 +258,24 @@ private fun FinancialEditorDialog(
     var currency by remember { mutableStateOf("SAR") }
     var totalText by remember { mutableStateOf("") }
     var installmentsCountText by remember { mutableStateOf("1") }
+    val defaultStartIso = remember(timeZoneId) {
+        Instant.ofEpochMilli(System.currentTimeMillis() + 7L * 86_400_000L)
+            .atZone(ZoneId.of(timeZoneId)).toLocalDate().toString()
+    }
+    var recRule by remember {
+        mutableStateOf(RecurrenceRule(type = "NONE", unit = "MONTH", startDateIso = defaultStartIso))
+    }
+    var soundKey by remember { mutableStateOf("DEFAULT") }
+    var soundUri by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("التزام مالي جديد") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("العنوان") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = direction == "OWED_BY_ME", onClick = { direction = "OWED_BY_ME" }, label = { Text("مستحق عليك") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
@@ -273,6 +303,22 @@ private fun FinancialEditorDialog(
                         }
                     }
                 }
+                RecurrenceConfigSection(
+                    rule = recRule,
+                    defaultStartDateIso = defaultStartIso,
+                    onRuleChange = { recRule = it }
+                )
+                SoundPickerField(
+                    label = "نغمة تنبيه الالتزام المالي",
+                    selectedSoundKey = soundKey,
+                    selectedSoundUri = soundUri,
+                    isAdhan = false,
+                    customSounds = customSounds,
+                    onSelect = { k, u -> soundKey = k; soundUri = u },
+                    onAddCustomSound = onAddCustomSound,
+                    onRemoveCustomSound = onRemoveCustomSound,
+                    testTag = "financial_sound_picker"
+                )
             }
         },
         confirmButton = {
@@ -289,7 +335,16 @@ private fun FinancialEditorDialog(
                         currencyCode = currency,
                         totalAmount = total,
                         installmentCount = count,
-                        dueDateEpochMillis = baseDue
+                        dueDateEpochMillis = baseDue,
+                        recurrenceType = recRule.type,
+                        recurrenceInterval = recRule.interval.coerceAtLeast(1),
+                        recurrenceUnit = recRule.unit,
+                        recurrenceWeekdaysCsv = recRule.weekdaysCsv,
+                        recurrenceStartDateIso = if (recRule.isRecurring) recRule.startDateIso ?: defaultStartIso else null,
+                        recurrenceEndDateIso = if (recRule.isRecurring) recRule.endDateIso else null,
+                        missingDayPolicy = recRule.missingDayPolicy,
+                        alertSoundKey = soundKey,
+                        alertSoundUri = soundUri
                     )
                     val perInst = if (count > 0) total / count else total
                     val insts = (1..count).map { idx ->

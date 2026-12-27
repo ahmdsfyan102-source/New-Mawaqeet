@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -20,9 +22,12 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.data.local.*
 import com.example.domain.format.FormatUtils
+import com.example.domain.recurrence.RecurrenceRule
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.NearestEventCard
+import com.example.ui.components.RecurrenceConfigSection
+import com.example.ui.components.SoundPickerField
 import com.example.ui.theme.LocalMawaqeetTokens
 
 private val taskPriorities = listOf(
@@ -58,13 +63,16 @@ fun TasksScreen(
     categories: List<TaskCategoryEntity>,
     projects: List<TaskProjectEntity>,
     history: List<TaskHistoryEntity>,
+    customSounds: List<CustomSoundEntity> = emptyList(),
     onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
     onUpsertTask: (TaskEntity) -> Unit,
     onDeleteParentTask: (TaskEntity, String, Boolean) -> Unit,
     onRestoreTask: (TaskEntity) -> Unit,
     onDeleteTaskPermanent: (TaskEntity) -> Unit,
     onUpsertFolder: (TaskFolderEntity) -> Unit,
-    onUpsertProject: (TaskProjectEntity) -> Unit
+    onUpsertProject: (TaskProjectEntity) -> Unit,
+    onAddCustomSound: (CustomSoundEntity) -> Unit = {},
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {}
 ) {
     val tokens = LocalMawaqeetTokens.current
     val todayIso = remember(settings.timeZoneId) { MawaqeetRepository.todayIso(settings.timeZoneId) }
@@ -127,6 +135,9 @@ fun TasksScreen(
             defaultDateIso = todayIso,
             folders = folders,
             projects = projects,
+            customSounds = customSounds,
+            onAddCustomSound = onAddCustomSound,
+            onRemoveCustomSound = onRemoveCustomSound,
             onDismiss = { showCreate = false; editingTask = null; parentForNewSubtask = null },
             onSave = { onUpsertTask(it); showCreate = false; editingTask = null; parentForNewSubtask = null }
         )
@@ -343,6 +354,9 @@ private fun TaskEditorDialog(
     defaultDateIso: String,
     folders: List<TaskFolderEntity>,
     projects: List<TaskProjectEntity>,
+    customSounds: List<CustomSoundEntity>,
+    onAddCustomSound: (CustomSoundEntity) -> Unit,
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit,
     onDismiss: () -> Unit,
     onSave: (TaskEntity) -> Unit
 ) {
@@ -352,6 +366,21 @@ private fun TaskEditorDialog(
     var priority by remember { mutableStateOf(existing?.priority ?: "MEDIUM") }
     var status by remember { mutableStateOf(existing?.status ?: "NOT_STARTED") }
     var selectedParentId by remember { mutableStateOf(parentTask?.id ?: existing?.parentTaskId) }
+    var reminderEnabled by remember { mutableStateOf(existing?.reminderEnabled ?: false) }
+    var soundKey by remember { mutableStateOf(existing?.alertSoundKey ?: "DEFAULT") }
+    var soundUri by remember { mutableStateOf(existing?.alertSoundUri) }
+    var recRule by remember {
+        mutableStateOf(
+            RecurrenceRule(
+                type = existing?.recurrenceType ?: "NONE",
+                interval = existing?.recurrenceInterval ?: 1,
+                unit = existing?.recurrenceUnit ?: "DAY",
+                weekdaysCsv = existing?.recurrenceWeekdaysCsv ?: "",
+                startDateIso = existing?.recurrenceStartDateIso ?: dueDate.ifBlank { defaultDateIso },
+                endDateIso = existing?.recurrenceEndDateIso
+            )
+        )
+    }
 
     val validParents = remember(allActiveTasks, existing?.id) {
         val currentId = existing?.id ?: 0L
@@ -365,7 +394,10 @@ private fun TaskEditorDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (parentTask != null) "مهمة فرعية تحت: ${parentTask.title}" else if (existing == null) "مهمة جديدة" else "تعديل المهمة") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("عنوان المهمة") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("ملاحظات (اختياري)") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = dueDate, onValueChange = { dueDate = it }, label = { Text("تاريخ الاستحقاق (yyyy-MM-dd)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -400,6 +432,32 @@ private fun TaskEditorDialog(
                         FilterChip(selected = status == k, onClick = { status = k }, label = { Text(lbl) }, modifier = Modifier.heightIn(min = 48.dp))
                     }
                 }
+                RecurrenceConfigSection(
+                    rule = recRule,
+                    defaultStartDateIso = dueDate.ifBlank { defaultDateIso },
+                    onRuleChange = { recRule = it }
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("تفعيل تنبيه المهمة", style = MaterialTheme.typography.labelLarge)
+                    Switch(checked = reminderEnabled, onCheckedChange = { reminderEnabled = it })
+                }
+                if (reminderEnabled) {
+                    SoundPickerField(
+                        label = "نغمة تنبيه المهمة",
+                        selectedSoundKey = soundKey,
+                        selectedSoundUri = soundUri,
+                        isAdhan = false,
+                        customSounds = customSounds,
+                        onSelect = { k, u -> soundKey = k; soundUri = u },
+                        onAddCustomSound = onAddCustomSound,
+                        onRemoveCustomSound = onRemoveCustomSound,
+                        testTag = "task_sound_picker"
+                    )
+                }
             }
         },
         confirmButton = {
@@ -414,6 +472,15 @@ private fun TaskEditorDialog(
                             dueDateIso = dueDate.ifBlank { null },
                             priority = priority,
                             status = status,
+                            recurrenceType = recRule.type,
+                            recurrenceInterval = recRule.interval.coerceAtLeast(1),
+                            recurrenceUnit = recRule.unit,
+                            recurrenceWeekdaysCsv = recRule.weekdaysCsv,
+                            recurrenceStartDateIso = if (recRule.isRecurring) recRule.startDateIso ?: dueDate.ifBlank { defaultDateIso } else null,
+                            recurrenceEndDateIso = if (recRule.isRecurring) recRule.endDateIso else null,
+                            reminderEnabled = reminderEnabled,
+                            alertSoundKey = soundKey,
+                            alertSoundUri = soundUri,
                             isCompleted = done,
                             completedAtMillis = if (done) System.currentTimeMillis() else null
                         )

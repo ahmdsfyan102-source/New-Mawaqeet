@@ -45,6 +45,24 @@ interface SettingsDao {
 }
 
 @Dao
+interface CustomSoundDao {
+    @Query("SELECT * FROM custom_sounds WHERE scope = :scope ORDER BY addedAtMillis DESC")
+    fun observeByScope(scope: String): Flow<List<CustomSoundEntity>>
+
+    @Query("SELECT * FROM custom_sounds ORDER BY addedAtMillis DESC")
+    fun observeAll(): Flow<List<CustomSoundEntity>>
+
+    @Query("SELECT * FROM custom_sounds ORDER BY addedAtMillis DESC")
+    suspend fun getAllOnce(): List<CustomSoundEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(sound: CustomSoundEntity): Long
+
+    @Delete
+    suspend fun delete(sound: CustomSoundEntity)
+}
+
+@Dao
 interface DhikrDao {
     @Query("SELECT * FROM dhikr_items WHERE categoryKey = :category AND isDeleted = 0 ORDER BY sortOrder ASC, originalNumber ASC, id ASC")
     fun observeByCategory(category: String): Flow<List<DhikrItemEntity>>
@@ -154,6 +172,15 @@ interface CalendarDao {
     @Query("DELETE FROM calendar_events WHERE recurrenceSeriesId = :seriesId AND startEpochMillis >= :fromMillis")
     suspend fun deleteFutureOccurrences(seriesId: String, fromMillis: Long)
 
+    @Query("DELETE FROM calendar_events WHERE recurrenceSeriesId = :seriesId")
+    suspend fun deleteWholeSeries(seriesId: String)
+
+    @Query("SELECT * FROM calendar_events WHERE recurrenceSeriesId = :seriesId AND isExceptionOverride = 0 AND isDeletedOccurrence = 0 LIMIT 1")
+    suspend fun getSeriesMasterOnce(seriesId: String): CalendarEventEntity?
+
+    @Query("UPDATE calendar_events SET recurrenceEndDateIso = :endDateIso, recurrenceEndEpochMillis = :endMillis WHERE recurrenceSeriesId = :seriesId AND isExceptionOverride = 0 AND isDeletedOccurrence = 0")
+    suspend fun truncateSeriesEnd(seriesId: String, endDateIso: String, endMillis: Long)
+
     @Query("UPDATE calendar_events SET title = :title, description = :desc, location = :location, effectiveColorKey = :colorKey, reminderMinutesBefore = :remMin WHERE recurrenceSeriesId = :seriesId")
     suspend fun updateWholeSeries(
         seriesId: String,
@@ -163,6 +190,9 @@ interface CalendarDao {
         colorKey: String,
         remMin: Int
     )
+
+    @Query("SELECT * FROM calendar_events WHERE id = :id LIMIT 1")
+    suspend fun getEventByIdOnce(id: Long): CalendarEventEntity?
 
     @Query("SELECT * FROM tasks ORDER BY isCompleted ASC, dueDateIso ASC, id DESC")
     fun observeTasks(): Flow<List<TaskEntity>>

@@ -159,7 +159,12 @@ class FloatingDhikrService : Service() {
             activeView = container
             if (settings.overlaySoundEnabled) {
                 player = AudioPreviewPlayer(this).also {
-                    it.playPreview(settings.overlaySoundKey, settings.overlaySoundVolume)
+                    it.playPreview(
+                        soundKey = settings.overlaySoundKey,
+                        volume = settings.overlaySoundVolume,
+                        customUri = settings.overlaySoundUri,
+                        isAdhan = false
+                    )
                 }
             }
             if (settings.overlayHapticEnabled) HapticsHelper.lightTap(this, true)

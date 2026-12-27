@@ -11,8 +11,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -28,14 +30,19 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.data.local.*
 import com.example.domain.format.FormatUtils
+import com.example.domain.recurrence.RecurrenceRule
 import com.example.platform.PdfExporter
 import com.example.ui.components.CircularTimePickerDialog
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.MawaqeetSearchField
 import com.example.ui.components.NearestEventCard
+import com.example.ui.components.RecurrenceConfigSection
+import com.example.ui.components.SoundPickerField
 import com.example.ui.theme.*
 import kotlinx.coroutines.delay
+import java.time.Instant
+import java.time.ZoneId
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -70,11 +77,14 @@ fun StudyScreen(
     calendarEvents: List<CalendarEventEntity>,
     sakinahPresets: List<SakinahPresetEntity>,
     nowMillis: Long,
+    customSounds: List<CustomSoundEntity> = emptyList(),
     onUpsertSubject: (StudySubjectEntity) -> Unit,
     onDeleteSubject: (StudySubjectEntity, Boolean) -> Unit,
     onUpsertItem: (StudyItemEntity, List<Long>) -> Unit,
     onDeleteItem: (StudyItemEntity, Boolean) -> Unit,
-    onNavigateToCalendar: () -> Unit = {}
+    onNavigateToCalendar: () -> Unit = {},
+    onAddCustomSound: (CustomSoundEntity) -> Unit = {},
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {}
 ) {
     val context = LocalContext.current
     val tokens = LocalMawaqeetTokens.current
@@ -182,6 +192,9 @@ fun StudyScreen(
             use24Hour = settings.use24Hour,
             isDark = tokens.isDark,
             tz = tz,
+            customSounds = customSounds,
+            onAddCustomSound = onAddCustomSound,
+            onRemoveCustomSound = onRemoveCustomSound,
             onDismiss = { editingItemType = null; editingItem = null },
             onSave = { item, sIds ->
                 onUpsertItem(item, sIds)
@@ -627,6 +640,9 @@ private fun StudyItemEditorDialog(
     use24Hour: Boolean,
     isDark: Boolean,
     tz: TimeZone,
+    customSounds: List<CustomSoundEntity>,
+    onAddCustomSound: (CustomSoundEntity) -> Unit,
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit,
     onDismiss: () -> Unit,
     onSave: (StudyItemEntity, List<Long>) -> Unit
 ) {
@@ -640,6 +656,24 @@ private fun StudyItemEditorDialog(
     var hour by remember { mutableIntStateOf(initCal.get(Calendar.HOUR_OF_DAY)) }
     var minute by remember { mutableIntStateOf(initCal.get(Calendar.MINUTE)) }
     var pickTime by remember { mutableStateOf(false) }
+    val defaultDateIso = remember(existing?.startEpochMillis, tz) {
+        Instant.ofEpochMilli(existing?.startEpochMillis ?: System.currentTimeMillis())
+            .atZone(ZoneId.of(tz.id)).toLocalDate().toString()
+    }
+    var recRule by remember {
+        mutableStateOf(
+            RecurrenceRule(
+                type = existing?.recurrenceType ?: "NONE",
+                interval = existing?.recurrenceInterval ?: 1,
+                unit = existing?.recurrenceUnit ?: "WEEK",
+                weekdaysCsv = existing?.recurrenceWeekdaysCsv ?: "",
+                startDateIso = existing?.recurrenceStartDateIso ?: defaultDateIso,
+                endDateIso = existing?.recurrenceEndDateIso
+            )
+        )
+    }
+    var soundKey by remember { mutableStateOf(existing?.alertSoundKey ?: "DEFAULT") }
+    var soundUri by remember { mutableStateOf(existing?.alertSoundUri) }
 
     if (pickTime) {
         CircularTimePickerDialog(hour, minute, use24Hour, onDismiss = { pickTime = false }, onConfirm = { h, m -> hour = h; minute = m; pickTime = false })
@@ -649,7 +683,10 @@ private fun StudyItemEditorDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null) "إضافة نشاط دراسي" else "تعديل النشاط") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("العنوان") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("الوصف (اختياري)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 if (itemType == "EXAM" || itemType == "ASSIGNMENT" || itemType == "PROJECT") {
@@ -658,6 +695,22 @@ private fun StudyItemEditorDialog(
                 OutlinedButton(onClick = { pickTime = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text("الوقت: ${FormatUtils.formatHourMinute(hour, minute, use24Hour)}")
                 }
+                RecurrenceConfigSection(
+                    rule = recRule,
+                    defaultStartDateIso = defaultDateIso,
+                    onRuleChange = { recRule = it }
+                )
+                SoundPickerField(
+                    label = "نغمة تنبيه النشاط الدراسي",
+                    selectedSoundKey = soundKey,
+                    selectedSoundUri = soundUri,
+                    isAdhan = false,
+                    customSounds = customSounds,
+                    onSelect = { k, u -> soundKey = k; soundUri = u },
+                    onAddCustomSound = onAddCustomSound,
+                    onRemoveCustomSound = onRemoveCustomSound,
+                    testTag = "study_sound_picker"
+                )
                 if (subjects.isNotEmpty()) {
                     Text("ربط بمواد (اختياري)", style = MaterialTheme.typography.labelMedium)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -693,11 +746,27 @@ private fun StudyItemEditorDialog(
                     val item = existing?.copy(
                         title = title.trim(), description = desc.trim(), scoreText = score.trim(),
                         startEpochMillis = cal.timeInMillis, endEpochMillis = cal.timeInMillis + 3_600_000L,
-                        colorKey = colorKey, sakinahPresetId = selectedSakinahId
+                        colorKey = colorKey, sakinahPresetId = selectedSakinahId,
+                        recurrenceType = recRule.type,
+                        recurrenceInterval = recRule.interval.coerceAtLeast(1),
+                        recurrenceUnit = recRule.unit,
+                        recurrenceWeekdaysCsv = recRule.weekdaysCsv,
+                        recurrenceStartDateIso = if (recRule.isRecurring) recRule.startDateIso ?: defaultDateIso else null,
+                        recurrenceEndDateIso = if (recRule.isRecurring) recRule.endDateIso else null,
+                        alertSoundKey = soundKey,
+                        alertSoundUri = soundUri
                     ) ?: StudyItemEntity(
                         itemType = itemType, title = title.trim(), description = desc.trim(), scoreText = score.trim(),
                         startEpochMillis = cal.timeInMillis, endEpochMillis = cal.timeInMillis + 3_600_000L,
-                        colorKey = colorKey, sakinahPresetId = selectedSakinahId
+                        colorKey = colorKey, sakinahPresetId = selectedSakinahId,
+                        recurrenceType = recRule.type,
+                        recurrenceInterval = recRule.interval.coerceAtLeast(1),
+                        recurrenceUnit = recRule.unit,
+                        recurrenceWeekdaysCsv = recRule.weekdaysCsv,
+                        recurrenceStartDateIso = if (recRule.isRecurring) recRule.startDateIso ?: defaultDateIso else null,
+                        recurrenceEndDateIso = if (recRule.isRecurring) recRule.endDateIso else null,
+                        alertSoundKey = soundKey,
+                        alertSoundUri = soundUri
                     )
                     onSave(item, selectedSubIds.toList())
                 },

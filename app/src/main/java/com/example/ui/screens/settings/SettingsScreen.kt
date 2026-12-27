@@ -44,9 +44,11 @@ import com.example.domain.home.CarouselCategory
 import com.example.domain.prayer.CalculationMethod
 import com.example.domain.prayer.Madhhab
 import com.example.platform.AudioPreviewPlayer
+import com.example.platform.ReminderScheduler
 import com.example.platform.ShakeDetector
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetSearchField
+import com.example.ui.components.SoundPickerField
 import com.example.ui.components.mawaqeetBottomClearance
 import com.example.ui.screens.home.HomeAndNavRegistry
 import com.example.ui.theme.*
@@ -107,7 +109,10 @@ fun SettingsScreen(
     onRestoreTrip: (TripEntity, Boolean) -> Unit,
     onDeleteTripPermanent: (TripEntity, Boolean, Boolean) -> Unit,
     onResetSettingsOnly: () -> Unit,
-    onFullResetPreservingBackups: () -> Unit
+    onFullResetPreservingBackups: () -> Unit,
+    customSounds: List<CustomSoundEntity> = emptyList(),
+    onAddCustomSound: (CustomSoundEntity) -> Unit = {},
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {}
 ) {
     val tokens = LocalMawaqeetTokens.current
     var activeSubPage by remember { mutableStateOf<String?>(null) }
@@ -120,7 +125,7 @@ fun SettingsScreen(
             "appearance" -> AppearanceSubPage(settings, onSelectFontImmediate, onUpdateSettings, onBack = { activeSubPage = null })
             "time_date" -> TimeAndGeoSubPage(settings, onUpdateSettings, onSearchCities, onResolveTimeZone, onBack = { activeSubPage = null })
             "notifications" -> NotificationsSubPage(settings, notificationGroups, onUpdateSettings, onUpsertNotificationGroup, onBack = { activeSubPage = null })
-            "sound" -> SoundSubPage(settings, onUpdateSettings, onBack = { activeSubPage = null })
+            "sound" -> SoundSubPage(settings, customSounds, onUpdateSettings, onAddCustomSound, onRemoveCustomSound, onBack = { activeSubPage = null })
             "home_nav" -> HomeAndNavSubPage(settings, onUpdateSettings, onBack = { activeSubPage = null })
             "widgets" -> WidgetsSubPage(settings, onUpdateSettings, onBack = { activeSubPage = null })
             "permissions" -> PermissionsSubPage(onBack = { activeSubPage = null })
@@ -1007,16 +1012,76 @@ private fun NotificationsSubPage(
 @Composable
 private fun SoundSubPage(
     settings: AppSettingsEntity,
+    customSounds: List<CustomSoundEntity>,
     onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
+    onAddCustomSound: (CustomSoundEntity) -> Unit,
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val tokens = LocalMawaqeetTokens.current
     val player = remember(context) { AudioPreviewPlayer(context) }
-    DisposableEffect(Unit) { onDispose { player.stop() } }
+    val scheduler = remember(context) { ReminderScheduler(context) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var permStatus by remember { mutableStateOf(scheduler.checkPermissions()) }
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) permStatus = scheduler.checkPermissions()
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(obs)
+            player.stop()
+        }
+    }
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
+        contentPadding = PaddingValues(bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         item { SubPageHeader("الصوت والاهتزاز", onBack) }
+        item {
+            MawaqeetCard(
+                borderColor = if (permStatus.fullyReady) tokens.successColor.copy(alpha = 0.4f) else tokens.warningColor.copy(alpha = 0.6f)
+            ) {
+                Text("جاهزية التنبيهات الدقيقة على الجهاز", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (permStatus.notificationsGranted) "✓ إذن الإشعارات مفعّل" else "⚠ إذن الإشعارات غير مفعّل — قد لا تظهر التنبيهات",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (permStatus.notificationsGranted) tokens.successColor else tokens.errorColor
+                )
+                Text(
+                    text = if (permStatus.exactAlarmsGranted) "✓ إذن التنبيهات الدقيقة مفعّل" else "⚠ إذن التنبيهات الدقيقة غير مفعّل — قد تتأخر الأذانات والتذكيرات",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (permStatus.exactAlarmsGranted) tokens.successColor else tokens.warningColor
+                )
+                if (!permStatus.fullyReady) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        if (!permStatus.notificationsGranted) {
+                            OutlinedButton(
+                                onClick = {
+                                    val i = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    runCatching { context.startActivity(i) }
+                                },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            ) { Text("فتح إعدادات الإشعارات") }
+                        }
+                        if (!permStatus.exactAlarmsGranted && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                            OutlinedButton(
+                                onClick = {
+                                    val i = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))
+                                    runCatching { context.startActivity(i) }
+                                },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            ) { Text("تفعيل التنبيه الدقيق") }
+                        }
+                    }
+                }
+            }
+        }
         item {
             MawaqeetCard {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -1029,8 +1094,21 @@ private fun SoundSubPage(
                 }
                 Text("مستوى الصوت: ${(settings.globalSoundVolume * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
                 Slider(value = settings.globalSoundVolume, onValueChange = { v -> onUpdateSettings { it.copy(globalSoundVolume = v) } })
-                Spacer(Modifier.height(6.dp))
-                Button(onClick = { player.playPreview("SOFT_BELL", settings.globalSoundVolume) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Spacer(Modifier.height(8.dp))
+                SoundPickerField(
+                    label = "النغمة الافتراضية للتذكيرات",
+                    selectedSoundKey = if (!settings.customSoundUri.isNullOrBlank()) "CUSTOM" else "DEFAULT",
+                    selectedSoundUri = settings.customSoundUri,
+                    isAdhan = false,
+                    customSounds = customSounds,
+                    volume = settings.globalSoundVolume,
+                    onSelect = { _, uri -> onUpdateSettings { it.copy(customSoundUri = uri) } },
+                    onAddCustomSound = onAddCustomSound,
+                    onRemoveCustomSound = onRemoveCustomSound,
+                    testTag = "settings_default_alert_sound_picker"
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = { player.playPreview(if (!settings.customSoundUri.isNullOrBlank()) "CUSTOM" else "SOFT_BELL", settings.globalSoundVolume, settings.customSoundUri, isAdhan = false) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
                     Text("تجربة الصوت")

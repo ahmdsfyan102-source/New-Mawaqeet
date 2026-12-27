@@ -27,12 +27,16 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.example.data.local.AppSettingsEntity
+import com.example.data.local.CustomSoundEntity
 import com.example.data.local.OccasionAttachmentEntity
 import com.example.data.local.OccasionEntity
+import com.example.domain.recurrence.RecurrenceRule
 import com.example.platform.LocalMediaStorage
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.NearestEventCard
+import com.example.ui.components.RecurrenceConfigSection
+import com.example.ui.components.SoundPickerField
 import com.example.ui.theme.LocalMawaqeetTokens
 import java.io.File
 import java.text.SimpleDateFormat
@@ -53,11 +57,14 @@ fun OccasionsScreen(
     settings: AppSettingsEntity,
     occasions: List<OccasionEntity>,
     attachments: List<OccasionAttachmentEntity> = emptyList(),
+    customSounds: List<CustomSoundEntity> = emptyList(),
     onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
     onUpsert: (OccasionEntity) -> Unit,
     onDelete: (OccasionEntity) -> Unit,
     onUpsertAttachment: (OccasionAttachmentEntity) -> Unit = {},
-    onDeleteAttachment: (OccasionAttachmentEntity) -> Unit = {}
+    onDeleteAttachment: (OccasionAttachmentEntity) -> Unit = {},
+    onAddCustomSound: (CustomSoundEntity) -> Unit = {},
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {}
 ) {
     val context = LocalContext.current
     val tokens = LocalMawaqeetTokens.current
@@ -110,6 +117,9 @@ fun OccasionsScreen(
     if (showAdd || editingOccasion != null) {
         OccasionEditorDialog(
             existing = editingOccasion,
+            customSounds = customSounds,
+            onAddCustomSound = onAddCustomSound,
+            onRemoveCustomSound = onRemoveCustomSound,
             onDismiss = { showAdd = false; editingOccasion = null },
             onSave = {
                 onUpsert(it)
@@ -291,6 +301,9 @@ fun OccasionsScreen(
 @Composable
 private fun OccasionEditorDialog(
     existing: OccasionEntity? = null,
+    customSounds: List<CustomSoundEntity>,
+    onAddCustomSound: (CustomSoundEntity) -> Unit,
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit,
     onDismiss: () -> Unit,
     onSave: (OccasionEntity) -> Unit
 ) {
@@ -305,6 +318,20 @@ private fun OccasionEditorDialog(
     var notes by remember { mutableStateOf(existing?.privateNotes ?: "") }
     var coverPath by remember { mutableStateOf(existing?.coverImagePath) }
     var alertMode by remember { mutableStateOf(existing?.alertMode ?: "POPUP") }
+    var soundKey by remember { mutableStateOf(existing?.alertSoundKey ?: "DEFAULT") }
+    var soundUri by remember { mutableStateOf(existing?.alertSoundUri) }
+    var recRule by remember {
+        mutableStateOf(
+            RecurrenceRule(
+                type = existing?.recurrenceType ?: "ANNUAL",
+                interval = existing?.recurrenceInterval ?: 1,
+                unit = existing?.recurrenceUnit ?: "YEAR",
+                weekdaysCsv = existing?.recurrenceWeekdaysCsv ?: "",
+                startDateIso = existing?.recurrenceStartDateIso ?: dateIso,
+                endDateIso = existing?.recurrenceEndDateIso
+            )
+        )
+    }
     var selectedOffsets by remember {
         mutableStateOf(
             (existing?.reminderOffsetsCsv ?: "1440,0")
@@ -340,6 +367,12 @@ private fun OccasionEditorDialog(
                     Spacer(Modifier.width(6.dp))
                     Text(if (coverPath == null) "صورة غلاف (اختياري)" else "تغيير صورة الغلاف ✓")
                 }
+
+                RecurrenceConfigSection(
+                    rule = recRule,
+                    defaultStartDateIso = dateIso,
+                    onRuleChange = { recRule = it }
+                )
 
                 // Multi-reminder offsets
                 Text("تذكيرات المناسبة (متعددة)", style = MaterialTheme.typography.labelMedium)
@@ -390,6 +423,18 @@ private fun OccasionEditorDialog(
                     )
                 }
 
+                SoundPickerField(
+                    label = "نغمة تنبيه المناسبة",
+                    selectedSoundKey = soundKey,
+                    selectedSoundUri = soundUri,
+                    isAdhan = false,
+                    customSounds = customSounds,
+                    onSelect = { k, u -> soundKey = k; soundUri = u },
+                    onAddCustomSound = onAddCustomSound,
+                    onRemoveCustomSound = onRemoveCustomSound,
+                    testTag = "occasion_sound_picker"
+                )
+
                 OutlinedTextField(value = timeText, onValueChange = { timeText = it }, label = { Text("الوقت (اختياري HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = people, onValueChange = { people = it }, label = { Text("الأشخاص المرتبطون (اختياري)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = location, onValueChange = { location = it }, label = { Text("الموقع (اختياري)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -411,8 +456,16 @@ private fun OccasionEditorDialog(
                         location = location.trim(),
                         privateNotes = notes.trim(),
                         coverImagePath = coverPath,
+                        recurrenceType = recRule.type,
+                        recurrenceInterval = recRule.interval.coerceAtLeast(1),
+                        recurrenceUnit = recRule.unit,
+                        recurrenceWeekdaysCsv = recRule.weekdaysCsv,
+                        recurrenceStartDateIso = if (recRule.isRecurring) recRule.startDateIso ?: dateIso.trim() else null,
+                        recurrenceEndDateIso = if (recRule.isRecurring) recRule.endDateIso else null,
                         reminderOffsetsCsv = offsetsCsv,
-                        alertMode = alertMode
+                        alertMode = alertMode,
+                        alertSoundKey = soundKey,
+                        alertSoundUri = soundUri
                     )
                     onSave(entity)
                 },

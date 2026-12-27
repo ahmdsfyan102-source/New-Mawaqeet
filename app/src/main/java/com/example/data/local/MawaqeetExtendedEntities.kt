@@ -61,6 +61,15 @@ data class StudyItemEntity(
     val colorKey: String = "ROYAL_BLUE",
     val calendarEventId: Long? = null,
     val sakinahPresetId: Long? = null,
+    val recurrenceType: String = "NONE",
+    val recurrenceInterval: Int = 1,
+    val recurrenceUnit: String = "WEEK",
+    val recurrenceWeekdaysCsv: String = "",
+    val recurrenceStartDateIso: String? = null,
+    val recurrenceEndDateIso: String? = null,
+    val alertSoundKey: String = "DEFAULT",
+    val alertSoundUri: String? = null,
+    val alertMode: String = "POPUP",
     val createdAtMillis: Long = System.currentTimeMillis()
 )
 
@@ -159,7 +168,10 @@ data class TripReminderEntity(
     val tripId: Long,
     val minutesBefore: Int,
     val label: String = "",
-    val isEnabled: Boolean = true
+    val isEnabled: Boolean = true,
+    val alertMode: String = "POPUP",
+    val alertSoundKey: String = "DEFAULT",
+    val alertSoundUri: String? = null
 )
 
 // ==================== NOTES EXTENSIONS (NO NOTE REMINDERS, NO OCR/STT) ====================

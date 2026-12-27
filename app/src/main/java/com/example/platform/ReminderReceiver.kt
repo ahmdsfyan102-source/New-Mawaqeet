@@ -28,7 +28,9 @@ class ReminderReceiver : BroadcastReceiver() {
         val autoVibrate = intent.getBooleanExtra("auto_vibrate", true)
         val snoozeAllowed = intent.getBooleanExtra("snooze_allowed", true)
         val soundKey = intent.getStringExtra("sound_key") ?: "SOFT_BELL"
+        val soundUri = intent.getStringExtra("sound_uri")
         val volume = intent.getFloatExtra("volume", 0.85f)
+        val entityId = intent.getLongExtra("entity_id", 0L)
 
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
@@ -85,6 +87,7 @@ class ReminderReceiver : BroadcastReceiver() {
                     putExtra("auto_vibrate", autoVibrate)
                     putExtra("snooze_allowed", snoozeAllowed)
                     putExtra("sound_key", soundKey)
+                    if (!soundUri.isNullOrBlank()) putExtra("sound_uri", soundUri)
                     putExtra("volume", volume)
                 }
 
@@ -132,6 +135,35 @@ class ReminderReceiver : BroadcastReceiver() {
                 val canLaunchDirect = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || Settings.canDrawOverlays(context)
                 if (alertMode == "FULLSCREEN" && canLaunchDirect) {
                     runCatching { context.startActivity(alertIntent) }
+                }
+
+                // Re-schedule next occurrence for recurring alerts without waiting for app launch
+                if (app != null && settings != null && entityId > 0L) {
+                    val scheduler = app.container.reminderScheduler
+                    val db = app.container.database
+                    val nextNow = System.currentTimeMillis() + 2_000L
+                    runCatching {
+                        when (section) {
+                            "APPOINTMENT" -> db.calendarDao().getEventByIdOnce(entityId)?.let {
+                                ReminderReconciler.scheduleEvent(scheduler, it, settings.timeZoneId, nextNow)
+                            }
+                            "OCCASION" -> db.lifeModulesDao().getOccasionsOnce().firstOrNull { it.id == entityId }?.let {
+                                ReminderReconciler.scheduleOccasion(scheduler, it, settings.timeZoneId, nextNow)
+                            }
+                            "FINANCIAL" -> db.lifeModulesDao().getObligationOnce(entityId)?.let {
+                                ReminderReconciler.scheduleFinancial(scheduler, it, settings.timeZoneId, nextNow)
+                            }
+                            "MEDICATION" -> db.lifeModulesDao().getMedicationOnce(entityId)?.let {
+                                ReminderReconciler.scheduleMedication(scheduler, it, settings.timeZoneId, nextNow)
+                            }
+                            "STUDY" -> db.studyDao().getItemsOnce().firstOrNull { it.id == entityId }?.let {
+                                ReminderReconciler.scheduleStudyItem(scheduler, it, settings.timeZoneId, nextNow)
+                            }
+                            "TASK" -> db.calendarDao().observeTasks().first().firstOrNull { it.id == entityId }?.let {
+                                ReminderReconciler.scheduleTask(scheduler, it, settings.timeZoneId, nextNow)
+                            }
+                        }
+                    }
                 }
             } finally {
                 pendingResult.finish()

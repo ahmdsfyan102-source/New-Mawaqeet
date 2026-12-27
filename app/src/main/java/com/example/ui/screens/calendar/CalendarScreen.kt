@@ -1,5 +1,10 @@
 package com.example.ui.screens.calendar
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,22 +36,30 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import com.example.platform.HapticsHelper
-import kotlin.math.roundToInt
 import com.example.data.local.*
 import com.example.domain.calendar.HijriCalendar
 import com.example.domain.calendar.ReligiousOccasions
 import com.example.domain.calendar.TimeBlockLayoutEngine
 import com.example.domain.format.FormatUtils
 import com.example.domain.recurrence.RecurrenceEngine
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import com.example.domain.recurrence.RecurrenceRule
+import com.example.domain.recurrence.RecurrenceScope
+import com.example.platform.HapticsHelper
 import com.example.ui.components.CircularTimePickerDialog
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetSearchField
+import com.example.ui.components.RecurrenceConfigSection
+import com.example.ui.components.SoundPickerField
 import com.example.ui.components.mawaqeetBottomClearance
 import com.example.ui.theme.*
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.Calendar
 import java.util.TimeZone
+import java.util.UUID
+import kotlin.math.roundToInt
 
 @Composable
 fun CalendarScreen(
@@ -54,23 +67,31 @@ fun CalendarScreen(
     events: List<CalendarEventEntity>,
     categories: List<TimeBlockCategoryEntity>,
     tasks: List<TaskEntity>,
+    customSounds: List<CustomSoundEntity> = emptyList(),
     onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
     onUpsertEvent: (CalendarEventEntity) -> Unit,
     onDeleteEvent: (CalendarEventEntity) -> Unit,
+    onRecurringEdit: (original: CalendarEventEntity, updated: CalendarEventEntity, scope: RecurrenceScope) -> Unit = { _, ev, _ -> onUpsertEvent(ev) },
+    onRecurringDelete: (occurrence: CalendarEventEntity, scope: RecurrenceScope) -> Unit = { ev, _ -> onDeleteEvent(ev) },
     onUpsertCategory: (TimeBlockCategoryEntity) -> Unit,
     onDeleteCategory: (TimeBlockCategoryEntity) -> Unit,
     onChangeBlockColorSingle: (CalendarEventEntity, String) -> Unit,
     onChangeCategoryAndAllBlocksColor: (Long, String) -> Unit,
-    onToggleTask: (TaskEntity) -> Unit
+    onToggleTask: (TaskEntity) -> Unit,
+    onAddCustomSound: (CustomSoundEntity) -> Unit = {},
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {}
 ) {
     val tokens = LocalMawaqeetTokens.current
     val tz = remember(settings.timeZoneId) { TimeZone.getTimeZone(settings.timeZoneId) }
+    val zoneId = remember(settings.timeZoneId) { ZoneId.of(settings.timeZoneId) }
 
-    // 0 = Traditional Calendar, 1 = Time Blocks (persisted split mode: BOTH | CALENDAR_ONLY | TIMEBLOCK_ONLY)
+    // 0 = Ordinary Calendar, 1 = Block Time (split calendar removed; single active calendar at a time)
     var activeType by remember(settings.lastCalendarType) { mutableIntStateOf(settings.lastCalendarType.coerceIn(0, 1)) }
-    var splitMode by remember(settings.calendarSplitMode) { mutableStateOf(settings.calendarSplitMode.ifBlank { "BOTH" }) }
-    var splitRatio by remember(settings.calendarSplitRatio) { mutableFloatStateOf(settings.calendarSplitRatio.coerceIn(0.22f, 0.78f)) }
     val activeViewMode = if (activeType == 0) settings.traditionalCalendarView else settings.timeBlockCalendarView
+
+    // Draggable collapsible controls panel (shared behavior for both Ordinary Calendar & Block Time)
+    var controlsExpanded by remember { mutableStateOf(true) }
+    var dragAccumulatedPx by remember { mutableFloatStateOf(0f) }
 
     var anchorMillis by remember { mutableLongStateOf(startOfDay(System.currentTimeMillis(), tz)) }
     var selectedDayMillis by remember { mutableLongStateOf(startOfDay(System.currentTimeMillis(), tz)) }
@@ -82,14 +103,31 @@ fun CalendarScreen(
     var editingBlock by remember { mutableStateOf<CalendarEventEntity?>(null) }
     var prefilledCreateRange by remember { mutableStateOf<Pair<Long, Long>?>(null) }
     var colorScopePending by remember { mutableStateOf<Pair<CalendarEventEntity, String>?>(null) }
+    var editScopePending by remember { mutableStateOf<Pair<CalendarEventEntity, CalendarEventEntity>?>(null) }
+    var deleteScopePending by remember { mutableStateOf<CalendarEventEntity?>(null) }
 
-    val expandedRangeStart = remember(anchorMillis) { anchorMillis - 45L * 86_400_000L }
-    val expandedRangeEnd = remember(anchorMillis) { anchorMillis + 45L * 86_400_000L }
+    val anchorDate = remember(anchorMillis, tz.id) { BlockTimeDateHelpers.localDateFromMillis(anchorMillis, tz) }
+    val (expandedRangeStart, expandedRangeEnd) = remember(anchorDate, activeViewMode, zoneId) {
+        if (activeViewMode == "YEAR") {
+            val s = LocalDate.of(anchorDate.year, 1, 1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+            val e = LocalDate.of(anchorDate.year, 12, 31).atTime(23, 59, 59).atZone(zoneId).toInstant().toEpochMilli()
+            s to e
+        } else {
+            val s = anchorDate.minusDays(45).atStartOfDay(zoneId).toInstant().toEpochMilli()
+            val e = anchorDate.plusDays(45).atTime(23, 59, 59).atZone(zoneId).toInstant().toEpochMilli()
+            s to e
+        }
+    }
+
     val expandedEvents = remember(events, expandedRangeStart, expandedRangeEnd, settings.timeZoneId, searchQuery, sourceFilter) {
         RecurrenceEngine.expandEventsInRange(events, expandedRangeStart, expandedRangeEnd, settings.timeZoneId)
             .filter { !it.isHiddenFromCalendar }
             .filter { sourceFilter == "ALL" || it.sourceType == sourceFilter }
-            .filter { searchQuery.isBlank() || it.title.contains(searchQuery, ignoreCase = true) || it.description.contains(searchQuery, ignoreCase = true) }
+            .filter {
+                searchQuery.isBlank() ||
+                    it.title.contains(searchQuery, ignoreCase = true) ||
+                    it.description.contains(searchQuery, ignoreCase = true)
+            }
     }
 
     val anchorCal = remember(anchorMillis, tz) { Calendar.getInstance(tz).apply { timeInMillis = anchorMillis } }
@@ -117,17 +155,24 @@ fun CalendarScreen(
     }
 
     if (showAddBlockDialog || editingBlock != null) {
+        val currentEdit = editingBlock
         TimeBlockEditorDialog(
             initialDayMillis = selectedDayMillis,
-            existing = editingBlock,
+            existing = currentEdit,
             prefilledRangeMillis = prefilledCreateRange,
             categories = categories,
+            customSounds = customSounds,
             use24Hour = settings.use24Hour,
             isDark = tokens.isDark,
             tz = tz,
+            onAddCustomSound = onAddCustomSound,
+            onRemoveCustomSound = onRemoveCustomSound,
             onDismiss = { showAddBlockDialog = false; editingBlock = null; prefilledCreateRange = null },
             onSave = { ev, chosenColorKey, colorChangedFromCategory ->
-                if (colorChangedFromCategory && editingBlock != null && editingBlock!!.categoryId != null) {
+                val isRecurringExisting = currentEdit != null && !currentEdit.recurrenceSeriesId.isNullOrBlank()
+                if (isRecurringExisting) {
+                    editScopePending = currentEdit!! to ev
+                } else if (colorChangedFromCategory && currentEdit != null && currentEdit.categoryId != null) {
                     colorScopePending = ev to chosenColorKey
                 } else {
                     onUpsertEvent(ev)
@@ -136,9 +181,45 @@ fun CalendarScreen(
                 editingBlock = null
                 prefilledCreateRange = null
             },
-            onDelete = if (editingBlock != null) {
-                { onDeleteEvent(editingBlock!!); editingBlock = null; prefilledCreateRange = null }
+            onDelete = if (currentEdit != null) {
+                {
+                    if (!currentEdit.recurrenceSeriesId.isNullOrBlank()) {
+                        deleteScopePending = currentEdit
+                    } else {
+                        onDeleteEvent(currentEdit)
+                    }
+                    editingBlock = null
+                    prefilledCreateRange = null
+                }
             } else null
+        )
+    }
+
+    if (editScopePending != null) {
+        val (orig, updated) = editScopePending!!
+        RecurringScopeDialog(
+            title = "تعديل الكتلة المتكررة",
+            subtitle = "اختر نطاق تطبيق التعديلات على هذه السلسلة:",
+            isDelete = false,
+            onSelectScope = { scope ->
+                onRecurringEdit(orig, updated, scope)
+                editScopePending = null
+            },
+            onDismiss = { editScopePending = null }
+        )
+    }
+
+    if (deleteScopePending != null) {
+        val target = deleteScopePending!!
+        RecurringScopeDialog(
+            title = "حذف الكتلة المتكررة",
+            subtitle = "اختر نطاق الحذف من هذه السلسلة:",
+            isDelete = true,
+            onSelectScope = { scope ->
+                onRecurringDelete(target, scope)
+                deleteScopePending = null
+            },
+            onDismiss = { deleteScopePending = null }
         )
     }
 
@@ -165,51 +246,42 @@ fun CalendarScreen(
         )
     }
 
+    if (showCalendarSettings) {
+        CalendarSettingsDialog(
+            settings = settings,
+            onDismiss = { showCalendarSettings = false },
+            onUpdateSettings = onUpdateSettings
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = tokens.spacing.screenPadding)
     ) {
-        if (showCalendarSettings) {
-            CalendarSettingsDialog(
-                settings = settings,
-                onDismiss = { showCalendarSettings = false },
-                onUpdateSettings = onUpdateSettings
-            )
-        }
-
-        // Two separate calendar types + Split view chip (remembered persistently)
+        // Two clean modes: Ordinary Calendar | Block Time (no split calendar)
         Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterChip(
-                selected = splitMode == "CALENDAR_ONLY",
+                selected = activeType == 0,
                 onClick = {
                     activeType = 0
-                    splitMode = "CALENDAR_ONLY"
-                    onUpdateSettings { it.copy(lastCalendarType = 0, calendarSplitMode = "CALENDAR_ONLY") }
+                    onUpdateSettings { it.copy(lastCalendarType = 0) }
                 },
+                leadingIcon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 label = { Text("التقويم", maxLines = 1) },
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("calendar_type_traditional")
             )
             FilterChip(
-                selected = splitMode == "BOTH",
-                onClick = {
-                    splitMode = "BOTH"
-                    onUpdateSettings { it.copy(calendarSplitMode = "BOTH") }
-                },
-                label = { Text("مقسّم", maxLines = 1) },
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("calendar_type_split")
-            )
-            FilterChip(
-                selected = splitMode == "TIMEBLOCK_ONLY",
+                selected = activeType == 1,
                 onClick = {
                     activeType = 1
-                    splitMode = "TIMEBLOCK_ONLY"
-                    onUpdateSettings { it.copy(lastCalendarType = 1, calendarSplitMode = "TIMEBLOCK_ONLY") }
+                    onUpdateSettings { it.copy(lastCalendarType = 1) }
                 },
-                label = { Text("الكتل", maxLines = 1) },
+                leadingIcon = { Icon(Icons.Rounded.ViewWeek, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                label = { Text("الكتل الزمنية", maxLines = 1) },
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("calendar_type_timeblocks")
             )
         }
@@ -237,110 +309,201 @@ fun CalendarScreen(
             }
         }
 
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val filters = listOf(
-                "ALL" to "الكل",
-                "MANUAL" to "يدوي",
-                "LESSON" to "دروس",
-                "EXAM" to "اختبارات",
-                "STUDY_SESSION" to "مذاكرة",
-                "TRIP" to "سفر"
-            )
-            items(filters) { (key, lbl) ->
-                FilterChip(
-                    selected = sourceFilter == key,
-                    onClick = { sourceFilter = key },
-                    label = { Text(lbl) },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                )
-            }
-        }
-
-        // Independent Year / Month / Week / Day View Mode selector
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // Vertically Draggable Collapsible Controls Panel (below search bar, above calendar content)
+        val density = LocalDensity.current
+        val collapseThresholdPx = with(density) { 28.dp.toPx() }
+        Surface(
+            shape = RoundedCornerShape(tokens.corners.medium),
+            color = tokens.cardSurfaceColor.copy(alpha = 0.65f),
+            border = androidx.compose.foundation.BorderStroke(1.dp, tokens.cardBorderColor),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 4.dp)
+                .testTag("calendar_collapsible_controls_panel")
         ) {
-            listOf("YEAR" to "سنوي", "MONTH" to "شهري", "WEEK" to "أسبوعي", "DAY" to "يومي").forEach { (key, lbl) ->
-                FilterChip(
-                    selected = activeViewMode == key,
-                    onClick = {
-                        onUpdateSettings {
-                            if (activeType == 0) it.copy(traditionalCalendarView = key)
-                            else it.copy(timeBlockCalendarView = key)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                AnimatedVisibility(
+                    visible = controlsExpanded,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 8.dp, end = 8.dp, top = 6.dp)
+                    ) {
+                        // Source Filters
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val filters = listOf(
+                                "ALL" to "الكل",
+                                "MANUAL" to "يدوي",
+                                "LESSON" to "دروس",
+                                "EXAM" to "اختبارات",
+                                "STUDY_SESSION" to "مذاكرة",
+                                "TRIP" to "سفر"
+                            )
+                            items(filters) { (key, lbl) ->
+                                FilterChip(
+                                    selected = sourceFilter == key,
+                                    onClick = { sourceFilter = key },
+                                    label = { Text(lbl) },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                )
+                            }
                         }
-                    },
-                    label = { Text(lbl, maxLines = 1) },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            TextButton(
-                onClick = {
-                    val today = startOfDay(System.currentTimeMillis(), tz)
-                    anchorMillis = today
-                    selectedDayMillis = today
-                },
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) { Text("اليوم") }
-            if (activeType == 1) {
-                IconButton(onClick = { showCategoriesDialog = true }) {
-                    Icon(Icons.Rounded.Category, contentDescription = "تصنيفات الكتل")
+
+                        // Year / Month / Week / Day View Mode selector + Today + Categories
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf("YEAR" to "سنوي", "MONTH" to "شهري", "WEEK" to "أسبوعي", "DAY" to "يومي").forEach { (key, lbl) ->
+                                FilterChip(
+                                    selected = activeViewMode == key,
+                                    onClick = {
+                                        onUpdateSettings {
+                                            if (activeType == 0) it.copy(traditionalCalendarView = key)
+                                            else it.copy(timeBlockCalendarView = key)
+                                        }
+                                    },
+                                    label = { Text(lbl, maxLines = 1) },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("calendar_view_$key")
+                                )
+                            }
+                            Spacer(Modifier.weight(1f))
+                            TextButton(
+                                onClick = {
+                                    val today = startOfDay(System.currentTimeMillis(), tz)
+                                    anchorMillis = today
+                                    selectedDayMillis = today
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("calendar_today_btn")
+                            ) { Text("اليوم") }
+                            if (activeType == 1) {
+                                IconButton(
+                                    onClick = { showCategoriesDialog = true },
+                                    modifier = Modifier.testTag("calendar_categories_btn")
+                                ) {
+                                    Icon(Icons.Rounded.Category, contentDescription = "تصنيفات الكتل")
+                                }
+                            }
+                        }
+
+                        // Period Navigation
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    anchorMillis = shiftAnchor(anchorMillis, activeViewMode, -1, tz)
+                                    if (activeViewMode == "DAY") selectedDayMillis = anchorMillis
+                                },
+                                modifier = Modifier.testTag("calendar_prev_btn")
+                            ) { Icon(Icons.Rounded.ChevronRight, contentDescription = "السابق") }
+                            Text(
+                                monthHeaderText,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            IconButton(
+                                onClick = {
+                                    anchorMillis = shiftAnchor(anchorMillis, activeViewMode, +1, tz)
+                                    if (activeViewMode == "DAY") selectedDayMillis = anchorMillis
+                                },
+                                modifier = Modifier.testTag("calendar_next_btn")
+                            ) { Icon(Icons.Rounded.ChevronLeft, contentDescription = "التالي") }
+                        }
+                    }
+                }
+
+                // Dedicated Draggable Handle Bar: drag down to collapse, drag up to expand (or tap to toggle)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 34.dp)
+                        .clickable { controlsExpanded = !controlsExpanded }
+                        .pointerInput(collapseThresholdPx) {
+                            detectVerticalDragGestures(
+                                onDragStart = { dragAccumulatedPx = 0f },
+                                onDragEnd = { dragAccumulatedPx = 0f },
+                                onDragCancel = { dragAccumulatedPx = 0f },
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragAccumulatedPx += dragAmount
+                                    if (dragAccumulatedPx > collapseThresholdPx && controlsExpanded) {
+                                        controlsExpanded = false
+                                        dragAccumulatedPx = 0f
+                                    } else if (dragAccumulatedPx < -collapseThresholdPx && !controlsExpanded) {
+                                        controlsExpanded = true
+                                        dragAccumulatedPx = 0f
+                                    }
+                                }
+                            )
+                        }
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .testTag("calendar_collapsible_handle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (controlsExpanded) "اسحب للأسفل لطي الأدوات" else monthHeaderText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.secondaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(42.dp)
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(tokens.gold.copy(alpha = 0.78f))
+                    )
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                        Icon(
+                            imageVector = if (controlsExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = if (controlsExpanded) "طي لوحة التحكم" else "توسيع لوحة التحكم",
+                            tint = tokens.goldText,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
 
-        // Period Navigation
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        // Main Single Calendar Content Area
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(bottom = mawaqeetBottomClearance(extra = 4.dp))
         ) {
-            IconButton(onClick = {
-                anchorMillis = shiftAnchor(anchorMillis, activeViewMode, -1, tz)
-                if (activeViewMode == "DAY") selectedDayMillis = anchorMillis
-            }) { Icon(Icons.Rounded.ChevronRight, contentDescription = "السابق") }
-            Text(monthHeaderText, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            IconButton(onClick = {
-                anchorMillis = shiftAnchor(anchorMillis, activeViewMode, +1, tz)
-                if (activeViewMode == "DAY") selectedDayMillis = anchorMillis
-            }) { Icon(Icons.Rounded.ChevronLeft, contentDescription = "التالي") }
-        }
-
-        if (activeViewMode == "YEAR") {
-            YearOverviewBody(
-                anchorMillis = anchorMillis,
-                tz = tz,
-                onPickMonth = { monthIdx ->
-                    val c = Calendar.getInstance(tz).apply {
-                        timeInMillis = anchorMillis
-                        set(Calendar.MONTH, monthIdx)
-                        set(Calendar.DAY_OF_MONTH, 1)
-                    }
-                    anchorMillis = startOfDay(c.timeInMillis, tz)
-                    selectedDayMillis = anchorMillis
-                    onUpdateSettings {
-                        if (activeType == 0) it.copy(traditionalCalendarView = "MONTH")
-                        else it.copy(timeBlockCalendarView = "MONTH")
-                    }
-                },
-                modifier = Modifier.weight(1f).padding(bottom = mawaqeetBottomClearance(extra = 4.dp))
-            )
-        } else {
-            val density = LocalDensity.current
-            BoxWithConstraints(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(bottom = mawaqeetBottomClearance(extra = 4.dp))
-            ) {
-                val isWide = maxWidth >= 680.dp
-                val totalAxisPx = with(density) { (if (isWide) maxWidth else maxHeight).toPx().coerceAtLeast(1f) }
-
-                val calendarPane: @Composable (Modifier) -> Unit = { mod ->
+            if (activeType == 0) {
+                if (activeViewMode == "YEAR") {
+                    YearOverviewBody(
+                        anchorMillis = anchorMillis,
+                        tz = tz,
+                        onPickMonth = { monthIdx ->
+                            val c = Calendar.getInstance(tz).apply {
+                                timeInMillis = anchorMillis
+                                set(Calendar.MONTH, monthIdx)
+                                set(Calendar.DAY_OF_MONTH, 1)
+                            }
+                            anchorMillis = startOfDay(c.timeInMillis, tz)
+                            selectedDayMillis = anchorMillis
+                            onUpdateSettings { it.copy(traditionalCalendarView = "MONTH") }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
                     TraditionalCalendarBody(
-                        viewMode = settings.traditionalCalendarView.let { if (it == "YEAR") "MONTH" else it },
+                        viewMode = activeViewMode,
                         anchorMillis = anchorMillis,
                         selectedDayMillis = selectedDayMillis,
                         weekStartDay = settings.weekStartDay,
@@ -354,16 +517,93 @@ fun CalendarScreen(
                         onSelectDay = { selectedDayMillis = it },
                         onClickEvent = { editingBlock = it },
                         onToggleTask = onToggleTask,
-                        onAddBlock = { showAddBlockDialog = true },
-                        modifier = mod
+                        onAddBlock = { prefilledCreateRange = null; showAddBlockDialog = true },
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
-
-                val timeBlocksPane: @Composable (Modifier) -> Unit = { mod ->
-                    TimeBlocksBody(
-                        viewMode = settings.timeBlockCalendarView.let { if (it == "YEAR") "WEEK" else it },
-                        selectedDayMillis = selectedDayMillis,
+            } else {
+                // Block Time Views: Redesigned YEAR, MONTH, WEEK, and interactive DAY timeline
+                when (activeViewMode) {
+                    "YEAR" -> BlockTimeYearlyView(
+                        year = anchorDate.year,
                         weekStartDay = settings.weekStartDay,
+                        events = expandedEvents,
+                        tz = tz,
+                        isDark = tokens.isDark,
+                        onPickMonth = { monthIdx ->
+                            val target = LocalDate.of(anchorDate.year, monthIdx + 1, 1)
+                            anchorMillis = target.atStartOfDay(zoneId).toInstant().toEpochMilli()
+                            selectedDayMillis = anchorMillis
+                            onUpdateSettings { it.copy(timeBlockCalendarView = "MONTH") }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    "MONTH" -> Box(modifier = Modifier.fillMaxSize()) {
+                        BlockTimeMonthlyView(
+                            anchorMillis = anchorMillis,
+                            selectedDayMillis = selectedDayMillis,
+                            weekStartDay = settings.weekStartDay,
+                            events = expandedEvents,
+                            tz = tz,
+                            use24Hour = settings.use24Hour,
+                            isDark = tokens.isDark,
+                            onSelectDay = { selectedDayMillis = it },
+                            onClickEvent = { editingBlock = it },
+                            onAddBlockForDay = { dayMs ->
+                                selectedDayMillis = dayMs
+                                prefilledCreateRange = (dayMs + 9 * 3_600_000L) to (dayMs + 10 * 3_600_000L)
+                                showAddBlockDialog = true
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        FloatingActionButton(
+                            onClick = { prefilledCreateRange = null; showAddBlockDialog = true },
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .navigationBarsPadding()
+                                .padding(bottom = 90.dp)
+                                .testTag("timeblock_add_fab")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "إضافة كتلة زمنية")
+                        }
+                    }
+                    "WEEK" -> Box(modifier = Modifier.fillMaxSize()) {
+                        BlockTimeWeeklyView(
+                            anchorMillis = anchorMillis,
+                            selectedDayMillis = selectedDayMillis,
+                            weekStartDay = settings.weekStartDay,
+                            startHour = settings.timeBlockStartHour.coerceIn(0, 22),
+                            endHour = settings.timeBlockEndHour.coerceIn(1, 24),
+                            events = expandedEvents,
+                            tz = tz,
+                            use24Hour = settings.use24Hour,
+                            isDark = tokens.isDark,
+                            onSelectDay = { selectedDayMillis = it },
+                            onClickEvent = { editingBlock = it },
+                            onCreateAtSlot = { sMs, eMs ->
+                                prefilledCreateRange = sMs to eMs
+                                editingBlock = null
+                                showAddBlockDialog = true
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        FloatingActionButton(
+                            onClick = { prefilledCreateRange = null; showAddBlockDialog = true },
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .navigationBarsPadding()
+                                .padding(bottom = 90.dp)
+                                .testTag("timeblock_add_fab")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "إضافة كتلة زمنية")
+                        }
+                    }
+                    else -> TimeBlocksDayBody(
+                        selectedDayMillis = selectedDayMillis,
                         startHour = settings.timeBlockStartHour.coerceIn(0, 22),
                         endHour = settings.timeBlockEndHour.coerceIn(1, 24),
                         events = expandedEvents,
@@ -371,7 +611,6 @@ fun CalendarScreen(
                         use24Hour = settings.use24Hour,
                         isDark = tokens.isDark,
                         hapticsEnabled = settings.hapticsEnabled,
-                        onSelectDay = { selectedDayMillis = it },
                         onClickEvent = { editingBlock = it },
                         onAddBlock = { prefilledCreateRange = null; showAddBlockDialog = true },
                         onCreateBlockRange = { sMs, eMs ->
@@ -380,106 +619,14 @@ fun CalendarScreen(
                             showAddBlockDialog = true
                         },
                         onUpdateEventTimes = { ev, newStartMs, newEndMs ->
-                            onUpsertEvent(ev.copy(startEpochMillis = newStartMs, endEpochMillis = newEndMs))
+                            if (!ev.recurrenceSeriesId.isNullOrBlank()) {
+                                editScopePending = ev to ev.copy(startEpochMillis = newStartMs, endEpochMillis = newEndMs)
+                            } else {
+                                onUpsertEvent(ev.copy(startEpochMillis = newStartMs, endEpochMillis = newEndMs))
+                            }
                         },
-                        modifier = mod
+                        modifier = Modifier.fillMaxSize()
                     )
-                }
-
-                val handleDrag: (Float) -> Unit = { deltaPx ->
-                    val next = (splitRatio + deltaPx / totalAxisPx).coerceIn(0.10f, 0.90f)
-                    splitRatio = next
-                }
-                val handleDragEnd: () -> Unit = {
-                    val snappedMode = when {
-                        splitRatio < 0.18f -> "TIMEBLOCK_ONLY"
-                        splitRatio > 0.82f -> "CALENDAR_ONLY"
-                        else -> "BOTH"
-                    }
-                    val clampedRatio = splitRatio.coerceIn(0.24f, 0.76f)
-                    splitMode = snappedMode
-                    splitRatio = clampedRatio
-                    onUpdateSettings {
-                        it.copy(calendarSplitMode = snappedMode, calendarSplitRatio = clampedRatio)
-                    }
-                }
-
-                when (splitMode) {
-                    "CALENDAR_ONLY" -> Column(Modifier.fillMaxSize()) {
-                        calendarPane(Modifier.weight(1f))
-                        CalendarSplitBar(
-                            isHorizontalLayout = false,
-                            splitMode = splitMode,
-                            onDragDelta = { delta ->
-                                if (delta < -6f) {
-                                    splitMode = "BOTH"
-                                    splitRatio = 0.70f
-                                }
-                            },
-                            onDragEnd = {
-                                onUpdateSettings { it.copy(calendarSplitMode = splitMode, calendarSplitRatio = splitRatio) }
-                            },
-                            onSelectMode = { mode ->
-                                splitMode = mode
-                                onUpdateSettings { it.copy(calendarSplitMode = mode) }
-                            }
-                        )
-                    }
-                    "TIMEBLOCK_ONLY" -> Column(Modifier.fillMaxSize()) {
-                        CalendarSplitBar(
-                            isHorizontalLayout = false,
-                            splitMode = splitMode,
-                            onDragDelta = { delta ->
-                                if (delta > 6f) {
-                                    splitMode = "BOTH"
-                                    splitRatio = 0.30f
-                                }
-                            },
-                            onDragEnd = {
-                                onUpdateSettings { it.copy(calendarSplitMode = splitMode, calendarSplitRatio = splitRatio) }
-                            },
-                            onSelectMode = { mode ->
-                                splitMode = mode
-                                onUpdateSettings { it.copy(calendarSplitMode = mode) }
-                            }
-                        )
-                        timeBlocksPane(Modifier.weight(1f))
-                    }
-                    else -> {
-                        val safeTopWeight = splitRatio.coerceIn(0.22f, 0.78f)
-                        val safeBottomWeight = (1f - safeTopWeight).coerceIn(0.22f, 0.78f)
-                        if (isWide) {
-                            Row(Modifier.fillMaxSize()) {
-                                calendarPane(Modifier.weight(safeTopWeight).fillMaxHeight())
-                                CalendarSplitBar(
-                                    isHorizontalLayout = true,
-                                    splitMode = splitMode,
-                                    onDragDelta = handleDrag,
-                                    onDragEnd = handleDragEnd,
-                                    onSelectMode = { mode ->
-                                        splitMode = mode
-                                        onUpdateSettings { it.copy(calendarSplitMode = mode) }
-                                    }
-                                )
-                                timeBlocksPane(Modifier.weight(safeBottomWeight).fillMaxHeight())
-                            }
-                        } else {
-                            Column(Modifier.fillMaxSize()) {
-                                calendarPane(Modifier.weight(safeTopWeight).fillMaxWidth())
-                                CalendarSplitBar(
-                                    isHorizontalLayout = false,
-                                    splitMode = splitMode,
-                                    onDragDelta = handleDrag,
-                                    onDragEnd = handleDragEnd,
-                                    onSelectMode = { mode ->
-                                        splitMode = mode
-                                        onUpdateSettings { it.copy(calendarSplitMode = mode) }
-                                    }
-                                )
-                                timeBlocksPane(Modifier.weight(safeBottomWeight).fillMaxWidth())
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -487,95 +634,35 @@ fun CalendarScreen(
 }
 
 @Composable
-private fun CalendarSplitBar(
-    isHorizontalLayout: Boolean,
-    splitMode: String,
-    onDragDelta: (Float) -> Unit,
-    onDragEnd: () -> Unit,
-    onSelectMode: (String) -> Unit
+private fun RecurringScopeDialog(
+    title: String,
+    subtitle: String,
+    isDelete: Boolean,
+    onSelectScope: (RecurrenceScope) -> Unit,
+    onDismiss: () -> Unit
 ) {
-    val tokens = LocalMawaqeetTokens.current
-    if (isHorizontalLayout) {
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .width(24.dp)
-                .pointerInput(Unit) {
-                    detectHorizontalDragGestures(
-                        onDragEnd = { onDragEnd() },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            onDragDelta(dragAmount)
-                        }
-                    )
-                }
-                .testTag("calendar_split_handle"),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(5.dp)
-                    .height(48.dp)
-                    .clip(CircleShape)
-                    .background(tokens.gold.copy(alpha = 0.65f))
-            )
-        }
-    } else {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(30.dp)
-                .clip(RoundedCornerShape(tokens.corners.small))
-                .background(tokens.cardSurfaceColor.copy(alpha = 0.7f))
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures(
-                        onDragEnd = { onDragEnd() },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            onDragDelta(dragAmount)
-                        }
-                    )
-                }
-                .padding(horizontal = 10.dp)
-                .testTag("calendar_split_handle"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = if (splitMode == "BOTH") "اسحب لتغيير الحجم" else "اسحب لإظهار القسم الآخر",
-                style = MaterialTheme.typography.labelSmall,
-                color = tokens.secondaryText
-            )
-            Box(
-                modifier = Modifier
-                    .width(44.dp)
-                    .height(5.dp)
-                    .clip(CircleShape)
-                    .background(tokens.gold.copy(alpha = 0.75f))
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (splitMode != "BOTH") {
-                    Text(
-                        text = "تقسيم",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.goldText,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable { onSelectMode("BOTH") }
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.DragHandle,
-                        contentDescription = "شريط الفصل القابل للسحب",
-                        tint = tokens.goldText,
-                        modifier = Modifier.size(18.dp)
-                    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(subtitle, style = MaterialTheme.typography.bodyMedium)
+                RecurrenceScope.entries.forEach { scope ->
+                    OutlinedButton(
+                        onClick = { onSelectScope(scope) },
+                        colors = if (isDelete && scope == RecurrenceScope.ENTIRE_SERIES) {
+                            ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                        } else ButtonDefaults.outlinedButtonColors(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("recurrence_scope_${scope.name}")
+                    ) {
+                        Text(scope.labelAr, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
-        }
-    }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+    )
 }
 
 @Composable
@@ -598,19 +685,15 @@ private fun TraditionalCalendarBody(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalMawaqeetTokens.current
-    val dayOrder = remember(weekStartDay) {
-        val base = listOf(1, 2, 3, 4, 5, 6, 7) // java.time 1=Mon..7=Sun
-        val startIdx = base.indexOf(weekStartDay).coerceAtLeast(0)
-        base.drop(startIdx) + base.take(startIdx)
-    }
+    val dayOrder = remember(weekStartDay) { BlockTimeDateHelpers.weekDayOrder(weekStartDay) }
 
-    val displayedDays = remember(anchorMillis, viewMode, weekStartDay, tz) {
+    val displayedDays = remember(anchorMillis, selectedDayMillis, viewMode, weekStartDay, tz) {
         when (viewMode) {
             "DAY" -> listOf(startOfDay(selectedDayMillis, tz))
             "WEEK" -> {
                 val c = Calendar.getInstance(tz).apply { timeInMillis = selectedDayMillis }
                 val javaTimeDow = calendarDowToJavaTime(c.get(Calendar.DAY_OF_WEEK))
-                val offset = (dayOrder.indexOf(javaTimeDow)).coerceAtLeast(0)
+                val offset = dayOrder.indexOf(javaTimeDow).coerceAtLeast(0)
                 c.add(Calendar.DAY_OF_MONTH, -offset)
                 (0 until 7).map { i ->
                     val cc = (c.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, i) }
@@ -627,7 +710,6 @@ private fun TraditionalCalendarBody(
         events.filter { it.endEpochMillis > selectedDayMillis && it.startEpochMillis < dEnd }
             .sortedBy { it.startEpochMillis }
     }
-    // Tasks separated from appointments; incomplete first, completed after
     val dayTasks = remember(tasks, selectedIso) {
         tasks.filter { it.dueDateIso == selectedIso }
             .sortedWith(compareBy({ it.isCompleted }, { it.id }))
@@ -659,7 +741,6 @@ private fun TraditionalCalendarBody(
                             val evsForDay = events.filter { it.endEpochMillis > dayMs && it.startEpochMillis < dEnd }
                             val relOccasions = if (showReligiousOccasions) ReligiousOccasions.forDay(dayMs, tz.id, hijriOffset) else emptyList()
                             val totalCount = evsForDay.size + relOccasions.size
-                            // Prompt 2 rule: if >3 items, show 2 colored dots + "+more" text
                             val showOverflow = totalCount > 3
                             val dotColors = evsForDay.take(if (showOverflow) 2 else 3).map { accentColorByKey(it.effectiveColorKey).resolve(isDark) }
                             val overflow = (totalCount - dotColors.size).coerceAtLeast(0)
@@ -707,7 +788,6 @@ private fun TraditionalCalendarBody(
         }
 
         Spacer(Modifier.height(10.dp))
-        // Day Details strictly separating Appointments from Tasks
         LazyColumn(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(bottom = 100.dp),
@@ -752,7 +832,12 @@ private fun TraditionalCalendarBody(
                             Box(modifier = Modifier.width(4.dp).height(34.dp).clip(CircleShape).background(col))
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(ev.title, style = MaterialTheme.typography.titleSmall)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(ev.title, style = MaterialTheme.typography.titleSmall)
+                                    if (!ev.recurrenceSeriesId.isNullOrBlank() || ev.recurrenceType != "NONE") {
+                                        Icon(Icons.Rounded.Repeat, contentDescription = "متكرر", tint = tokens.goldText, modifier = Modifier.size(14.dp))
+                                    }
+                                }
                                 Text(
                                     "${FormatUtils.formatTime(ev.startEpochMillis, tz.id, use24Hour)} - ${FormatUtils.formatTime(ev.endEpochMillis, tz.id, use24Hour)}",
                                     style = MaterialTheme.typography.bodySmall,
@@ -797,10 +882,8 @@ private fun TraditionalCalendarBody(
 }
 
 @Composable
-private fun TimeBlocksBody(
-    viewMode: String,
+private fun TimeBlocksDayBody(
     selectedDayMillis: Long,
-    weekStartDay: Int,
     startHour: Int,
     endHour: Int,
     events: List<CalendarEventEntity>,
@@ -808,7 +891,6 @@ private fun TimeBlocksBody(
     use24Hour: Boolean,
     isDark: Boolean,
     hapticsEnabled: Boolean,
-    onSelectDay: (Long) -> Unit,
     onClickEvent: (CalendarEventEntity) -> Unit,
     onAddBlock: () -> Unit,
     onCreateBlockRange: (Long, Long) -> Unit,
@@ -831,38 +913,14 @@ private fun TimeBlocksBody(
         TimeBlockLayoutEngine.layoutDay(events, selectedDayMillis)
     }
 
-    // Gesture states (cleared on release/cancel)
     var createStartMin by remember { mutableStateOf<Int?>(null) }
     var createEndMin by remember { mutableStateOf<Int?>(null) }
-    var draggingBlockId by remember { mutableStateOf<Long?>(null) }
+    var draggingBlockKey by remember { mutableStateOf<String?>(null) }
     var dragPreviewStartMin by remember { mutableIntStateOf(0) }
     var dragPreviewEndMin by remember { mutableIntStateOf(0) }
     var dragAccumulatedPx by remember { mutableFloatStateOf(0f) }
 
     Column(modifier = modifier) {
-        if (viewMode == "WEEK") {
-            val c = Calendar.getInstance(tz).apply { timeInMillis = selectedDayMillis }
-            val startDow = (0 until 7).map { offset ->
-                val cc = (c.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, offset - 3) }
-                startOfDay(cc.timeInMillis, tz)
-            }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
-                items(startDow) { dMs ->
-                    val sel = dMs == selectedDayMillis
-                    val dc = Calendar.getInstance(tz).apply { timeInMillis = dMs }
-                    FilterChip(
-                        selected = sel,
-                        onClick = { onSelectDay(dMs) },
-                        label = {
-                            Text("${HijriCalendar.weekdayShortAr(calendarDowToJavaTime(dc.get(Calendar.DAY_OF_WEEK)))} ${dc.get(Calendar.DAY_OF_MONTH)}")
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
-                }
-            }
-        }
-
-        // Concise gesture hint (non-intrusive, honest affordance)
         Text(
             text = "اضغط مطولاً واسحب على الفراغ لإنشاء كتلة • أو على الكتلة لتحريكها • أو اسحب الحافة السفلية لتغيير المدة",
             style = MaterialTheme.typography.labelSmall,
@@ -874,7 +932,7 @@ private fun TimeBlocksBody(
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState(), enabled = createStartMin == null && draggingBlockId == null)
+                    .verticalScroll(rememberScrollState(), enabled = createStartMin == null && draggingBlockKey == null)
                     .padding(bottom = 100.dp)
             ) {
                 val safeStart = startHour.coerceIn(0, 22)
@@ -884,7 +942,7 @@ private fun TimeBlocksBody(
                 val maxMinute = safeEnd * 60
                 val timelineWidth = (maxWidth - 58.dp).coerceAtLeast(180.dp)
 
-                val currentEvents by rememberUpdatedState(selectedDayMillis)
+                val currentDay by rememberUpdatedState(selectedDayMillis)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -911,7 +969,7 @@ private fun TimeBlocksBody(
                                     if (s != null && e != null) {
                                         val low = minOf(s, e)
                                         val high = maxOf(s, e).coerceAtLeast(low + snapStepMinutes).coerceAtMost(maxMinute)
-                                        val dayBase = currentEvents
+                                        val dayBase = currentDay
                                         onCreateBlockRange(
                                             dayBase + low * 60_000L,
                                             dayBase + high * 60_000L
@@ -926,7 +984,6 @@ private fun TimeBlocksBody(
                             )
                         }
                 ) {
-                    // Hour grid lines
                     for (h in safeStart until safeEnd) {
                         val y = hourHeight * (h - safeStart)
                         Row(
@@ -946,7 +1003,6 @@ private fun TimeBlocksBody(
                         }
                     }
 
-                    // Live drag-to-create preview overlay
                     val cStart = createStartMin
                     val cEnd = createEndMin
                     if (cStart != null && cEnd != null) {
@@ -974,9 +1030,10 @@ private fun TimeBlocksBody(
                         }
                     }
 
-                    // Positioned overlapping blocks with drag-to-move and bottom resize handle
                     positioned.forEach { block ->
-                        val isBeingManipulated = draggingBlockId == block.event.id
+                        val blockEvent = block.event
+                        val bKey = "${blockEvent.id}_${blockEvent.startEpochMillis}"
+                        val isBeingManipulated = draggingBlockKey == bKey
                         val rawStart = if (isBeingManipulated) dragPreviewStartMin else block.startMinutesOfDay
                         val rawEnd = if (isBeingManipulated) dragPreviewEndMin else block.endMinutesOfDay
 
@@ -988,10 +1045,9 @@ private fun TimeBlocksBody(
                         val topDp = hourHeight * (startMin / 60f)
                         val heightDp = (hourHeight * ((endMin - startMin) / 60f)).coerceAtLeast(36.dp)
                         val xOffset = 56.dp + colW * block.columnIndex
-                        val bg = accentColorByKey(block.event.effectiveColorKey).resolve(isDark)
+                        val bg = accentColorByKey(blockEvent.effectiveColorKey).resolve(isDark)
                         val fg = ContrastUtils.onColor(bg)
                         val durationMin = (block.endMinutesOfDay - block.startMinutesOfDay).coerceAtLeast(snapStepMinutes)
-                        val blockEvent = block.event
 
                         Box(
                             modifier = Modifier
@@ -1007,23 +1063,23 @@ private fun TimeBlocksBody(
                                     shape = RoundedCornerShape(10.dp)
                                 )
                                 .clickable { onClickEvent(blockEvent) }
-                                .pointerInput(blockEvent.id, safeStart, safeEnd, hourHeightPx, selectedDayMillis) {
+                                .pointerInput(bKey, safeStart, safeEnd, hourHeightPx, selectedDayMillis) {
                                     detectDragGesturesAfterLongPress(
                                         onDragStart = {
                                             HapticsHelper.lightTap(context, hapticsEnabled)
-                                            draggingBlockId = blockEvent.id
+                                            draggingBlockKey = bKey
                                             dragPreviewStartMin = block.startMinutesOfDay
                                             dragPreviewEndMin = block.endMinutesOfDay
                                             dragAccumulatedPx = 0f
                                         },
                                         onDragCancel = {
-                                            draggingBlockId = null
+                                            draggingBlockKey = null
                                             dragAccumulatedPx = 0f
                                         },
                                         onDragEnd = {
                                             val newS = dragPreviewStartMin
                                             val newE = dragPreviewEndMin
-                                            draggingBlockId = null
+                                            draggingBlockKey = null
                                             dragAccumulatedPx = 0f
                                             if (newS != block.startMinutesOfDay || newE != block.endMinutesOfDay) {
                                                 onUpdateEventTimes(
@@ -1050,14 +1106,19 @@ private fun TimeBlocksBody(
                                     .fillMaxSize()
                                     .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 10.dp)
                             ) {
-                                Text(
-                                    text = blockEvent.title,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = fg,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    if (!blockEvent.recurrenceSeriesId.isNullOrBlank() || blockEvent.recurrenceType != "NONE") {
+                                        Icon(Icons.Rounded.Repeat, contentDescription = "متكرر", tint = fg.copy(alpha = 0.9f), modifier = Modifier.size(12.dp))
+                                    }
+                                    Text(
+                                        text = blockEvent.title,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = fg,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 if (heightDp >= 46.dp) {
                                     Text(
                                         text = if (isBeingManipulated) {
@@ -1072,29 +1133,28 @@ private fun TimeBlocksBody(
                                 }
                             }
 
-                            // Bottom-edge drag-to-resize handle
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
                                     .height(14.dp)
-                                    .pointerInput(blockEvent.id, safeEnd, hourHeightPx, selectedDayMillis) {
+                                    .pointerInput(bKey, safeEnd, hourHeightPx, selectedDayMillis) {
                                         detectVerticalDragGestures(
                                             onDragStart = {
                                                 HapticsHelper.lightTap(context, hapticsEnabled)
-                                                draggingBlockId = blockEvent.id
+                                                draggingBlockKey = bKey
                                                 dragPreviewStartMin = block.startMinutesOfDay
                                                 dragPreviewEndMin = block.endMinutesOfDay
                                                 dragAccumulatedPx = 0f
                                             },
                                             onDragCancel = {
-                                                draggingBlockId = null
+                                                draggingBlockKey = null
                                                 dragAccumulatedPx = 0f
                                             },
                                             onDragEnd = {
                                                 val newS = dragPreviewStartMin
                                                 val newE = dragPreviewEndMin
-                                                draggingBlockId = null
+                                                draggingBlockKey = null
                                                 dragAccumulatedPx = 0f
                                                 if (newE != block.endMinutesOfDay) {
                                                     onUpdateEventTimes(
@@ -1197,19 +1257,24 @@ private fun TimeBlockCategoriesDialog(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TimeBlockEditorDialog(
     initialDayMillis: Long,
     existing: CalendarEventEntity?,
     prefilledRangeMillis: Pair<Long, Long>? = null,
     categories: List<TimeBlockCategoryEntity>,
+    customSounds: List<CustomSoundEntity>,
     use24Hour: Boolean,
     isDark: Boolean,
     tz: TimeZone,
+    onAddCustomSound: (CustomSoundEntity) -> Unit,
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit,
     onDismiss: () -> Unit,
     onSave: (CalendarEventEntity, String, Boolean) -> Unit,
     onDelete: (() -> Unit)?
 ) {
+    val zoneId = remember(tz.id) { ZoneId.of(tz.id) }
     var title by remember { mutableStateOf(existing?.title ?: "") }
     var selectedCatId by remember { mutableStateOf(existing?.categoryId) }
     var colorKey by remember { mutableStateOf(existing?.effectiveColorKey ?: ApprovedAccentColors.first().key) }
@@ -1217,13 +1282,57 @@ private fun TimeBlockEditorDialog(
     val defaultEnd = existing?.endEpochMillis ?: prefilledRangeMillis?.second ?: (initialDayMillis + 10 * 3_600_000L)
     val initStartCal = remember(defaultStart) { Calendar.getInstance(tz).apply { timeInMillis = defaultStart } }
     val initEndCal = remember(defaultEnd) { Calendar.getInstance(tz).apply { timeInMillis = defaultEnd } }
+    var startDateIso by remember {
+        mutableStateOf(
+            Instant.ofEpochMilli(defaultStart).atZone(zoneId).toLocalDate().toString()
+        )
+    }
     var startHour by remember { mutableIntStateOf(initStartCal.get(Calendar.HOUR_OF_DAY)) }
     var startMin by remember { mutableIntStateOf(initStartCal.get(Calendar.MINUTE)) }
     var endHour by remember { mutableIntStateOf(initEndCal.get(Calendar.HOUR_OF_DAY)) }
     var endMin by remember { mutableIntStateOf(initEndCal.get(Calendar.MINUTE)) }
+    var reminderEnabled by remember { mutableStateOf(existing?.reminderEnabled ?: true) }
+    var reminderSoundKey by remember { mutableStateOf(existing?.alertSoundKey ?: "DEFAULT") }
+    var reminderSoundUri by remember { mutableStateOf(existing?.alertSoundUri) }
+    var recRule by remember {
+        mutableStateOf(
+            RecurrenceRule(
+                type = existing?.recurrenceType ?: "NONE",
+                interval = existing?.recurrenceInterval ?: 1,
+                unit = existing?.recurrenceUnit ?: "DAY",
+                weekdaysCsv = existing?.recurrenceWeekdaysCsv ?: "",
+                startDateIso = existing?.recurrenceStartDateIso ?: startDateIso,
+                endDateIso = existing?.recurrenceEndDateIso,
+                missingDayPolicy = existing?.recurrenceMissingDayPolicy ?: "LAST_DAY"
+            )
+        )
+    }
+    var pickDate by remember { mutableStateOf(false) }
     var pickStart by remember { mutableStateOf(false) }
     var pickEnd by remember { mutableStateOf(false) }
 
+    if (pickDate) {
+        val initMs = runCatching {
+            LocalDate.parse(startDateIso).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli()
+        }.getOrDefault(defaultStart)
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initMs)
+        DatePickerDialog(
+            onDismissRequest = { pickDate = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    datePickerState.selectedDateMillis?.let { ms ->
+                        val iso = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate().toString()
+                        startDateIso = iso
+                        if (!recRule.isRecurring) recRule = recRule.copy(startDateIso = iso)
+                    }
+                    pickDate = false
+                }) { Text("اختيار") }
+            },
+            dismissButton = { TextButton(onClick = { pickDate = false }) { Text("إلغاء") } }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
     if (pickStart) {
         CircularTimePickerDialog(
             initialHour24 = startHour,
@@ -1249,8 +1358,22 @@ private fun TimeBlockEditorDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null) "إضافة كتلة زمنية" else "تعديل الكتلة") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("العنوان") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("العنوان") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("block_editor_title")
+                )
+                OutlinedButton(onClick = { pickDate = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Icon(Icons.Rounded.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("التاريخ: $startDateIso")
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(onClick = { pickStart = true }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                         Text("من: ${FormatUtils.formatHourMinute(startHour, startMin, use24Hour)}")
@@ -1295,32 +1418,79 @@ private fun TimeBlockEditorDialog(
                         )
                     }
                 }
+
+                // Advanced Calendar-Date Recurrence Controls
+                RecurrenceConfigSection(
+                    rule = recRule,
+                    defaultStartDateIso = startDateIso,
+                    onRuleChange = { recRule = it }
+                )
+
+                // Independent Reminder & Sound Picker
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("تنبيه لهذه الكتلة", style = MaterialTheme.typography.labelLarge)
+                    Switch(checked = reminderEnabled, onCheckedChange = { reminderEnabled = it })
+                }
+                if (reminderEnabled) {
+                    SoundPickerField(
+                        label = "نغمة تنبيه الكتلة",
+                        selectedSoundKey = reminderSoundKey,
+                        selectedSoundUri = reminderSoundUri,
+                        isAdhan = false,
+                        customSounds = customSounds,
+                        onSelect = { k, u -> reminderSoundKey = k; reminderSoundUri = u },
+                        onAddCustomSound = onAddCustomSound,
+                        onRemoveCustomSound = onRemoveCustomSound,
+                        testTag = "block_sound_picker"
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    val sMs = initialDayMillis + (startHour * 60 + startMin) * 60_000L
-                    val rawEnd = initialDayMillis + (endHour * 60 + endMin) * 60_000L
+                    val chosenDate = runCatching { LocalDate.parse(startDateIso) }
+                        .getOrDefault(Instant.ofEpochMilli(initialDayMillis).atZone(zoneId).toLocalDate())
+                    val sMs = chosenDate.atTime(startHour, startMin).atZone(zoneId).toInstant().toEpochMilli()
+                    val rawEnd = chosenDate.atTime(endHour, endMin).atZone(zoneId).toInstant().toEpochMilli()
                     val eMs = if (rawEnd > sMs) rawEnd else sMs + 30 * 60_000L
                     val catChanged = existing != null && existing.categoryId != null && existing.effectiveColorKey != colorKey
-                    val ev = existing?.copy(
+                    val seriesId = if (recRule.isRecurring) existing?.recurrenceSeriesId ?: UUID.randomUUID().toString() else existing?.recurrenceSeriesId
+                    val recEndMs = recRule.endDateIso?.takeIf { it.isNotBlank() }?.let {
+                        runCatching { LocalDate.parse(it).atTime(23, 59, 59).atZone(zoneId).toInstant().toEpochMilli() }.getOrNull()
+                    }
+                    val ev = (existing ?: CalendarEventEntity(
+                        title = title.trim(),
+                        startEpochMillis = sMs,
+                        endEpochMillis = eMs,
+                        isTimeBlock = true
+                    )).copy(
                         title = title.trim(),
                         startEpochMillis = sMs,
                         endEpochMillis = eMs,
                         categoryId = selectedCatId,
-                        effectiveColorKey = colorKey
-                    ) ?: CalendarEventEntity(
-                        title = title.trim(),
-                        startEpochMillis = sMs,
-                        endEpochMillis = eMs,
-                        isTimeBlock = true,
-                        categoryId = selectedCatId,
-                        effectiveColorKey = colorKey
+                        effectiveColorKey = colorKey,
+                        recurrenceType = recRule.type,
+                        recurrenceInterval = recRule.interval.coerceAtLeast(1),
+                        recurrenceUnit = recRule.unit,
+                        recurrenceWeekdaysCsv = recRule.weekdaysCsv,
+                        recurrenceStartDateIso = if (recRule.isRecurring) (recRule.startDateIso ?: startDateIso) else null,
+                        recurrenceEndDateIso = if (recRule.isRecurring) recRule.endDateIso else null,
+                        recurrenceEndEpochMillis = if (recRule.isRecurring) recEndMs else null,
+                        recurrenceMissingDayPolicy = recRule.missingDayPolicy,
+                        recurrenceSeriesId = if (recRule.isRecurring) seriesId else null,
+                        reminderEnabled = reminderEnabled,
+                        alertSoundKey = reminderSoundKey,
+                        alertSoundUri = reminderSoundUri
                     )
                     onSave(ev, colorKey, catChanged)
                 },
-                enabled = title.isNotBlank()
+                enabled = title.isNotBlank(),
+                modifier = Modifier.testTag("block_editor_save")
             ) { Text("حفظ") }
         },
         dismissButton = {
@@ -1428,10 +1598,7 @@ private fun calendarDowToJavaTime(calDow: Int): Int = when (calDow) {
 }
 
 private fun buildMonthGridDays(anchorMillis: Long, weekStartDay: Int, tz: TimeZone): List<Long> {
-    val base = listOf(1, 2, 3, 4, 5, 6, 7)
-    val startIdx = base.indexOf(weekStartDay).coerceAtLeast(0)
-    val order = base.drop(startIdx) + base.take(startIdx)
-
+    val order = BlockTimeDateHelpers.weekDayOrder(weekStartDay)
     val c = Calendar.getInstance(tz).apply {
         timeInMillis = anchorMillis
         set(Calendar.DAY_OF_MONTH, 1)

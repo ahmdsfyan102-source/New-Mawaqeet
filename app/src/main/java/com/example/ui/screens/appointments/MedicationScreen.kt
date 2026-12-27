@@ -3,7 +3,9 @@ package com.example.ui.screens.appointments
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -18,6 +20,7 @@ import com.example.platform.PdfExporter
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.NearestEventCard
+import com.example.ui.components.SoundPickerField
 import com.example.ui.theme.LocalMawaqeetTokens
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -28,10 +31,13 @@ fun MedicationScreen(
     medications: List<MedicationEntity>,
     people: List<MedicationPersonEntity>,
     doseLogs: List<MedicationDoseLogEntity>,
+    customSounds: List<CustomSoundEntity> = emptyList(),
     onUpsertPerson: (MedicationPersonEntity) -> Unit,
     onUpsertMed: (MedicationEntity) -> Unit,
     onDeleteMed: (MedicationEntity) -> Unit,
-    onRecordDose: (MedicationDoseLogEntity, String) -> Unit
+    onRecordDose: (MedicationDoseLogEntity, String) -> Unit,
+    onAddCustomSound: (CustomSoundEntity) -> Unit = {},
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {}
 ) {
     val context = LocalContext.current
     val tokens = LocalMawaqeetTokens.current
@@ -68,12 +74,17 @@ fun MedicationScreen(
         var stockQty by remember { mutableStateOf("20") }
         var instructions by remember { mutableStateOf("") }
         var selectedPersonIds by remember { mutableStateOf(setOf<Long>()) }
+        var soundKey by remember { mutableStateOf("SOFT_BELL") }
+        var soundUri by remember { mutableStateOf<String?>(null) }
 
         AlertDialog(
             onDismissRequest = { showAddMed = false },
             title = { Text("دواء جديد") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("اسم الدواء") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = dose, onValueChange = { dose = it }, label = { Text("الجرعة كما وصفها المختص") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Text("نمط الجدول", style = MaterialTheme.typography.labelMedium)
@@ -101,6 +112,17 @@ fun MedicationScreen(
                             }
                         }
                     }
+                    SoundPickerField(
+                        label = "نغمة تنبيه الدواء",
+                        selectedSoundKey = soundKey,
+                        selectedSoundUri = soundUri,
+                        isAdhan = false,
+                        customSounds = customSounds,
+                        onSelect = { k, u -> soundKey = k; soundUri = u },
+                        onAddCustomSound = onAddCustomSound,
+                        onRemoveCustomSound = onRemoveCustomSound,
+                        testTag = "medication_add_sound_picker"
+                    )
                     OutlinedTextField(value = instructions, onValueChange = { instructions = it }, label = { Text("التعليمات (اختياري)") }, singleLine = true)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                         Text("إدارة المخزون (اختياري)")
@@ -124,6 +146,8 @@ fun MedicationScreen(
                                 intervalHours = intervalH.toIntOrNull()?.coerceAtLeast(1) ?: 8,
                                 exactTimesCsv = times.trim(),
                                 instructions = instructions.trim(),
+                                alertSoundKey = soundKey,
+                                alertSoundUri = soundUri,
                                 stockEnabled = stockEnabled,
                                 currentStock = stockQty.toIntOrNull() ?: 0
                             )
@@ -143,11 +167,30 @@ fun MedicationScreen(
             onDismissRequest = { detailMed = null },
             title = { Text(m.name) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text("الجرعة: ${m.doseText}")
                     Text("النمط: ${m.schedulePattern} (${if (m.schedulePattern == "FIXED_INTERVAL") "كل ${m.intervalHours} ساعة" else m.exactTimesCsv})")
                     if (m.stockEnabled) Text("المخزون الحالي: ${m.currentStock}")
                     if (m.instructions.isNotBlank()) Text("التعليمات: ${m.instructions}")
+                    SoundPickerField(
+                        label = "نغمة تنبيه هذا الدواء",
+                        selectedSoundKey = m.alertSoundKey,
+                        selectedSoundUri = m.alertSoundUri,
+                        isAdhan = false,
+                        customSounds = customSounds,
+                        volume = m.alertVolume,
+                        onSelect = { k, u ->
+                            val updated = m.copy(alertSoundKey = k, alertSoundUri = u)
+                            onUpsertMed(updated)
+                            detailMed = updated
+                        },
+                        onAddCustomSound = onAddCustomSound,
+                        onRemoveCustomSound = onRemoveCustomSound,
+                        testTag = "medication_detail_sound_picker"
+                    )
                     Text("هذه الأداة للتنظيم والتذكير فقط ولا تقدّم أي نصيحة طبية أو تعديل جرعات.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {

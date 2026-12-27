@@ -26,6 +26,7 @@ import com.example.platform.LocalMediaStorage
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.NearestEventCard
+import com.example.ui.components.SoundPickerField
 import com.example.ui.theme.LocalMawaqeetTokens
 import java.util.TimeZone
 
@@ -53,6 +54,7 @@ fun TravelScreen(
     reminders: List<TripReminderEntity>,
     tasks: List<TaskEntity>,
     nowMillis: Long,
+    customSounds: List<CustomSoundEntity> = emptyList(),
     onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
     onUpsertTrip: (TripEntity) -> Unit,
     onDeleteTrip: (TripEntity, Boolean, Boolean) -> Unit,
@@ -67,7 +69,9 @@ fun TravelScreen(
     onDeleteAttachment: (TripAttachmentEntity) -> Unit,
     onUpsertReminder: (TripReminderEntity) -> Unit,
     onDeleteReminder: (TripReminderEntity) -> Unit,
-    onUpsertTask: (TaskEntity) -> Unit
+    onUpsertTask: (TaskEntity) -> Unit,
+    onAddCustomSound: (CustomSoundEntity) -> Unit = {},
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {}
 ) {
     val context = LocalContext.current
     val tokens = LocalMawaqeetTokens.current
@@ -161,6 +165,9 @@ fun TravelScreen(
             linkedTasks = tasks.filter { it.linkedTripId == selectedTrip.id && it.trashDeletedAtMillis == null },
             tz = tz,
             use24Hour = settings.use24Hour,
+            customSounds = customSounds,
+            onAddCustomSound = onAddCustomSound,
+            onRemoveCustomSound = onRemoveCustomSound,
             onBack = { selectedTripId = null },
             onUpdateTrip = onUpsertTrip,
             onRequestDeleteTrip = { deletingTrip = selectedTrip },
@@ -299,6 +306,9 @@ private fun TripDetailsScreen(
     linkedTasks: List<TaskEntity>,
     tz: TimeZone,
     use24Hour: Boolean,
+    customSounds: List<CustomSoundEntity>,
+    onAddCustomSound: (CustomSoundEntity) -> Unit,
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit,
     onBack: () -> Unit,
     onUpdateTrip: (TripEntity) -> Unit,
     onRequestDeleteTrip: () -> Unit,
@@ -320,10 +330,59 @@ private fun TripDetailsScreen(
     var newBookingRef by remember { mutableStateOf("") }
     var newTravelerName by remember { mutableStateOf("") }
     var newTaskTitle by remember { mutableStateOf("") }
+    var editingReminder by remember { mutableStateOf<TripReminderEntity?>(null) }
     var tTickets by remember(trip.id) { mutableStateOf(trip.budgetTickets.takeIf { it > 0 }?.toString().orEmpty()) }
     var tAcc by remember(trip.id) { mutableStateOf(trip.budgetAccommodation.takeIf { it > 0 }?.toString().orEmpty()) }
     var tTrans by remember(trip.id) { mutableStateOf(trip.budgetTransport.takeIf { it > 0 }?.toString().orEmpty()) }
     var tOther by remember(trip.id) { mutableStateOf(trip.budgetOther.takeIf { it > 0 }?.toString().orEmpty()) }
+
+    if (editingReminder != null) {
+        val rem = editingReminder!!
+        var rMode by remember(rem.id) { mutableStateOf(rem.alertMode) }
+        var rSoundKey by remember(rem.id) { mutableStateOf(rem.alertSoundKey) }
+        var rSoundUri by remember(rem.id) { mutableStateOf(rem.alertSoundUri) }
+        AlertDialog(
+            onDismissRequest = { editingReminder = null },
+            title = { Text("إعدادات تذكير الرحلة") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${rem.label} (${rem.minutesBefore} د)", style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = rMode == "POPUP",
+                            onClick = { rMode = "POPUP" },
+                            label = { Text("إشعار منبثق") },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        )
+                        FilterChip(
+                            selected = rMode == "FULLSCREEN",
+                            onClick = { rMode = "FULLSCREEN" },
+                            label = { Text("شاشة كاملة") },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        )
+                    }
+                    SoundPickerField(
+                        label = "نغمة تذكير الرحلة",
+                        selectedSoundKey = rSoundKey,
+                        selectedSoundUri = rSoundUri,
+                        isAdhan = false,
+                        customSounds = customSounds,
+                        onSelect = { k, u -> rSoundKey = k; rSoundUri = u },
+                        onAddCustomSound = onAddCustomSound,
+                        onRemoveCustomSound = onRemoveCustomSound,
+                        testTag = "trip_reminder_sound_picker"
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onUpsertReminder(rem.copy(alertMode = rMode, alertSoundKey = rSoundKey, alertSoundUri = rSoundUri))
+                    editingReminder = null
+                }) { Text("حفظ") }
+            },
+            dismissButton = { TextButton(onClick = { editingReminder = null }) { Text("إلغاء") } }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
@@ -463,7 +522,17 @@ private fun TripDetailsScreen(
                 }
                 reminders.forEach { r ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${r.label} (${r.minutesBefore} د)", modifier = Modifier.weight(1f))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("${r.label} (${r.minutesBefore} د)")
+                            Text(
+                                if (r.alertMode == "FULLSCREEN") "شاشة كاملة" else "إشعار منبثق",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.secondaryText
+                            )
+                        }
+                        IconButton(onClick = { editingReminder = r }) {
+                            Icon(Icons.Rounded.MusicNote, contentDescription = "تعديل نغمة ونمط التذكير", tint = tokens.goldText)
+                        }
                         IconButton(onClick = { onDeleteReminder(r) }) { Icon(Icons.Rounded.Close, contentDescription = "حذف التذكير") }
                     }
                 }

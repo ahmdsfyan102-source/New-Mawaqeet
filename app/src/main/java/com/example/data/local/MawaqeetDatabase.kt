@@ -65,13 +65,16 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BackupMetadataEntity::class,
         // v3 Occasion attachments & changeable Home card items
         OccasionAttachmentEntity::class,
-        BallighooItemEntity::class
+        BallighooItemEntity::class,
+        // v7 Custom imported sounds
+        CustomSoundEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class MawaqeetDatabase : RoomDatabase() {
     abstract fun settingsDao(): SettingsDao
+    abstract fun customSoundDao(): CustomSoundDao
     abstract fun dhikrDao(): DhikrDao
     abstract fun tasbeehDao(): TasbeehDao
     abstract fun calendarDao(): CalendarDao
@@ -674,6 +677,88 @@ abstract class MawaqeetDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Non-destructive v6 -> v7 migration adding custom_sounds library table and per-alert
+         * sound URI/key + full calendar-date recurrence rule columns across alert-bearing entities.
+         */
+        val MIGRATION_6_7: Migration = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS custom_sounds (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        displayName TEXT NOT NULL,
+                        uriString TEXT NOT NULL,
+                        scope TEXT NOT NULL,
+                        addedAtMillis INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_custom_sounds_scope ON custom_sounds(scope)")
+
+                listOf(
+                    "adhanSoundUri TEXT",
+                    "preReminderSoundUri TEXT",
+                    "postReminderSoundUri TEXT"
+                ).forEach { db.execSQL("ALTER TABLE prayer_configs ADD COLUMN $it") }
+
+                listOf(
+                    "recurrenceUnit TEXT NOT NULL DEFAULT 'DAY'",
+                    "recurrenceStartDateIso TEXT",
+                    "recurrenceEndDateIso TEXT",
+                    "alertSoundKey TEXT NOT NULL DEFAULT 'DEFAULT'",
+                    "alertSoundUri TEXT"
+                ).forEach { db.execSQL("ALTER TABLE calendar_events ADD COLUMN $it") }
+
+                listOf(
+                    "recurrenceUnit TEXT NOT NULL DEFAULT 'DAY'",
+                    "recurrenceWeekdaysCsv TEXT NOT NULL DEFAULT ''",
+                    "recurrenceStartDateIso TEXT",
+                    "recurrenceEndDateIso TEXT",
+                    "reminderEnabled INTEGER NOT NULL DEFAULT 0",
+                    "alertSoundKey TEXT NOT NULL DEFAULT 'DEFAULT'",
+                    "alertSoundUri TEXT"
+                ).forEach { db.execSQL("ALTER TABLE tasks ADD COLUMN $it") }
+
+                listOf(
+                    "recurrenceInterval INTEGER NOT NULL DEFAULT 1",
+                    "recurrenceUnit TEXT NOT NULL DEFAULT 'YEAR'",
+                    "recurrenceWeekdaysCsv TEXT NOT NULL DEFAULT ''",
+                    "recurrenceStartDateIso TEXT",
+                    "recurrenceEndDateIso TEXT",
+                    "alertSoundKey TEXT NOT NULL DEFAULT 'DEFAULT'",
+                    "alertSoundUri TEXT"
+                ).forEach { db.execSQL("ALTER TABLE occasions ADD COLUMN $it") }
+
+                db.execSQL("ALTER TABLE medications ADD COLUMN alertSoundUri TEXT")
+
+                listOf(
+                    "recurrenceUnit TEXT NOT NULL DEFAULT 'MONTH'",
+                    "recurrenceWeekdaysCsv TEXT NOT NULL DEFAULT ''",
+                    "recurrenceStartDateIso TEXT",
+                    "recurrenceEndDateIso TEXT",
+                    "alertSoundKey TEXT NOT NULL DEFAULT 'DEFAULT'",
+                    "alertSoundUri TEXT"
+                ).forEach { db.execSQL("ALTER TABLE financial_obligations ADD COLUMN $it") }
+
+                listOf(
+                    "recurrenceType TEXT NOT NULL DEFAULT 'NONE'",
+                    "recurrenceInterval INTEGER NOT NULL DEFAULT 1",
+                    "recurrenceUnit TEXT NOT NULL DEFAULT 'WEEK'",
+                    "recurrenceWeekdaysCsv TEXT NOT NULL DEFAULT ''",
+                    "recurrenceStartDateIso TEXT",
+                    "recurrenceEndDateIso TEXT",
+                    "alertSoundKey TEXT NOT NULL DEFAULT 'DEFAULT'",
+                    "alertSoundUri TEXT",
+                    "alertMode TEXT NOT NULL DEFAULT 'POPUP'"
+                ).forEach { db.execSQL("ALTER TABLE study_items ADD COLUMN $it") }
+
+                listOf(
+                    "alertMode TEXT NOT NULL DEFAULT 'POPUP'",
+                    "alertSoundKey TEXT NOT NULL DEFAULT 'DEFAULT'",
+                    "alertSoundUri TEXT"
+                ).forEach { db.execSQL("ALTER TABLE trip_reminders ADD COLUMN $it") }
+            }
+        }
+
         @Volatile
         private var INSTANCE: MawaqeetDatabase? = null
 
@@ -684,7 +769,14 @@ abstract class MawaqeetDatabase : RoomDatabase() {
                     MawaqeetDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7
+                    )
                     .build()
                     .also { INSTANCE = it }
             }

@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.AppSettingsEntity
+import com.example.data.local.CustomSoundEntity
 import com.example.data.local.DhikrItemEntity
 import com.example.domain.adhkar.DefaultAdhkarCatalog
 import com.example.platform.AudioPreviewPlayer
@@ -778,10 +779,13 @@ private fun DhikrActiveCard(
 fun WadhkuruAllahScreen(
     settings: AppSettingsEntity,
     allDhikrs: List<DhikrItemEntity>,
+    customSounds: List<CustomSoundEntity> = emptyList(),
     onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
     onToggleOverlayService: (Boolean) -> Unit,
     onUpsertDhikr: (DhikrItemEntity) -> Unit,
-    onUpdateDhikr: (DhikrItemEntity) -> Unit
+    onUpdateDhikr: (DhikrItemEntity) -> Unit,
+    onAddCustomSound: (CustomSoundEntity) -> Unit = {},
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {}
 ) {
     val context = LocalContext.current
     val tokens = LocalMawaqeetTokens.current
@@ -1101,19 +1105,21 @@ fun WadhkuruAllahScreen(
                 Switch(checked = settings.overlaySoundEnabled, onCheckedChange = { v -> onUpdateSettings { it.copy(overlaySoundEnabled = v) } })
             }
             if (settings.overlaySoundEnabled) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    BuiltInSounds.reminderSounds.filter { it.key != "SILENT" }.forEach { snd ->
-                        FilterChip(
-                            selected = settings.overlaySoundKey == snd.key,
-                            onClick = {
-                                onUpdateSettings { it.copy(overlaySoundKey = snd.key) }
-                                previewPlayer.playPreview(snd.key, settings.overlaySoundVolume)
-                            },
-                            label = { Text(snd.labelAr) },
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        )
-                    }
-                }
+                SoundPickerField(
+                    label = "نغمة نافذة «واذكروا الله»",
+                    selectedSoundKey = settings.overlaySoundKey,
+                    selectedSoundUri = settings.overlaySoundUri,
+                    isAdhan = false,
+                    customSounds = customSounds,
+                    volume = settings.overlaySoundVolume,
+                    onSelect = { k, u ->
+                        onUpdateSettings { it.copy(overlaySoundKey = k, overlaySoundUri = u) }
+                    },
+                    onAddCustomSound = onAddCustomSound,
+                    onRemoveCustomSound = onRemoveCustomSound,
+                    testTag = "wadhkuru_sound_picker"
+                )
+                Spacer(Modifier.height(6.dp))
                 Text("مستوى صوت النافذة: ${(settings.overlaySoundVolume * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
                 Slider(
                     value = settings.overlaySoundVolume,

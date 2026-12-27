@@ -1,16 +1,26 @@
 package com.example.platform
 
+import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.PrayerConfigEntity
 import com.example.domain.prayer.PrayerCalculator
+
+data class AlarmPermissionStatus(
+    val notificationsGranted: Boolean,
+    val exactAlarmsGranted: Boolean
+) {
+    val fullyReady: Boolean get() = notificationsGranted && exactAlarmsGranted
+}
 
 object NotificationChannels {
     const val PRAYER = "ch_prayer"
@@ -27,6 +37,16 @@ object NotificationChannels {
 
 class ReminderScheduler(private val context: Context) {
     private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+
+    fun checkPermissions(): AlarmPermissionStatus {
+        val notifOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        } else true
+        val exactOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            alarmManager.canScheduleExactAlarms()
+        } else true
+        return AlarmPermissionStatus(notificationsGranted = notifOk, exactAlarmsGranted = exactOk)
+    }
 
     fun ensureNotificationChannels() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -80,6 +100,7 @@ class ReminderScheduler(private val context: Context) {
                     autoVibrate = cfg.autoVibrate,
                     snoozeAllowed = settings.prayerSnoozeEnabled,
                     soundKey = cfg.adhanSoundKey,
+                    soundUri = cfg.adhanSoundUri,
                     volume = cfg.adhanVolume
                 )
             }
@@ -97,6 +118,7 @@ class ReminderScheduler(private val context: Context) {
                         autoVibrate = cfg.autoVibrate,
                         snoozeAllowed = settings.prayerSnoozeEnabled,
                         soundKey = cfg.preReminderSoundKey,
+                        soundUri = cfg.preReminderSoundUri,
                         volume = cfg.adhanVolume
                     )
                 }
@@ -116,6 +138,7 @@ class ReminderScheduler(private val context: Context) {
                         autoVibrate = cfg.autoVibrate,
                         snoozeAllowed = settings.prayerSnoozeEnabled,
                         soundKey = cfg.postReminderSoundKey,
+                        soundUri = cfg.postReminderSoundUri,
                         volume = cfg.adhanVolume
                     )
                 }
@@ -134,10 +157,26 @@ class ReminderScheduler(private val context: Context) {
         autoVibrate: Boolean = true,
         snoozeAllowed: Boolean = true,
         soundKey: String = "SOFT_BELL",
-        volume: Float = 0.85f
+        soundUri: String? = null,
+        volume: Float = 0.85f,
+        entityId: Long = 0L
     ) {
         if (triggerMillis <= System.currentTimeMillis()) return
-        setAlarm(requestCode, triggerMillis, section, title, subtitle, alertMode, shakeEnabled, autoVibrate, snoozeAllowed, soundKey, volume)
+        setAlarm(
+            requestCode = requestCode,
+            triggerMillis = triggerMillis,
+            section = section,
+            title = title,
+            subtitle = subtitle,
+            alertMode = alertMode,
+            shakeEnabled = shakeEnabled,
+            autoVibrate = autoVibrate,
+            snoozeAllowed = snoozeAllowed,
+            soundKey = soundKey,
+            soundUri = soundUri,
+            volume = volume,
+            entityId = entityId
+        )
     }
 
     fun cancelAlarm(requestCode: Int) {
@@ -165,7 +204,9 @@ class ReminderScheduler(private val context: Context) {
         autoVibrate: Boolean,
         snoozeAllowed: Boolean,
         soundKey: String,
-        volume: Float
+        soundUri: String?,
+        volume: Float,
+        entityId: Long = 0L
     ) {
         val intent = Intent(context, ReminderReceiver::class.java).apply {
             putExtra("req_code", requestCode)
@@ -177,7 +218,9 @@ class ReminderScheduler(private val context: Context) {
             putExtra("auto_vibrate", autoVibrate)
             putExtra("snooze_allowed", snoozeAllowed)
             putExtra("sound_key", soundKey)
+            if (!soundUri.isNullOrBlank()) putExtra("sound_uri", soundUri)
             putExtra("volume", volume)
+            putExtra("entity_id", entityId)
         }
         val pi = PendingIntent.getBroadcast(
             context,
