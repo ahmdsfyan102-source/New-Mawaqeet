@@ -167,8 +167,13 @@ class MawaqeetExtendedRepository(
                         .coerceIn(0.0, 1.0)
                     return earthRadiusKm * 2.0 * kotlin.math.atan2(kotlin.math.sqrt(a), kotlin.math.sqrt(1.0 - a))
                 }
-                val nearest = candidates.minByOrNull(::distanceKm)
-                if (nearest != null && distanceKm(nearest) <= maximumAcceptedDistanceKm) return nearest
+                val selected = com.example.platform.GeoPlaceSelectionPolicy.choose(
+                    candidates = candidates,
+                    distanceKm = ::distanceKm,
+                    featureCode = { it.featureCode },
+                    population = { it.population }
+                )
+                if (selected != null && distanceKm(selected) <= maximumAcceptedDistanceKm) return selected
             }
         }
         return null
