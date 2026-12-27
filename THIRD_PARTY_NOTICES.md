@@ -6,6 +6,12 @@
 - License: MIT.
 - Project: https://github.com/batoulapps/adhan-kotlin
 
+## AndroidX WorkManager
+- Artifact: `androidx.work:work-runtime-ktx:2.12.0`
+- Purpose: durable, deferrable processing of smart background location transitions.
+- License: Apache License 2.0.
+- Project: https://developer.android.com/jetpack/androidx/releases/work
+
 ## GeoNames
 - Dataset: build-generated `geonames_places.tsv.gz`, derived from the official daily GeoNames `allCountries.zip` source; every `featureClass=P` populated-place row is retained, including records with population 0.
 - Attribution: GeoNames (https://www.geonames.org/).
