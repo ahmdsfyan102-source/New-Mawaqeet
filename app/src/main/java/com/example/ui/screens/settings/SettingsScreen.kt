@@ -482,6 +482,7 @@ private fun TimeAndGeoSubPage(
     var cityResults by remember { mutableStateOf<List<GeoPlaceEntity>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var citySearchError by remember { mutableStateOf<String?>(null) }
+    var citySearchRetry by remember { mutableIntStateOf(0) }
     var timeZoneQuery by remember { mutableStateOf("") }
     val timeZones = remember { TimeZone.getAvailableIDs().toList().sorted() }
     val filteredTimeZones = remember(timeZones, timeZoneQuery, settings.timeZoneId) {
@@ -496,7 +497,7 @@ private fun TimeAndGeoSubPage(
     }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(cityQuery) {
+    LaunchedEffect(cityQuery, citySearchRetry) {
         searching = true
         citySearchError = null
         delay(180L)
@@ -659,11 +660,17 @@ private fun TimeAndGeoSubPage(
                 )
                 if (searching) LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
                 citySearchError?.let { message ->
-                    Text(
-                        "تعذر تحميل المدن: $message",
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
+                    Column {
+                        Text(
+                            "تعذر تحميل المدن: $message",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        TextButton(
+                            onClick = { citySearchRetry++ },
+                            enabled = !searching
+                        ) { Text("إعادة المحاولة") }
+                    }
                 }
                 cityResults.take(15).forEach { place ->
                     Row(
