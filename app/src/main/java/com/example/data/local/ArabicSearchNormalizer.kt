@@ -74,16 +74,17 @@ object ArabicSearchNormalizer {
     fun rankScore(place: GeoPlaceEntity, normalizedQuery: String): Int {
         if (normalizedQuery.isEmpty()) return 0
         val nameN = normalize(place.name)
+        val arabicNameN = normalize(place.arabicName)
         val asciiN = normalize(place.asciiName)
         val countryN = normalize(place.countryName)
         val altsN = normalize(place.alternateNames)
 
         return when {
-            nameN == normalizedQuery || asciiN == normalizedQuery -> 1000
+            nameN == normalizedQuery || arabicNameN == normalizedQuery || asciiN == normalizedQuery -> 1000
             altsN.split(',').any { it.trim() == normalizedQuery } -> 900
-            nameN.startsWith(normalizedQuery) || asciiN.startsWith(normalizedQuery) -> 700
+            nameN.startsWith(normalizedQuery) || arabicNameN.startsWith(normalizedQuery) || asciiN.startsWith(normalizedQuery) -> 700
             altsN.split(',').any { it.trim().startsWith(normalizedQuery) } -> 600
-            nameN.contains(normalizedQuery) || asciiN.contains(normalizedQuery) -> 400
+            nameN.contains(normalizedQuery) || arabicNameN.contains(normalizedQuery) || asciiN.contains(normalizedQuery) -> 400
             altsN.contains(normalizedQuery) -> 300
             countryN.contains(normalizedQuery) -> 150
             else -> 50

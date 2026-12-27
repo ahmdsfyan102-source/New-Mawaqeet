@@ -13,7 +13,7 @@
 - Project: https://developer.android.com/jetpack/androidx/releases/work
 
 ## GeoNames
-- Dataset: build-generated `geonames_places.tsv.gz`, derived from the official daily GeoNames `allCountries.zip` source; every `featureClass=P` populated-place row is retained, including records with population 0.
+- Dataset: build-generated standalone `geonames_places.db` SQLite reference database, derived from the official GeoNames `allCountries.zip` source; every valid `featureClass=P` populated-place row is retained, including records with population 0.
 - Attribution: GeoNames (https://www.geonames.org/).
 - License: Creative Commons Attribution 4.0 (CC BY 4.0).
 - Scope: the full populated-place subset (`featureClass=P`) from `allCountries`; non-populated geographical features are excluded because this app searches for settlements. No minimum-population filter is applied.
@@ -31,3 +31,9 @@
 - Purpose: native decompression support for the Android Timeshape distribution.
 - License: BSD 2-Clause.
 - Project: https://github.com/luben/zstd-jni
+
+## SQLite JDBC (build-time only)
+- Artifact: `org.xerial:sqlite-jdbc:3.50.3.0`.
+- Purpose: generate and validate the bundled GeoNames SQLite database on the build host. This dependency is not included in the Android app.
+- License: Apache License 2.0.
+- Project: https://github.com/xerial/sqlite-jdbc

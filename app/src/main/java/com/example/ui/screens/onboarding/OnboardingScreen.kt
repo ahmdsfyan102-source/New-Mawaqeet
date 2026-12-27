@@ -1,16 +1,8 @@
 package com.example.ui.screens.onboarding
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
-import android.location.Location
-import android.location.LocationListener
-import android.location.LocationManager
-import android.os.Build
-import android.os.Bundle
-import android.os.Looper
-import android.os.Handler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -37,15 +29,15 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.AppSettingsEntity
-import com.example.data.local.GeoNamesImporter
+import com.example.data.local.GeoNamesStore
 import com.example.domain.prayer.CalculationMethod
 import com.example.domain.prayer.Madhhab
+import com.example.platform.LocationTrackingManager
 import com.example.ui.components.*
 import com.example.ui.theme.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Dedicated full-screen first-launch onboarding flow (NOT a popup or dialog).
@@ -77,9 +69,7 @@ fun OnboardingScreen(
     var citySearchError by remember { mutableStateOf<String?>(null) }
     var citySearchRetry by remember { mutableIntStateOf(0) }
 
-    val geoImporting by GeoNamesImporter.isImporting.collectAsStateWithLifecycle()
-    val geoImported by GeoNamesImporter.importedCount.collectAsStateWithLifecycle()
-    val geoExpected by GeoNamesImporter.expectedCount.collectAsStateWithLifecycle()
+    val geoImporting by GeoNamesStore.isPreparing.collectAsStateWithLifecycle()
 
     LaunchedEffect(searchQuery, citySearchRetry) {
         isSearching = true
@@ -97,132 +87,61 @@ fun OnboardingScreen(
         }
     }
 
-    @SuppressLint("MissingPermission")
     fun readGpsOnce() {
-        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-        if (locationManager == null) {
-            gpsStatusMsg = "خدمة الموقع غير متاحة على هذا الجهاز."
+        if (!LocationTrackingManager.hasForegroundPermission(context)) {
+            gpsStatusMsg = "إذن الموقع غير متاح. يمكنك اختيار مدينتك من البحث المحلي."
             return
         }
 
-        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-            .filter { provider -> runCatching { locationManager.isProviderEnabled(provider) }.getOrDefault(false) }
-        if (providers.isEmpty()) {
-            gpsStatusMsg = "فعّل خدمات الموقع في الجهاز ثم أعد المحاولة."
-            return
-        }
+        gpsStatusMsg = "جارٍ تحديد موقعك والتحقق من توافق GPS والشبكة..."
+        LocationTrackingManager.requestBestConsistentLocation(context) { location ->
+            if (location == null) {
+                gpsStatusMsg =
+                    "لم نعتمد أي موقع: لم تصل إشارة موثوقة أو كان هناك تعارض بين GPS والشبكة. لم تتغير المدينة؛ أعد المحاولة في مكان مفتوح."
+                return@requestBestConsistentLocation
+            }
 
-        gpsStatusMsg = "جارٍ تحديد موقعك الحالي..."
-        fun applyLocation(location: Location?) {
-            if (location == null) return
             scope.launch {
                 try {
+                    // Resolve the city before writing anything. A failed match must not leave
+                    // new coordinates paired with the previous city's name or timezone.
                     val nearest = onFindNearestCity(location.latitude, location.longitude)
                     if (nearest == null) {
-                        gpsStatusMsg = "لم نعثر على مدينة مأهولة قريبة في قاعدة GeoNames المحلية."
+                        gpsStatusMsg =
+                            "وصل موقع موثوق، لكن لم نجد سجل مكان مأهول مناسباً. لم تتغير المدينة."
                         return@launch
                     }
+
                     val selectedZone = if (settings.manualTimeZoneEnabled) {
                         settings.timeZoneId
                     } else {
                         onResolveTimeZone(location.latitude, location.longitude, nearest.timeZoneId)
                     }
+
                     onUpdateSettings {
                         it.copy(
-                            cityNameAr = nearest.name,
+                            cityNameAr = nearest.arabicName.ifBlank { nearest.name },
                             cityNameEn = nearest.asciiName,
                             countryNameAr = nearest.countryName,
-                            countryNameEn = nearest.countryName,
+                            countryNameEn = java.util.Locale("", nearest.countryIso).getDisplayCountry(java.util.Locale.ENGLISH),
                             adminRegion = nearest.admin1,
                             geoNameId = nearest.geoNameId,
                             latitude = location.latitude,
                             longitude = location.longitude,
-                            timeZoneId = selectedZone,
+                            timeZoneId = if (it.manualTimeZoneEnabled) it.timeZoneId else selectedZone,
                             locationSelected = true,
                             locationPinned = false,
                             gpsEnabled = true
                         )
                     }
-                    gpsStatusMsg = "تم تحديد الموقع والمنطقة الزمنية: ${nearest.displayLabel()} • $selectedZone"
+                    gpsStatusMsg =
+                        "تم تحديد الموقع بدقة ${location.accuracy.toInt()} متر " +
+                            "(المصدر: ${location.provider}، ${"%.5f".format(java.util.Locale.US, location.latitude)}, " +
+                            "${"%.5f".format(java.util.Locale.US, location.longitude)}): " +
+                            "${nearest.displayLabel()} • $selectedZone"
                 } catch (error: Exception) {
-                    gpsStatusMsg = "تعذر تحديد الموقع: ${error.localizedMessage ?: "خطأ غير معروف"}"
+                    gpsStatusMsg = "تعذر استكمال تحديد المدينة: ${error.localizedMessage ?: "خطأ غير معروف"}"
                 }
-            }
-        }
-
-        // A cached fix improves responsiveness, but request a fresh fix as well.
-        val now = System.currentTimeMillis()
-        val cached = providers.mapNotNull { provider ->
-            runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull()
-        }.filter { location ->
-            val age = now - location.time
-            age in 0L..(15L * 60L * 1_000L) &&
-                (!location.hasAccuracy() || location.accuracy <= 20_000f)
-        }.maxByOrNull { it.time }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            fun requestProvider(index: Int) {
-                if (index >= providers.size) {
-                    if (cached != null) {
-                        applyLocation(cached)
-                    } else {
-                        gpsStatusMsg = "لم يصل موقع حديث. تحقق من خدمات الموقع ثم أعد المحاولة."
-                    }
-                    return
-                }
-                locationManager.getCurrentLocation(
-                    providers[index],
-                    null,
-                    context.mainExecutor
-                ) { freshLocation ->
-                    if (freshLocation != null) applyLocation(freshLocation)
-                    else requestProvider(index + 1)
-                }
-            }
-            requestProvider(0)
-        } else {
-            val listeners = mutableListOf<LocationListener>()
-            val completed = AtomicBoolean(false)
-            val handler = Handler(Looper.getMainLooper())
-            val timeout = Runnable {
-                if (completed.compareAndSet(false, true)) {
-                    listeners.forEach { runCatching { locationManager.removeUpdates(it) } }
-                    if (cached != null) {
-                        applyLocation(cached)
-                    } else {
-                        gpsStatusMsg = "لم يصل موقع حديث خلال المهلة. تحقق من خدمات الموقع ثم أعد المحاولة."
-                    }
-                }
-            }
-            var registeredCount = 0
-
-            providers.forEach { provider ->
-                val listener = object : LocationListener {
-                    override fun onLocationChanged(location: Location) {
-                        if (completed.compareAndSet(false, true)) {
-                            handler.removeCallbacks(timeout)
-                            listeners.forEach { runCatching { locationManager.removeUpdates(it) } }
-                            applyLocation(location)
-                        }
-                    }
-                    @Deprecated("Deprecated by Android")
-                    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
-                    override fun onProviderEnabled(provider: String) = Unit
-                    override fun onProviderDisabled(provider: String) = Unit
-                }
-                listeners += listener
-                val requested = runCatching {
-                    locationManager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
-                }.isSuccess
-                if (requested) registeredCount++
-            }
-
-            if (registeredCount == 0) {
-                completed.set(true)
-                if (cached != null) applyLocation(cached)
-                else gpsStatusMsg = "تعذر طلب تحديث موقع من الجهاز."
-            } else {
-                handler.postDelayed(timeout, 25_000L)
             }
         }
     }
@@ -386,16 +305,10 @@ fun OnboardingScreen(
 
                             if (geoImporting) {
                                 Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                                    val ratio = if (geoExpected > 0L) (geoImported.toFloat() / geoExpected.toFloat()).coerceIn(0f, 1f) else null
-                                    if (ratio != null) {
-                                        LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth())
-                                    } else {
-                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                                    }
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        if (geoExpected > 0L) "جارٍ تجهيز قاعدة المدن المحلية: $geoImported من $geoExpected سجل..."
-                                        else "جارٍ تجهيز قاعدة المدن المحلية (الاستخدام الأول فقط)...",
+                                        "جارٍ تجهيز قاعدة المدن المحلية للاستخدام دون اتصال...",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = tokens.secondaryText
                                     )

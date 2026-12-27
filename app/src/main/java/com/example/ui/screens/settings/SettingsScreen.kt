@@ -498,9 +498,7 @@ private fun TimeAndGeoSubPage(
     }
     val scope = rememberCoroutineScope()
 
-    val geoImporting by GeoNamesImporter.isImporting.collectAsStateWithLifecycle()
-    val geoImported by GeoNamesImporter.importedCount.collectAsStateWithLifecycle()
-    val geoExpected by GeoNamesImporter.expectedCount.collectAsStateWithLifecycle()
+    val geoImporting by GeoNamesStore.isPreparing.collectAsStateWithLifecycle()
 
     LaunchedEffect(cityQuery, citySearchRetry) {
         searching = true
@@ -552,7 +550,7 @@ private fun TimeAndGeoSubPage(
         // Current city & GeoNames offline search
         item {
             MawaqeetCard {
-                Text("الموقع والمدينة (قاعدة GeoNames العالمية دون إنترنت)", style = MaterialTheme.typography.titleSmall)
+                Text("الموقع والمدينة (قاعدة الأماكن المأهولة في الدول العربية دون إنترنت)", style = MaterialTheme.typography.titleSmall)
                 Text("المدينة الحالية: ${settings.cityNameAr.ifBlank { settings.cityNameEn }.ifBlank { "غير محددة" }} • ${settings.timeZoneId}", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -661,20 +659,14 @@ private fun TimeAndGeoSubPage(
                 OutlinedTextField(
                     value = cityQuery,
                     onValueChange = { cityQuery = it },
-                    label = { Text("ابحث عن مدينة في العالم (عربي أو إنجليزي)") },
+                    label = { Text("ابحث عن مدينة في العالم العربي (عربي أو إنجليزي)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
                 )
                 if (geoImporting) {
-                    val ratio = if (geoExpected > 0L) (geoImported.toFloat() / geoExpected.toFloat()).coerceIn(0f, 1f) else null
-                    if (ratio != null) {
-                        LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
-                    } else {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
-                    }
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
                     Text(
-                        if (geoExpected > 0L) "جارٍ استيراد قاعدة المدن: $geoImported / $geoExpected"
-                        else "جارٍ تجهيز قاعدة المدن المحلية...",
+                        "جارٍ تجهيز قاعدة المدن المحلية للاستخدام دون اتصال...",
                         style = MaterialTheme.typography.labelSmall,
                         color = tokens.secondaryText
                     )

@@ -1,0 +1,132 @@
+name: Build MAWAQEET Debug APK
+
+on:
+  push:
+    branches:
+      - "build/debug-apk-*"
+      - "fix/geonames-*"
+      - "fix/location-*"
+      - "fix/unified-location-*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-debug-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 for Robolectric Android 16 tests
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Verify Java runtime
+        run: |
+          java -version
+          java -XshowSettings:properties -version 2>&1 | grep -E 'java.version =|java.specification.version ='
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android 37 SDK
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --channel=3 "platforms;android-37.0" "build-tools;37.0.0" || {
+            echo "::error::Android API 37 packages are not available from the configured SDK repositories."
+            sdkmanager --list --channel=3
+            exit 1
+          }
+
+      - name: Verify Android 8 minimum SDK configuration
+        run: |
+          grep -Eq 'minSdk[[:space:]]*=[[:space:]]*26' app/build.gradle.kts
+          echo "Verified minSdk 26 (Android 8.0 Oreo)."
+
+      - name: Create temporary debug signing key
+        run: |
+          keytool -genkeypair -v \
+            -keystore debug.keystore \
+            -storetype JKS \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Run unit tests and build debug APK
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug
+
+      - name: Upload test diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MAWAQEET-test-diagnostics
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Verify APK contents, Arab country coverage, indexes and SQLite integrity
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import zipfile
+
+          apk = "app/build/outputs/apk/debug/app-debug.apk"
+          assert os.path.isfile(apk) and os.path.getsize(apk) > 0, "Debug APK is missing or empty"
+          with zipfile.ZipFile(apk) as archive:
+              names = archive.namelist()
+              db_assets = [item for item in archive.infolist() if item.filename == "assets/geonames_places.db"]
+              assert len(db_assets) == 1, f"Expected one prebuilt GeoNames SQLite asset, found {len(db_assets)}"
+              assert not any(name.endswith("geonames_places.gzbin") for name in names), "Legacy GZIP TSV asset is still packaged"
+              manifest = archive.read("assets/geonames_places.expected_count").decode("utf-8").splitlines()
+              assert len(manifest) >= 4 and int(manifest[0]) >= 10_000, "Arab GeoNames manifest is missing or incomplete"
+              arab_codes = set(manifest[3].split(","))
+              expected_codes = {"DZ","BH","KM","DJ","EG","IQ","JO","KW","LB","LY","MR","MA","OM","PS","QA","SA","SO","SD","SY","TN","AE","YE"}
+              assert arab_codes == expected_codes, f"Expected all 22 Arab states, found {sorted(arab_codes)}"
+              database = db_assets[0]
+              print(f"APK bytes: {os.path.getsize(apk)}")
+              print(f"GeoNames SQLite asset (uncompressed): {database.file_size} bytes")
+              print(f"GeoNames SQLite asset (stored in APK): {database.compress_size} bytes")
+              print(f"GeoNames asset compression method: {database.compress_type}")
+              print(f"GeoNames populated-place rows: {manifest[0]}")
+              print(f"GeoNames source revision: {manifest[1]}")
+              import sqlite3
+              import tempfile
+              with tempfile.NamedTemporaryFile(suffix=".db") as extracted:
+                  extracted.write(archive.read(database))
+                  extracted.flush()
+                  connection = sqlite3.connect(extracted.name)
+                  assert connection.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+                  assert connection.execute("SELECT COUNT(DISTINCT countryIso) FROM geonames_places").fetchone()[0] == 22
+                  assert connection.execute("SELECT COUNT(*) FROM geonames_places").fetchone()[0] == int(manifest[0])
+                  assert connection.execute("SELECT COUNT(*) FROM geonames_search_names WHERE normalizedName='cairo'").fetchone()[0] > 0
+                  assert connection.execute("SELECT COUNT(*) FROM geonames_search_names WHERE normalizedName='القاهره'").fetchone()[0] > 0
+                  assert connection.execute("SELECT COUNT(*) FROM geonames_places WHERE latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180").fetchone()[0] == int(manifest[0])
+                  indexes = {row[1] for row in connection.execute("PRAGMA index_list(geonames_places)")}
+                  assert "idx_geo_latitude_longitude" in indexes, f"Coordinate B-tree index is missing: {indexes}"
+                  plan = connection.execute("EXPLAIN QUERY PLAN SELECT geoNameId FROM geonames_search_names WHERE normalizedName LIKE 'cairo%' COLLATE NOCASE").fetchall()
+                  assert any("idx_geo_search_normalized" in str(row) for row in plan), f"Search index is not used: {plan}"
+                  connection.close()
+                  print("Verified 22 Arab states, Arabic/English prefix indexes, Android-compatible coordinate B-tree index and complete SQLite integrity.")
+          PY
+          ls -lh app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MAWAQEET-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+

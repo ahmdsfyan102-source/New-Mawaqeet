@@ -6,6 +6,7 @@ import android.util.Log
 import com.example.MawaqeetApp
 import com.example.domain.location.OfflineTimeZoneResolver
 import java.time.ZoneId
+import java.util.Locale
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -26,7 +27,12 @@ object LocationUpdateProcessor {
     suspend fun process(context: Context, location: Location) {
         val lat = location.latitude
         val lon = location.longitude
-        if (!lat.isFinite() || lat !in -90.0..90.0 || !lon.isFinite()) return
+        if (!LocationFixPolicy.isTrustedForCitySelection(location, System.currentTimeMillis())) {
+            val ageMs = System.currentTimeMillis() - location.time
+            val accuracy = if (location.hasAccuracy()) location.accuracy else Float.NaN
+            Log.i(TAG, "Ignoring untrusted location fix: provider=${location.provider}, accuracyMeters=$accuracy, ageMs=$ageMs.")
+            return
+        }
 
         val app = context.applicationContext as? MawaqeetApp ?: return
         val repo = app.container.repository
@@ -68,10 +74,10 @@ object LocationUpdateProcessor {
 
             didChange = true
             latest.copy(
-                cityNameAr = nearest.name,
+                cityNameAr = nearest.arabicName.ifBlank { nearest.name },
                 cityNameEn = nearest.asciiName,
                 countryNameAr = nearest.countryName,
-                countryNameEn = nearest.countryName,
+                countryNameEn = Locale("", nearest.countryIso).getDisplayCountry(Locale.ENGLISH),
                 adminRegion = nearest.admin1,
                 geoNameId = nearest.geoNameId,
                 latitude = lat,

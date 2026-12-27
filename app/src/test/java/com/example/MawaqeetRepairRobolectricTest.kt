@@ -2,6 +2,8 @@ package com.example
 
 import android.content.Context
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.*
 import com.example.platform.AppLockHelper
@@ -18,7 +20,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
-import java.util.zip.GZIPInputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -35,7 +36,7 @@ class MawaqeetRepairRobolectricTest {
             .allowMainThreadQueries()
             .build()
         repo = MawaqeetRepository(db)
-        extRepo = MawaqeetExtendedRepository(db)
+        extRepo = MawaqeetExtendedRepository(db, GeoNamesStore(context))
     }
 
     @After
@@ -147,19 +148,55 @@ class MawaqeetRepairRobolectricTest {
     }
 
     @Test
-    fun `geonames gzbin asset is readable and gzip compressed`() {
-        val assetPath = GeoNamesImporter.ASSET_PATH
-        assertEquals("geonames_places.gzbin", assetPath)
-        val assetFile = File(context.applicationInfo.sourceDir).parentFile?.let {
-            File(".gradle/geonames/generated-assets/$assetPath")
-        }
-        if (assetFile != null && assetFile.exists()) {
-            assertTrue(assetFile.length() > 100_000_000L)
-            GZIPInputStream(assetFile.inputStream().buffered()).bufferedReader(Charsets.UTF_8).use { reader ->
-                val firstLine = reader.readLine()
-                assertNotNull(firstLine)
-                assertTrue("Expected tab-separated GeoNames row", firstLine.contains('\t'))
+    fun `v3 migration removes only the derived GeoNames table and preserves user rows`() {
+        val file = File(context.cacheDir, "mawaqeet-v3-migration-test.db")
+        if (file.exists()) file.delete()
+
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(file.absolutePath)
+                .callback(object : SupportSQLiteOpenHelper.Callback(3) {
+                    override fun onCreate(database: androidx.sqlite.db.SupportSQLiteDatabase) {
+                        database.execSQL("CREATE TABLE app_settings (id INTEGER PRIMARY KEY, marker TEXT NOT NULL)")
+                        database.execSQL("INSERT INTO app_settings(id, marker) VALUES (1, 'user-data-preserved')")
+                        database.execSQL("CREATE TABLE geonames_places (geoNameId INTEGER NOT NULL PRIMARY KEY)")
+                        database.execSQL("INSERT INTO geonames_places(geoNameId) VALUES (123)")
+                    }
+
+                    override fun onUpgrade(
+                        database: androidx.sqlite.db.SupportSQLiteDatabase,
+                        oldVersion: Int,
+                        newVersion: Int
+                    ) = Unit
+                })
+                .build()
+        )
+
+        try {
+            val database = helper.writableDatabase
+            MawaqeetDatabase.MIGRATION_3_4.migrate(database)
+
+            database.query("SELECT marker FROM app_settings WHERE id = 1").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("user-data-preserved", cursor.getString(0))
             }
+            database.query(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='geonames_places'"
+            ).use { cursor ->
+                assertFalse(cursor.moveToFirst())
+            }
+        } finally {
+            helper.close()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun `fresh Room database does not contain the GeoNames reference table`() {
+        db.openHelper.readableDatabase.query(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='geonames_places'"
+        ).use { cursor ->
+            assertFalse(cursor.moveToFirst())
         }
     }
 }

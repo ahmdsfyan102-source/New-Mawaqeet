@@ -10,8 +10,11 @@ import java.util.TimeZone
  * Travel & Trips, Notes workspace, Tasks workspace, Sakinah, Notification Groups,
  * Backups, Trash management, and 3-level Reset.
  */
-class MawaqeetExtendedRepository(private val db: MawaqeetDatabase) {
-    private val geoDao = db.geoPlaceDao()
+class MawaqeetExtendedRepository(
+    private val db: MawaqeetDatabase,
+    private val geoNamesStore: GeoNamesStore
+) {
+    private val geoDao = geoNamesStore
     private val studyDao = db.studyDao()
     private val travelDao = db.travelDao()
     private val notesExtDao = db.notesExtendedDao()
@@ -114,46 +117,26 @@ class MawaqeetExtendedRepository(private val db: MawaqeetDatabase) {
     }
 
     // ==================== GEONAMES OFFLINE SEARCH ====================
+    suspend fun ensureGeoNamesReady() = geoNamesStore.ensureReady()
+
     suspend fun searchGeoPlaces(query: String, limit: Int = 50): List<GeoPlaceEntity> {
-        val q = query.trim()
-        if (q.isEmpty()) return geoDao.topPlaces(limit)
-
-        val variants = ArabicSearchNormalizer.buildQueryVariants(q)
-        val normQuery = ArabicSearchNormalizer.normalize(q)
-        val collected = LinkedHashMap<Long, GeoPlaceEntity>()
-
-        // Fast indexed prefix search first across spelling variants
-        for (variant in variants) {
-            if (collected.size >= limit * 2) break
-            geoDao.searchByPrefix(variant, limit).forEach { collected.putIfAbsent(it.geoNameId, it) }
-        }
-
-        // Broad search across alternateNames (Arabic names like القاهرة / الإسكندرية / لندن),
-        // countryName, and admin1 whenever prefix results are sparse or query contains Arabic script.
-        val hasArabic = q.any { it in '\u0600'..'\u06FF' }
-        if (collected.size < 12 || hasArabic) {
-            for (variant in variants) {
-                if (collected.size >= limit * 3) break
-                geoDao.searchBroad(variant, limit).forEach { collected.putIfAbsent(it.geoNameId, it) }
-            }
-        }
-
-        return collected.values
+        geoNamesStore.ensureReady()
+        val normalizedQuery = ArabicSearchNormalizer.normalize(query)
+        if (normalizedQuery.isEmpty()) return geoDao.topPlaces(limit)
+        return geoDao.searchByNormalizedPrefix(normalizedQuery, limit)
             .sortedWith(
-                compareByDescending<GeoPlaceEntity> { ArabicSearchNormalizer.rankScore(it, normQuery) }
+                compareByDescending<GeoPlaceEntity> { ArabicSearchNormalizer.rankScore(it, normalizedQuery) }
                     .thenByDescending { it.population }
             )
             .take(limit)
     }
 
     suspend fun findNearestGeoPlace(lat: Double, lon: Double): GeoPlaceEntity? {
-        if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0) return null
-
-        // Expand the search box only until a nearby populated place is found. Never return an
-        // unrelated high-population city elsewhere in the world as a fake GPS match.
+        geoNamesStore.ensureReady()
+        if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
         val latitudeRadii = listOf(0.5, 1.0, 3.0, 10.0)
         val cosLatitude = kotlin.math.abs(kotlin.math.cos(Math.toRadians(lat))).coerceAtLeast(0.000001)
-        val maximumAcceptedDistanceKm = 100.0
+        val maximumAcceptedDistanceKm = com.example.platform.GeoPlaceSelectionPolicy.MAX_AUTOMATIC_CITY_DISTANCE_KM
 
         for (radius in latitudeRadii) {
             val minLat = (lat - radius).coerceAtLeast(-90.0)
@@ -166,15 +149,9 @@ class MawaqeetExtendedRepository(private val db: MawaqeetDatabase) {
             }
             val minLon = if (longitudeRadius >= 180.0) -180.0 else normalizeLongitude(lon - longitudeRadius)
             val maxLon = if (longitudeRadius >= 180.0) 180.0 else normalizeLongitude(lon + longitudeRadius)
-
             val candidates = geoDao.findNearestCandidates(
-                lat = lat,
-                lon = lon,
-                minLat = minLat,
-                maxLat = maxLat,
-                minLon = minLon,
-                maxLon = maxLon,
-                longitudeScale = cosLatitude
+                lat = lat, lon = lon, minLat = minLat, maxLat = maxLat,
+                minLon = minLon, maxLon = maxLon, longitudeScale = cosLatitude
             )
             if (candidates.isNotEmpty()) {
                 fun distanceKm(place: GeoPlaceEntity): Double {
@@ -188,17 +165,15 @@ class MawaqeetExtendedRepository(private val db: MawaqeetDatabase) {
                     val a = (sinLat * sinLat +
                         kotlin.math.cos(lat1) * kotlin.math.cos(lat2) * sinLon * sinLon)
                         .coerceIn(0.0, 1.0)
-                    return earthRadiusKm * 2.0 * kotlin.math.atan2(
-                        kotlin.math.sqrt(a),
-                        kotlin.math.sqrt(1.0 - a)
-                    )
+                    return earthRadiusKm * 2.0 * kotlin.math.atan2(kotlin.math.sqrt(a), kotlin.math.sqrt(1.0 - a))
                 }
-                val nearest = candidates.minByOrNull(::distanceKm)
-                if (nearest != null && distanceKm(nearest) <= maximumAcceptedDistanceKm) {
-                    return nearest
-                }
-                // A result outside the acceptable radius is not a valid GPS city match. Expand
-                // the candidate box, and ultimately return null rather than inventing a city.
+                val selected = com.example.platform.GeoPlaceSelectionPolicy.choose(
+                    candidates = candidates,
+                    distanceKm = ::distanceKm,
+                    featureCode = { it.featureCode },
+                    population = { it.population }
+                )
+                if (selected != null && distanceKm(selected) <= maximumAcceptedDistanceKm) return selected
             }
         }
         return null

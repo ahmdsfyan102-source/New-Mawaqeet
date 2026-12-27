@@ -48,6 +48,26 @@ class MawaqeetRepairUnitTests {
     }
 
     @Test
+    fun arabicIndexedSearchNormalizationUnifiesCommonSpellings() {
+        assertEquals(ArabicSearchNormalizer.normalize("القاهرة"), ArabicSearchNormalizer.normalize("القاهره"))
+        assertEquals(ArabicSearchNormalizer.normalize("الإسكندرية"), ArabicSearchNormalizer.normalize("الاسكندريه"))
+        assertEquals(ArabicSearchNormalizer.normalize("القاهرة"), ArabicSearchNormalizer.normalize("الْقَاهِرَةُ"))
+    }
+
+    @Test
+    fun arabicLocalNameIsPreferredForGeoPlaceDisplay() {
+        val place = GeoPlaceEntity(
+            geoNameId = 10, name = "Cairo", asciiName = "Cairo",
+            countryName = "مصر", countryIso = "EG", admin1 = "Cairo Governorate", admin2 = "",
+            latitude = 30.0444, longitude = 31.2357, featureClass = "P", featureCode = "PPLC",
+            population = 10_000_000, timeZoneId = "Africa/Cairo",
+            alternateNames = "القاهرة", arabicName = "القاهرة"
+        )
+        assertTrue(place.displayLabel().startsWith("القاهرة"))
+        assertEquals(1000, ArabicSearchNormalizer.rankScore(place, ArabicSearchNormalizer.normalize("القاهرة")))
+    }
+
+    @Test
     fun `reminder reconciler ids never collide across domains`() {
         val ids = mutableSetOf<Int>()
         for (id in listOf(1L, 2L, 100L, 999L)) {

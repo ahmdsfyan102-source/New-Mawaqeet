@@ -35,8 +35,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _nowMillis = MutableStateFlow(System.currentTimeMillis())
     val nowMillis: StateFlow<Long> = _nowMillis.asStateFlow()
 
-    val isImportingGeoNames: StateFlow<Boolean> = GeoNamesImporter.isImporting
-    val geoImportedCount: StateFlow<Int> = GeoNamesImporter.importedCount
+    // The legacy progress surface now reports the one-time file preparation rather than row imports.
+    val isImportingGeoNames: StateFlow<Boolean> = GeoNamesStore.isPreparing
+    val geoImportedCount: StateFlow<Int> = GeoNamesStore.availableCount
 
     val settings: StateFlow<AppSettingsEntity> = repository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettingsEntity())
@@ -182,14 +183,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun searchGeoPlaces(query: String, limit: Int = 50): List<GeoPlaceEntity> =
         withContext(Dispatchers.IO) {
             repository.ensureInitialized()
-            GeoNamesImporter.ensureImported(app.applicationContext, app.container.database)
             extRepository.searchGeoPlaces(query, limit)
         }
 
     suspend fun findNearestGeoPlace(lat: Double, lon: Double): GeoPlaceEntity? =
         withContext(Dispatchers.IO) {
             repository.ensureInitialized()
-            GeoNamesImporter.ensureImported(app.applicationContext, app.container.database)
             extRepository.findNearestGeoPlace(lat, lon)
         }
 
@@ -248,8 +247,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     !LocationTrackingManager.hasForegroundPermission(app.applicationContext)
                 ) return@launch
 
-                // Wait for the full local dataset before matching the fresh coordinates.
-                GeoNamesImporter.ensureImported(app.applicationContext, app.container.database)
+                // Request GPS immediately; city matching runs after the local catalogue is ready.
                 LocationTrackingManager.requestForegroundRefresh(app.applicationContext)
             } catch (error: Exception) {
                 Log.w("MawaqeetLocation", "Foreground location refresh was skipped.", error)
