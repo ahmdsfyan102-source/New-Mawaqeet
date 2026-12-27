@@ -150,7 +150,7 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
         manifestCountries != countryCodes.toSet()) return false
       return runCatching {
         Class.forName("org.sqlite.JDBC")
-        DriverManager.getConnection("jdbc:sqlite:\${outputFile.absolutePath}").use { db ->
+        DriverManager.getConnection("jdbc:sqlite:${outputFile.absolutePath}").use { db ->
           val meta = HashMap<String, String>()
           db.createStatement().use { statement ->
             statement.executeQuery("SELECT key, value FROM geonames_meta").use { cursor ->
@@ -181,7 +181,7 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
     }
 
     if (!refreshRequested && cachedDatabaseIsValid()) {
-      logger.lifecycle("Arab GeoNames SQLite catalogue is already prepared: \${outputFile.length()} bytes")
+      logger.lifecycle("Arab GeoNames SQLite catalogue is already prepared: ${outputFile.length()} bytes")
       return
     }
 
@@ -202,9 +202,9 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
           }
         }
       }
-      check(partial.isFile && partial.length() >= minBytes) { "GeoNames download is incomplete: \${target.name}" }
-      if (target.exists()) check(target.delete()) { "Could not replace cached GeoNames file: \${target.name}" }
-      check(partial.renameTo(target)) { "Could not finalize GeoNames download: \${target.name}" }
+      check(partial.isFile && partial.length() >= minBytes) { "GeoNames download is incomplete: ${target.name}" }
+      if (target.exists()) check(target.delete()) { "Could not replace cached GeoNames file: ${target.name}" }
+      check(partial.renameTo(target)) { "Could not finalize GeoNames download: ${target.name}" }
     }
 
     countryCodes.forEach { code ->
@@ -256,7 +256,7 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
 
     try {
       Class.forName("org.sqlite.JDBC")
-      DriverManager.getConnection("jdbc:sqlite:\${partialOutput.absolutePath}").use { database ->
+      DriverManager.getConnection("jdbc:sqlite:${partialOutput.absolutePath}").use { database ->
         database.createStatement().use { statement ->
           statement.execute("PRAGMA journal_mode=OFF")
           statement.execute("PRAGMA synchronous=OFF")
@@ -376,7 +376,7 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
           }
         }
         check(countriesSeen == countryCodes.toSet()) {
-          "The Arab GeoNames dataset is missing countries: \${(countryCodes.toSet() - countriesSeen).sorted().joinToString(", ")}"
+          "The Arab GeoNames dataset is missing countries: ${(countryCodes.toSet() - countriesSeen).sorted().joinToString(", ")}"
         }
 
         database.createStatement().use { statement ->
@@ -455,7 +455,7 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
 
       val partialManifest = File(manifestFile.parentFile, manifestFile.name + ".part")
       partialManifest.writeText(
-        "$exportedPlaces\n$sourceRevision\n$schemaVersion\n\${countryCodes.joinToString(",")}",
+        "$exportedPlaces\n$sourceRevision\n$schemaVersion\n${countryCodes.joinToString(",")}",
         StandardCharsets.UTF_8
       )
       if (manifestFile.exists() && !manifestFile.delete()) {
@@ -469,10 +469,10 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
         throw GradleException("Could not finalize GeoNames manifest.")
       }
       if (previousOutput.exists()) previousOutput.delete()
-      logger.lifecycle("Arab GeoNames SQLite ready: $exportedPlaces populated places, \${countriesSeen.size} countries, \${outputFile.length()} bytes.")
+      logger.lifecycle("Arab GeoNames SQLite ready: $exportedPlaces populated places, ${countriesSeen.size} countries, ${outputFile.length()} bytes.")
     } catch (error: Exception) {
       partialOutput.delete()
-      throw GradleException("Could not generate and validate the Arab GeoNames SQLite database. Details: \${error.message}", error)
+      throw GradleException("Could not generate and validate the Arab GeoNames SQLite database. Details: ${error.message}", error)
     }
   }
 }
