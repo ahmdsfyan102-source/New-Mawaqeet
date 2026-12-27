@@ -108,4 +108,5 @@ internal object GeoPlaceSelectionPolicy {
         code == "PPLC" || code.startsWith("PPLA")
 
     const val ADMIN_CENTRE_PREFERENCE_WINDOW_KM = 2.0
+    const val MAX_AUTOMATIC_CITY_DISTANCE_KM = 25.0
 }
