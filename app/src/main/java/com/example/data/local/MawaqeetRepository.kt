@@ -1,12 +1,14 @@
 package com.example.data.local
 
 import androidx.room.withTransaction
+import com.example.domain.adhkar.DefaultAdhkarCatalog
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
 
 class MawaqeetRepository(private val db: MawaqeetDatabase) {
     private val settingsDao = db.settingsDao()
@@ -71,6 +73,8 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
                     baseWords.mapIndexed { idx, txt ->
                         DhikrItemEntity(
                             categoryKey = "WADHKURU",
+                            stableKey = "WADHKURU_${(idx + 1).toString().padStart(2, '0')}",
+                            originalNumber = idx + 1,
                             text = txt,
                             targetCount = 1,
                             remainingCount = 1,
@@ -80,6 +84,24 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
                     }
                 )
             }
+            seedDefaultAdhkarIfMissingLocked()
+        }
+    }
+
+    /**
+     * Idempotent seeding for all 7 Adhkar sections (including 3 independent Mosque subsections).
+     * Never duplicates rows, never overwrites user modifications, and never resurrects deleted defaults.
+     */
+    suspend fun seedDefaultAdhkarIfMissing() {
+        db.withTransaction { seedDefaultAdhkarIfMissingLocked() }
+    }
+
+    private suspend fun seedDefaultAdhkarIfMissingLocked() {
+        val existingStableKeys = dhikrDao.getAllStableKeysOnce().toHashSet()
+        val missing = DefaultAdhkarCatalog.allDefaultItems()
+            .filter { it.stableKey !in existingStableKeys }
+        if (missing.isNotEmpty()) {
+            dhikrDao.insertAllIgnore(missing)
         }
     }
 
@@ -182,15 +204,126 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
 
     // Dhikr
     fun observeDhikrsByCategory(category: String): Flow<List<DhikrItemEntity>> = dhikrDao.observeByCategory(category)
+    suspend fun getDhikrsByCategoryOnce(category: String): List<DhikrItemEntity> = dhikrDao.getByCategoryOnce(category)
     suspend fun getEnabledFloatingDhikrsOnce(): List<DhikrItemEntity> = dhikrDao.getEnabledFloatingDhikrsOnce()
     suspend fun upsertDhikr(item: DhikrItemEntity) = dhikrDao.upsert(item)
     suspend fun updateDhikr(item: DhikrItemEntity) = dhikrDao.update(item)
-    suspend fun deleteDhikr(item: DhikrItemEntity) = dhikrDao.delete(item)
-    suspend fun decrementDhikr(item: DhikrItemEntity) {
-        if (item.remainingCount > 0) {
-            dhikrDao.updateRemaining(item.id, item.remainingCount - 1)
+    suspend fun deleteDhikr(item: DhikrItemEntity) {
+        if (item.isUserAdded || item.stableKey.isBlank()) {
+            dhikrDao.delete(item)
+        } else {
+            dhikrDao.markDeleted(item.id)
         }
     }
+
+    suspend fun addUserDhikr(
+        categoryKey: String,
+        text: String,
+        hasRepeatCount: Boolean,
+        repeatCount: Int,
+        source: String = ""
+    ): Long {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return -1L
+        val safeTarget = if (hasRepeatCount) repeatCount.coerceAtLeast(1) else 1
+        return db.withTransaction {
+            val currentItems = dhikrDao.getByCategoryOnce(categoryKey)
+            val nextNumber = (currentItems.maxOfOrNull { it.originalNumber } ?: 0) + 1
+            val nextSort = (currentItems.maxOfOrNull { it.sortOrder } ?: 0) + 10
+            val subSectionKey = if (categoryKey.startsWith("MOSQUE_")) categoryKey else ""
+            dhikrDao.upsert(
+                DhikrItemEntity(
+                    categoryKey = categoryKey,
+                    subSectionKey = subSectionKey,
+                    stableKey = "USER_${categoryKey}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}",
+                    originalNumber = nextNumber,
+                    sortOrder = nextSort,
+                    text = trimmed,
+                    source = source.trim(),
+                    targetCount = safeTarget,
+                    remainingCount = safeTarget,
+                    completedCount = 0,
+                    hasRepeatCount = hasRepeatCount,
+                    isCompleted = false,
+                    isUserAdded = true,
+                    isModifiedByUser = false,
+                    isDeleted = false
+                )
+            )
+        }
+    }
+
+    suspend fun editDhikrItem(
+        id: Long,
+        newText: String,
+        hasRepeatCount: Boolean,
+        repeatCount: Int,
+        source: String = ""
+    ) {
+        val trimmed = newText.trim()
+        if (trimmed.isEmpty()) return
+        val safeTarget = if (hasRepeatCount) repeatCount.coerceAtLeast(1) else 1
+        db.withTransaction {
+            val cur = dhikrDao.getById(id) ?: return@withTransaction
+            val nextCompleted = if (hasRepeatCount) {
+                cur.completedCount.coerceIn(0, safeTarget)
+            } else {
+                if (cur.isCompleted) 1 else 0
+            }
+            val nextRemaining = if (hasRepeatCount) {
+                (safeTarget - nextCompleted).coerceAtLeast(0)
+            } else {
+                if (cur.isCompleted) 0 else 1
+            }
+            val nextIsCompleted = if (hasRepeatCount) nextRemaining == 0 else cur.isCompleted
+            dhikrDao.update(
+                cur.copy(
+                    text = trimmed,
+                    source = source.trim(),
+                    hasRepeatCount = hasRepeatCount,
+                    targetCount = safeTarget,
+                    completedCount = nextCompleted,
+                    remainingCount = nextRemaining,
+                    isCompleted = nextIsCompleted,
+                    isModifiedByUser = true
+                )
+            )
+        }
+    }
+
+    suspend fun advanceDhikr(item: DhikrItemEntity) {
+        db.withTransaction {
+            val cur = dhikrDao.getById(item.id) ?: return@withTransaction
+            if (cur.isCompleted || cur.isDeleted) return@withTransaction
+            if (!cur.hasRepeatCount) {
+                dhikrDao.updateProgress(cur.id, completed = 1, remaining = 0, isCompleted = true)
+            } else {
+                val safeTarget = cur.targetCount.coerceAtLeast(1)
+                val nextCompleted = (cur.completedCount + 1).coerceAtMost(safeTarget)
+                val nextRemaining = (safeTarget - nextCompleted).coerceAtLeast(0)
+                val done = nextRemaining == 0
+                dhikrDao.updateProgress(cur.id, completed = nextCompleted, remaining = nextRemaining, isCompleted = done)
+            }
+        }
+    }
+
+    suspend fun decrementDhikr(item: DhikrItemEntity) = advanceDhikr(item)
+
+    suspend fun moveDhikr(categoryKey: String, id: Long, moveUp: Boolean) {
+        db.withTransaction {
+            val items = dhikrDao.getByCategoryOnce(categoryKey).toMutableList()
+            val idx = items.indexOfFirst { it.id == id }
+            if (idx == -1) return@withTransaction
+            val targetIdx = if (moveUp) idx - 1 else idx + 1
+            if (targetIdx !in items.indices) return@withTransaction
+            val moved = items.removeAt(idx)
+            items.add(targetIdx, moved)
+            items.forEachIndexed { index, entry ->
+                dhikrDao.updateSortOrder(entry.id, (index + 1) * 10)
+            }
+        }
+    }
+
     suspend fun resetDhikrCategory(category: String) = dhikrDao.resetCategoryCounts(category)
 
     // Tasbeeh

@@ -3,8 +3,12 @@ package com.example.ui.screens.adhkar
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.DhikrItemEntity
+import com.example.domain.adhkar.DefaultAdhkarCatalog
 import com.example.platform.AudioPreviewPlayer
 import com.example.platform.BuiltInSounds
 import com.example.platform.HapticsHelper
@@ -45,31 +50,57 @@ import kotlinx.coroutines.delay
 data class AdhkarSectionDef(val key: String, val titleAr: String, val icon: ImageVector, val isSpecial: Boolean = false)
 
 val AdhkarSections = listOf(
-    AdhkarSectionDef("MORNING", "أذكار الصباح", Icons.Rounded.WbSunny),
-    AdhkarSectionDef("EVENING", "أذكار المساء", Icons.Rounded.NightsStay),
-    AdhkarSectionDef("SLEEP", "أذكار النوم", Icons.Rounded.Bedtime),
-    AdhkarSectionDef("WAKEUP", "أذكار الاستيقاظ", Icons.Rounded.Alarm),
-    AdhkarSectionDef("AFTER_PRAYER", "الأذكار بعد الصلاة المفروضة", Icons.Rounded.Mosque),
-    AdhkarSectionDef("TRAVEL", "أذكار السفر", Icons.Rounded.Flight),
-    AdhkarSectionDef("MOSQUE", "أذكار المسجد", Icons.Rounded.AccountBalance),
+    AdhkarSectionDef(DefaultAdhkarCatalog.KEY_MORNING, "أذكار الصباح", Icons.Rounded.WbSunny),
+    AdhkarSectionDef(DefaultAdhkarCatalog.KEY_EVENING, "أذكار المساء", Icons.Rounded.NightsStay),
+    AdhkarSectionDef(DefaultAdhkarCatalog.KEY_SLEEP, "أذكار النوم", Icons.Rounded.Bedtime),
+    AdhkarSectionDef(DefaultAdhkarCatalog.KEY_WAKEUP, "أذكار الاستيقاظ", Icons.Rounded.Alarm),
+    AdhkarSectionDef(DefaultAdhkarCatalog.KEY_AFTER_PRAYER, "الأذكار بعد الصلاة المفروضة", Icons.Rounded.Mosque),
+    AdhkarSectionDef(DefaultAdhkarCatalog.KEY_TRAVEL, "أذكار السفر", Icons.Rounded.Flight),
+    AdhkarSectionDef(DefaultAdhkarCatalog.KEY_MOSQUE, "أذكار المسجد", Icons.Rounded.AccountBalance),
     AdhkarSectionDef("WADHKURU", "واذكروا الله", Icons.Rounded.PictureInPictureAlt, isSpecial = true)
 )
 
 @Composable
 fun AdhkarHubScreen(
+    allDhikrs: List<DhikrItemEntity> = emptyList(),
     onOpenCategory: (String, String) -> Unit,
+    onOpenMosqueHub: () -> Unit = { onOpenCategory(DefaultAdhkarCatalog.KEY_MOSQUE, "أذكار المسجد") },
     onOpenWadhkuru: () -> Unit
 ) {
     val tokens = LocalMawaqeetTokens.current
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 100.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = mawaqeetBottomClearance(extra = 12.dp)),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.itemGap)
     ) {
         items(AdhkarSections) { sec ->
+            val sectionItems = remember(allDhikrs, sec.key) {
+                if (sec.key == DefaultAdhkarCatalog.KEY_MOSQUE) {
+                    allDhikrs.filter {
+                        it.categoryKey == DefaultAdhkarCatalog.KEY_MOSQUE_GOING ||
+                            it.categoryKey == DefaultAdhkarCatalog.KEY_MOSQUE_ENTERING ||
+                            it.categoryKey == DefaultAdhkarCatalog.KEY_MOSQUE_LEAVING
+                    }
+                } else {
+                    allDhikrs.filter { it.categoryKey == sec.key }
+                }
+            }
+            val doneCount = sectionItems.count { it.isCompleted }
+            val totalCount = sectionItems.size
+
             MawaqeetCard(
-                onClick = { if (sec.isSpecial) onOpenWadhkuru() else onOpenCategory(sec.key, sec.titleAr) },
-                borderColor = if (sec.isSpecial) tokens.gold.copy(alpha = 0.55f) else null,
+                onClick = {
+                    when {
+                        sec.isSpecial -> onOpenWadhkuru()
+                        sec.key == DefaultAdhkarCatalog.KEY_MOSQUE -> onOpenMosqueHub()
+                        else -> onOpenCategory(sec.key, sec.titleAr)
+                    }
+                },
+                borderColor = when {
+                    sec.isSpecial -> tokens.gold.copy(alpha = 0.55f)
+                    totalCount > 0 && doneCount == totalCount -> tokens.successColor.copy(alpha = 0.55f)
+                    else -> null
+                },
                 tintColor = if (sec.isSpecial) tokens.goldContainer.copy(alpha = if (tokens.isDark) 0.5f else 0.7f) else null,
                 modifier = Modifier.fillMaxWidth().testTag("adhkar_section_${sec.key}")
             ) {
@@ -77,7 +108,7 @@ fun AdhkarHubScreen(
                     Box(
                         modifier = Modifier
                             .size(46.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(tokens.corners.medium))
                             .background(tokens.gold.copy(alpha = 0.18f)),
                         contentAlignment = Alignment.Center
                     ) {
@@ -86,15 +117,26 @@ fun AdhkarHubScreen(
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(sec.titleAr, style = MaterialTheme.typography.titleMedium)
-                        if (sec.isSpecial) {
+                        val subtitleText = when {
+                            sec.isSpecial -> "نوافذ ذكر عائمة فوق التطبيقات"
+                            sec.key == DefaultAdhkarCatalog.KEY_MOSQUE -> "3 أقسام مستقلة • المنجز $doneCount من $totalCount"
+                            totalCount > 0 && doneCount == totalCount -> "مكتمل ($totalCount / $totalCount)"
+                            totalCount > 0 -> "المنجز $doneCount من $totalCount"
+                            else -> ""
+                        }
+                        if (subtitleText.isNotBlank()) {
                             Text(
-                                "نوافذ ذكر عائمة فوق التطبيقات",
+                                subtitleText,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (!sec.isSpecial && totalCount > 0 && doneCount == totalCount) {
+                                    tokens.successColor
+                                } else {
+                                    tokens.secondaryText
+                                }
                             )
                         }
                     }
-                    Icon(Icons.Rounded.ChevronLeft, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Icons.Rounded.ChevronLeft, contentDescription = null, tint = tokens.secondaryText)
                 }
             }
         }
@@ -102,153 +144,628 @@ fun AdhkarHubScreen(
 }
 
 /**
- * Unified Dhikr list screen for the first 7 categories.
- * Strictly implements the minimalist card structure:
- * 1) Dhikr text
- * 2) Progress line directly below
- * 3) Lower row: Share on LEFT, "تكرار" with circular counter on RIGHT
- * No extra labels below the progress line.
+ * Dedicated hub screen keeping the 3 Mosque Adhkar subsections strictly separated and independent.
+ */
+@Composable
+fun MosqueAdhkarHubScreen(
+    allDhikrs: List<DhikrItemEntity>,
+    onOpenSubSection: (String, String) -> Unit
+) {
+    val tokens = LocalMawaqeetTokens.current
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
+        contentPadding = PaddingValues(top = 8.dp, bottom = mawaqeetBottomClearance(extra = 12.dp)),
+        verticalArrangement = Arrangement.spacedBy(tokens.spacing.itemGap)
+    ) {
+        items(DefaultAdhkarCatalog.mosqueSubSections, key = { it.categoryKey }) { sub ->
+            val subItems = remember(allDhikrs, sub.categoryKey) {
+                allDhikrs.filter { it.categoryKey == sub.categoryKey }
+            }
+            val doneCount = subItems.count { it.isCompleted }
+            val totalCount = subItems.size
+            val icon = when (sub.categoryKey) {
+                DefaultAdhkarCatalog.KEY_MOSQUE_GOING -> Icons.Rounded.DirectionsWalk
+                DefaultAdhkarCatalog.KEY_MOSQUE_ENTERING -> Icons.Rounded.Login
+                else -> Icons.Rounded.Logout
+            }
+
+            MawaqeetCard(
+                onClick = { onOpenSubSection(sub.categoryKey, sub.titleAr) },
+                borderColor = if (totalCount > 0 && doneCount == totalCount) tokens.successColor.copy(alpha = 0.55f) else null,
+                modifier = Modifier.fillMaxWidth().testTag("mosque_sub_${sub.categoryKey}")
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(tokens.corners.medium))
+                            .background(tokens.gold.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(icon, contentDescription = sub.titleAr, tint = tokens.goldText, modifier = Modifier.size(24.dp))
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(sub.titleAr, style = MaterialTheme.typography.titleMedium)
+                        if (!sub.instructionAr.isNullOrBlank()) {
+                            Text(
+                                sub.instructionAr,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = tokens.goldText,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            if (totalCount > 0 && doneCount == totalCount) "مكتمل ($totalCount / $totalCount)"
+                            else "المنجز $doneCount من $totalCount",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (totalCount > 0 && doneCount == totalCount) tokens.successColor else tokens.secondaryText
+                        )
+                    }
+                    Icon(Icons.Rounded.ChevronLeft, contentDescription = null, tint = tokens.secondaryText)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Full-featured Adhkar list screen with:
+ * - Active queue (completed items automatically exit until round reset, persisted in Room)
+ * - Automatic advance to next uncompleted dhikr
+ * - Support for both counted (exact X / Y counter) and uncounted ("أتممت القراءة") items
+ * - Full verbatim text display with zero truncation + optional comfortable reader for long texts
+ * - Independent Mosque instruction banner (non-numbered)
+ * - Completion congratulations state + "إعادة الأذكار من البداية" button
+ * - Built-in section manager (Add / Edit / Delete with confirm / Reorder)
  */
 @Composable
 fun AdhkarListScreen(
     categoryKey: String,
     categoryTitle: String,
     allDhikrs: List<DhikrItemEntity>,
-    onDecrement: (DhikrItemEntity) -> Unit,
-    onAddDhikr: (DhikrItemEntity) -> Unit
+    onAdvance: (DhikrItemEntity) -> Unit,
+    onAddUserDhikr: (categoryKey: String, text: String, hasRepeatCount: Boolean, repeatCount: Int, source: String) -> Unit,
+    onEditDhikr: (id: Long, newText: String, hasRepeatCount: Boolean, repeatCount: Int, source: String) -> Unit,
+    onDeleteDhikr: (DhikrItemEntity) -> Unit,
+    onMoveDhikr: (categoryKey: String, id: Long, moveUp: Boolean) -> Unit,
+    onResetCategory: (String) -> Unit
 ) {
     val context = LocalContext.current
     val tokens = LocalMawaqeetTokens.current
-    val items = remember(allDhikrs, categoryKey) {
-        allDhikrs.filter { it.categoryKey == categoryKey }
-    }
-    var showAddDialog by remember { mutableStateOf(false) }
 
-    if (showAddDialog) {
+    val sectionItems = remember(allDhikrs, categoryKey) {
+        allDhikrs.filter { it.categoryKey == categoryKey }
+            .sortedWith(compareBy<DhikrItemEntity> { it.sortOrder }.thenBy { it.originalNumber }.thenBy { it.id })
+    }
+    val activeItems = remember(sectionItems) { sectionItems.filter { !it.isCompleted } }
+    val completedCount = sectionItems.size - activeItems.size
+    val totalCount = sectionItems.size
+    val sectionProgress = if (totalCount > 0) completedCount.toFloat() / totalCount.toFloat() else 0f
+    val instructionBanner = remember(categoryKey) { DefaultAdhkarCatalog.instructionForCategory(categoryKey) }
+
+    var showManageDialog by remember { mutableStateOf(false) }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var editingDhikr by remember { mutableStateOf<DhikrItemEntity?>(null) }
+    var readingDhikr by remember { mutableStateOf<DhikrItemEntity?>(null) }
+    var showResetConfirm by remember { mutableStateOf(false) }
+
+    if (showManageDialog) {
+        AdhkarManageDialog(
+            categoryTitle = categoryTitle,
+            items = sectionItems,
+            onDismiss = { showManageDialog = false },
+            onAddClick = { showAddDialog = true },
+            onEditClick = { editingDhikr = it },
+            onDeleteConfirm = { onDeleteDhikr(it) },
+            onMoveUp = { onMoveDhikr(categoryKey, it.id, true) },
+            onMoveDown = { onMoveDhikr(categoryKey, it.id, false) }
+        )
+    }
+
+    if (showAddDialog || editingDhikr != null) {
+        val currentEdit = editingDhikr
         AddEditDhikrDialog(
             categoryKey = categoryKey,
-            existing = null,
-            onDismiss = { showAddDialog = false },
-            onSave = {
-                onAddDhikr(it)
+            existing = currentEdit,
+            onDismiss = {
                 showAddDialog = false
+                editingDhikr = null
+            },
+            onSave = { txt, hasRepeat, count, src ->
+                if (currentEdit != null) {
+                    onEditDhikr(currentEdit.id, txt, hasRepeat, count, src)
+                } else {
+                    onAddUserDhikr(categoryKey, txt, hasRepeat, count, src)
+                }
+                showAddDialog = false
+                editingDhikr = null
             }
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        if (items.isEmpty()) {
-            MawaqeetEmptyState(
-                icon = Icons.Rounded.AutoStories,
-                title = categoryTitle,
-                subtitle = "المحتوى الموثّق لهذا القسم بانتظار إضافته. يمكنك إضافة أذكارك الخاصة محلياً الآن.",
-                actionLabel = "إضافة ذكر",
-                onAction = { showAddDialog = true },
-                modifier = Modifier.align(Alignment.Center)
-            )
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 100.dp),
-                verticalArrangement = Arrangement.spacedBy(tokens.spacing.itemGap)
-            ) {
-                items(items, key = { it.id }) { dhikr ->
-                    val completed = (dhikr.targetCount - dhikr.remainingCount).coerceAtLeast(0)
-                    val progress = completed.toFloat() / dhikr.targetCount.coerceAtLeast(1)
+    if (readingDhikr != null) {
+        val liveReaderItem = sectionItems.firstOrNull { it.id == readingDhikr!!.id } ?: readingDhikr!!
+        DhikrReaderDialog(
+            dhikr = liveReaderItem,
+            onDismiss = { readingDhikr = null },
+            onAdvance = {
+                HapticsHelper.lightTap(context, tokens.hapticsEnabled)
+                onAdvance(liveReaderItem)
+            }
+        )
+    }
 
-                    MawaqeetCard(
-                        onClick = {
-                            if (dhikr.remainingCount > 0) {
-                                HapticsHelper.lightTap(context, tokens.hapticsEnabled)
-                                onDecrement(dhikr)
-                            }
-                        },
-                        borderColor = if (dhikr.remainingCount == 0) tokens.successColor.copy(alpha = 0.5f) else null,
-                        modifier = Modifier.fillMaxWidth().testTag("dhikr_card_${dhikr.id}")
-                    ) {
-                        Text(
-                            text = dhikr.text,
-                            style = MaterialTheme.typography.titleMedium.copy(lineHeight = 28.sp),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        if (dhikr.source.isNotBlank()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = dhikr.source,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        // Progress line directly beneath the text
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            shape = RoundedCornerShape(tokens.corners.hero),
+            title = { Text("إعادة الأذكار من البداية") },
+            text = {
+                Text("هل تريد تصفير عدّادات وتقدم قسم «$categoryTitle» فقط دون التأثير على الأقسام الأخرى أو تعديلاتك؟")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showResetConfirm = false
+                        onResetCategory(categoryKey)
+                    },
+                    shape = RoundedCornerShape(tokens.corners.medium),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("إعادة البدء") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showResetConfirm = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("إلغاء") }
+            }
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = tokens.spacing.screenPadding)
+    ) {
+        Spacer(Modifier.height(6.dp))
+
+        // Section Header Summary & Management Trigger
+        MawaqeetCard(contentPadding = 12.dp) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        if (totalCount > 0) "تم إنجاز $completedCount من $totalCount" else categoryTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (totalCount > 0) {
+                        Spacer(Modifier.height(6.dp))
                         LinearProgressIndicator(
-                            progress = { progress.coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
-                            color = if (dhikr.remainingCount == 0) tokens.successColor else tokens.goldText,
+                            progress = { sectionProgress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                            color = if (completedCount == totalCount) tokens.successColor else tokens.goldText,
                             trackColor = MaterialTheme.colorScheme.surfaceVariant
                         )
-                        Spacer(Modifier.height(10.dp))
-                        // Lower area: RIGHT side (first in RTL) = "تكرار" + circular counter, LEFT side = Share
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (completedCount > 0 && activeItems.isNotEmpty()) {
+                        IconButton(
+                            onClick = { showResetConfirm = true },
+                            modifier = Modifier.size(48.dp).testTag("adhkar_header_reset_btn")
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(if (dhikr.remainingCount == 0) tokens.successColor.copy(alpha = 0.2f) else tokens.gold.copy(alpha = 0.2f))
-                                        .border(1.5.dp, if (dhikr.remainingCount == 0) tokens.successColor else tokens.gold, CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = dhikr.remainingCount.toString(),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                Text("تكرار", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                            Icon(Icons.Rounded.RestartAlt, contentDescription = "إعادة القسم", tint = tokens.goldText)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { showManageDialog = true },
+                        shape = RoundedCornerShape(tokens.corners.medium),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("adhkar_manage_btn")
+                    ) {
+                        Icon(Icons.Rounded.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("إدارة", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
 
-                            IconButton(
-                                onClick = {
-                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, dhikr.text)
-                                    }
-                                    context.startActivity(Intent.createChooser(shareIntent, "مشاركة الذكر"))
-                                },
-                                modifier = Modifier.testTag("dhikr_share_${dhikr.id}")
+        // Non-numbered Mosque entering / leaving instruction banner
+        if (!instructionBanner.isNullOrBlank()) {
+            Spacer(Modifier.height(10.dp))
+            MawaqeetCard(
+                tintColor = tokens.goldContainer.copy(alpha = if (tokens.isDark) 0.45f else 0.78f),
+                borderColor = tokens.gold.copy(alpha = 0.5f),
+                contentPadding = 12.dp,
+                modifier = Modifier.fillMaxWidth().testTag("mosque_instruction_banner")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Rounded.Info, contentDescription = null, tint = tokens.goldText)
+                    Text(
+                        text = instructionBanner,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.onGoldContainer
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        when {
+            sectionItems.isEmpty() -> {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    MawaqeetEmptyState(
+                        icon = Icons.Rounded.AutoStories,
+                        title = categoryTitle,
+                        subtitle = "لا توجد أذكار في هذا القسم حالياً. يمكنك إضافة أذكارك الخاصة محلياً الآن.",
+                        actionLabel = "إضافة ذكر",
+                        onAction = { showAddDialog = true }
+                    )
+                }
+            }
+
+            activeItems.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(bottom = mawaqeetBottomClearance(extra = 12.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    MawaqeetCard(
+                        borderColor = tokens.successColor.copy(alpha = 0.55f),
+                        tintColor = if (tokens.isDark) NightCardElevated else WarmIvoryElevated,
+                        contentPadding = 24.dp,
+                        modifier = Modifier.fillMaxWidth().testTag("adhkar_completion_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(CircleShape)
+                                    .background(tokens.successColor.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    Icons.Rounded.Share,
-                                    contentDescription = "مشاركة",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(22.dp)
+                                    Icons.Rounded.CheckCircle,
+                                    contentDescription = "مكتمل",
+                                    tint = tokens.successColor,
+                                    modifier = Modifier.size(38.dp)
                                 )
+                            }
+                            Text(
+                                DefaultAdhkarCatalog.COMPLETION_MESSAGE_AR,
+                                style = MaterialTheme.typography.titleLarge,
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                "$categoryTitle • $totalCount من $totalCount مكتمل",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.secondaryText,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Button(
+                                onClick = {
+                                    HapticsHelper.gentlePulse(context, tokens.hapticsEnabled)
+                                    onResetCategory(categoryKey)
+                                },
+                                shape = RoundedCornerShape(tokens.corners.medium),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("adhkar_reset_section_btn")
+                            ) {
+                                Icon(Icons.Rounded.RestartAlt, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(DefaultAdhkarCatalog.RESET_BUTTON_LABEL_AR, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = { showManageDialog = true },
+                                shape = RoundedCornerShape(tokens.corners.medium),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            ) {
+                                Text("إدارة الأذكار")
+                            }
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                val currentDhikr = activeItems.first()
+                AnimatedContent(
+                    targetState = currentDhikr.id,
+                    transitionSpec = {
+                        fadeIn(tween(if (tokens.reducedMotion) 0 else 220)) togetherWith
+                            fadeOut(tween(if (tokens.reducedMotion) 0 else 180))
+                    },
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    label = "adhkar_active_card"
+                ) { targetId ->
+                    val displayed = activeItems.firstOrNull { it.id == targetId } ?: currentDhikr
+                    val remainingAfterThis = (activeItems.size - 1).coerceAtLeast(0)
+                    val isLongText = displayed.text.length > 350
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(bottom = mawaqeetBottomClearance(extra = 16.dp)),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        DhikrActiveCard(
+                            dhikr = displayed,
+                            remainingAfterThis = remainingAfterThis,
+                            isLongText = isLongText,
+                            onAdvance = {
+                                HapticsHelper.lightTap(context, tokens.hapticsEnabled)
+                                onAdvance(displayed)
+                            },
+                            onOpenReader = { readingDhikr = displayed },
+                            onShare = {
+                                val shareText = buildString {
+                                    if (displayed.sectionTitleLabel.isNotBlank()) {
+                                        append(displayed.sectionTitleLabel)
+                                        append("\n")
+                                    }
+                                    append(displayed.text)
+                                }
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "مشاركة الذكر"))
+                            }
+                        )
+
+                        if (activeItems.size > 1) {
+                            val nextItem = activeItems[1]
+                            MawaqeetCard(
+                                tintColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                contentPadding = 12.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        "التالي: رقم ${nextItem.originalNumber}" +
+                                            if (nextItem.sectionTitleLabel.isNotBlank()) " — ${nextItem.sectionTitleLabel}" else "",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = tokens.secondaryText
+                                    )
+                                    Text(
+                                        "متبقي ${activeItems.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.goldText
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
 
-        FloatingActionButton(
-            onClick = { showAddDialog = true },
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .navigationBarsPadding()
-                .padding(start = 20.dp, bottom = 92.dp)
-                .testTag("adhkar_add_fab")
+@Composable
+private fun DhikrActiveCard(
+    dhikr: DhikrItemEntity,
+    remainingAfterThis: Int,
+    isLongText: Boolean,
+    onAdvance: () -> Unit,
+    onOpenReader: () -> Unit,
+    onShare: () -> Unit
+) {
+    val tokens = LocalMawaqeetTokens.current
+    val safeTarget = dhikr.targetCount.coerceAtLeast(1)
+    val inProgress = dhikr.hasRepeatCount && dhikr.completedCount > 0 && !dhikr.isCompleted
+    val statusLabel = when {
+        dhikr.isCompleted -> "مكتمل"
+        inProgress -> "قيد الإنجاز"
+        else -> "لم يبدأ"
+    }
+    val statusColor = when {
+        dhikr.isCompleted -> tokens.successColor
+        inProgress -> tokens.goldText
+        else -> tokens.secondaryText
+    }
+    val progress = if (dhikr.hasRepeatCount) {
+        dhikr.completedCount.toFloat() / safeTarget.toFloat()
+    } else 0f
+
+    MawaqeetCard(
+        borderColor = when {
+            dhikr.isCompleted -> tokens.successColor.copy(alpha = 0.6f)
+            inProgress -> tokens.gold.copy(alpha = 0.55f)
+            else -> null
+        },
+        contentPadding = 18.dp,
+        modifier = Modifier.fillMaxWidth().testTag("dhikr_card_${dhikr.id}")
+    ) {
+        // Card header: Original number + status badge + optional long reader button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Icon(Icons.Rounded.Add, contentDescription = "إضافة ذكر")
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (dhikr.originalNumber > 0) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(tokens.corners.small))
+                            .background(tokens.gold.copy(alpha = 0.2f))
+                            .border(1.dp, tokens.gold.copy(alpha = 0.4f), RoundedCornerShape(tokens.corners.small))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "${dhikr.originalNumber}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = tokens.goldText
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(tokens.corners.small))
+                        .background(statusColor.copy(alpha = 0.14f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusColor,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (dhikr.hasRepeatCount) {
+                    Text(
+                        text = "${dhikr.completedCount} / $safeTarget",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.goldText,
+                        modifier = Modifier.testTag("dhikr_counter_${dhikr.id}")
+                    )
+                }
+                if (isLongText) {
+                    IconButton(
+                        onClick = onOpenReader,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(Icons.Rounded.MenuBook, contentDescription = "قراءة مريحة", tint = tokens.goldText)
+                    }
+                }
+            }
+        }
+
+        if (dhikr.sectionTitleLabel.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = dhikr.sectionTitleLabel,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = tokens.goldText
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // Full verbatim text — NEVER truncated or ellipsized
+        Text(
+            text = dhikr.text,
+            style = MaterialTheme.typography.titleMedium.copy(
+                lineHeight = if (isLongText) 31.sp else 29.sp,
+                fontWeight = FontWeight.Normal
+            ),
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (dhikr.source.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = dhikr.source,
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.secondaryText
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        if (dhikr.hasRepeatCount) {
+            LinearProgressIndicator(
+                progress = { progress.coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape),
+                color = if (dhikr.isCompleted) tokens.successColor else tokens.goldText,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant
+            )
+            Spacer(Modifier.height(14.dp))
+        }
+
+        // Bottom controls: Share + Count/Complete primary action
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Button(
+                onClick = onAdvance,
+                shape = RoundedCornerShape(tokens.corners.medium),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 52.dp)
+                    .testTag("dhikr_action_${dhikr.id}")
+            ) {
+                if (dhikr.hasRepeatCount) {
+                    Icon(Icons.Rounded.TouchApp, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "تكرار (${dhikr.completedCount} / $safeTarget)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else {
+                    Icon(Icons.Rounded.CheckCircleOutline, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "أتممت القراءة",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onShare,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(tokens.corners.medium))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                    .testTag("dhikr_share_${dhikr.id}")
+            ) {
+                Icon(
+                    Icons.Rounded.Share,
+                    contentDescription = "مشاركة الذكر",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+
+        if (remainingAfterThis > 0) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "عند الإتمام يُعرض الذكر التالي تلقائياً.",
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.secondaryText,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
@@ -322,8 +839,21 @@ fun WadhkuruAllahScreen(
             categoryKey = "WADHKURU",
             existing = editingDhikr,
             onDismiss = { showAddDialog = false; editingDhikr = null },
-            onSave = { item ->
-                if (editingDhikr != null) onUpdateDhikr(item) else onUpsertDhikr(item)
+            onSave = { txt, _, _, _ ->
+                if (editingDhikr != null) {
+                    onUpdateDhikr(editingDhikr!!.copy(text = txt, isModifiedByUser = true))
+                } else {
+                    onUpsertDhikr(
+                        DhikrItemEntity(
+                            categoryKey = "WADHKURU",
+                            stableKey = "USER_WADHKURU_${System.currentTimeMillis()}",
+                            text = txt,
+                            targetCount = 1,
+                            remainingCount = 1,
+                            isUserAdded = true
+                        )
+                    )
+                }
                 showAddDialog = false
                 editingDhikr = null
             }
@@ -337,10 +867,9 @@ fun WadhkuruAllahScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = tokens.spacing.screenPadding)
-            .padding(top = 8.dp, bottom = 100.dp),
+            .padding(top = 8.dp, bottom = mawaqeetBottomClearance(extra = 12.dp)),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.itemGap)
     ) {
-        // Master Enable / Disable Switch (NO second pause/resume control)
         MawaqeetCard(borderColor = tokens.gold.copy(alpha = 0.45f)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -358,9 +887,7 @@ fun WadhkuruAllahScreen(
                 Switch(
                     checked = settings.overlayEnabled,
                     onCheckedChange = { enable ->
-                        if (enable && !hasOverlayPerm) {
-                            showOverlayEdu = true
-                        }
+                        if (enable && !hasOverlayPerm) showOverlayEdu = true
                         onToggleOverlayService(enable)
                     },
                     modifier = Modifier.testTag("wadhkuru_master_switch")
@@ -374,7 +901,6 @@ fun WadhkuruAllahScreen(
             }
         }
 
-        // Live Interactive Phone-like Preview Rectangle
         MawaqeetCard {
             Text("معاينة مباشرة (تتحدث تلقائياً)", style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(10.dp))
@@ -399,22 +925,21 @@ fun WadhkuruAllahScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(190.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(tokens.corners.hero))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .border(2.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), RoundedCornerShape(22.dp))
+                    .border(2.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), RoundedCornerShape(tokens.corners.hero))
                     .padding(12.dp)
             ) {
-                // Top selectable region
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .height(74.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(tokens.corners.medium))
                         .border(
                             width = if (settings.overlayPosition == "TOP") 1.5.dp else 1.dp,
                             color = if (settings.overlayPosition == "TOP") tokens.gold else Color.Transparent,
-                            shape = RoundedCornerShape(14.dp)
+                            shape = RoundedCornerShape(tokens.corners.medium)
                         )
                         .clickable {
                             onUpdateSettings {
@@ -428,30 +953,22 @@ fun WadhkuruAllahScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     if (settings.overlayPosition == "TOP") {
-                        OverlaySampleBubble(
-                            text = sampleDhikrText,
-                            fontSizeSp = fontSizeSp,
-                            alpha = settings.overlayAlpha,
-                            tx = tx,
-                            ty = ty,
-                            onTap = { previewTrigger++ }
-                        )
+                        OverlaySampleBubble(sampleDhikrText, fontSizeSp, settings.overlayAlpha, tx, ty) { previewTrigger++ }
                     } else {
                         Text("أعلى الشاشة", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
 
-                // Bottom selectable region
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .height(74.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(tokens.corners.medium))
                         .border(
                             width = if (settings.overlayPosition == "BOTTOM") 1.5.dp else 1.dp,
                             color = if (settings.overlayPosition == "BOTTOM") tokens.gold else Color.Transparent,
-                            shape = RoundedCornerShape(14.dp)
+                            shape = RoundedCornerShape(tokens.corners.medium)
                         )
                         .clickable {
                             onUpdateSettings {
@@ -465,14 +982,7 @@ fun WadhkuruAllahScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     if (settings.overlayPosition == "BOTTOM") {
-                        OverlaySampleBubble(
-                            text = sampleDhikrText,
-                            fontSizeSp = fontSizeSp,
-                            alpha = settings.overlayAlpha,
-                            tx = tx,
-                            ty = ty,
-                            onTap = { previewTrigger++ }
-                        )
+                        OverlaySampleBubble(sampleDhikrText, fontSizeSp, settings.overlayAlpha, tx, ty) { previewTrigger++ }
                     } else {
                         Text("أسفل الشاشة", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -486,7 +996,6 @@ fun WadhkuruAllahScreen(
             )
         }
 
-        // Entry Direction (dependent on position)
         MawaqeetCard {
             Text("اتجاه الدخول", style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.height(6.dp))
@@ -510,7 +1019,6 @@ fun WadhkuruAllahScreen(
             }
         }
 
-        // Interval & Duration
         MawaqeetCard {
             Text("الفاصل بين النوافذ", style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.height(6.dp))
@@ -528,20 +1036,18 @@ fun WadhkuruAllahScreen(
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = customIntervalText,
-                    onValueChange = { v ->
-                        val c = v.filter { it.isDigit() }.take(4)
-                        customIntervalText = c
-                        c.toIntOrNull()?.let { n -> if (n >= 1) onUpdateSettings { it.copy(overlayIntervalMinutes = n) } }
-                    },
-                    label = { Text("فاصل مخصص (دقيقة ≥ 1)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            OutlinedTextField(
+                value = customIntervalText,
+                onValueChange = { v ->
+                    val c = v.filter { it.isDigit() }.take(4)
+                    customIntervalText = c
+                    c.toIntOrNull()?.let { n -> if (n >= 1) onUpdateSettings { it.copy(overlayIntervalMinutes = n) } }
+                },
+                label = { Text("فاصل مخصص (دقيقة ≥ 1)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
             Spacer(Modifier.height(12.dp))
             Text("مدة ظهور النافذة: ${settings.overlayDurationSeconds} ثانية (10 إلى 60)", style = MaterialTheme.typography.labelLarge)
             Slider(
@@ -551,7 +1057,6 @@ fun WadhkuruAllahScreen(
             )
         }
 
-        // Independent Font Size, Transparency & Long-Text Mode
         MawaqeetCard {
             Text("حجم خط النافذة المستقل: ${fontSizeSp.toInt()} sp", style = MaterialTheme.typography.labelLarge)
             Text(
@@ -590,7 +1095,6 @@ fun WadhkuruAllahScreen(
             }
         }
 
-        // Sound, Haptic, Full-screen & Ordering
         MawaqeetCard {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("صوت عند ظهور النافذة", style = MaterialTheme.typography.bodyLarge)
@@ -645,7 +1149,6 @@ fun WadhkuruAllahScreen(
             }
         }
 
-        // Dhikr Management: Search, Add, Edit, Disable/Re-enable
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -673,7 +1176,7 @@ fun WadhkuruAllahScreen(
                         color = if (d.isEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                         modifier = Modifier.weight(1f)
                     )
-                    IconButton(onClick = { editingDhikr = d }) {
+                    IconButton(onClick = { editingDhikr = d }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Rounded.Edit, contentDescription = "تعديل الذكر")
                     }
                     Switch(
@@ -704,9 +1207,9 @@ private fun OverlaySampleBubble(
                 translationX = tx
                 translationY = ty
             }
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(tokens.corners.medium))
             .background(bg)
-            .border(1.dp, tokens.gold.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+            .border(1.dp, tokens.gold.copy(alpha = 0.45f), RoundedCornerShape(tokens.corners.medium))
             .clickable(onClick = onTap)
             .padding(horizontal = 18.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
@@ -720,57 +1223,4 @@ private fun OverlaySampleBubble(
             maxLines = 2
         )
     }
-}
-
-@Composable
-private fun AddEditDhikrDialog(
-    categoryKey: String,
-    existing: DhikrItemEntity?,
-    onDismiss: () -> Unit,
-    onSave: (DhikrItemEntity) -> Unit
-) {
-    var text by remember { mutableStateOf(existing?.text ?: "") }
-    var countText by remember { mutableStateOf((existing?.targetCount ?: 1).toString()) }
-    var source by remember { mutableStateOf(existing?.source ?: "") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "إضافة ذكر" else "تعديل الذكر") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("نص الذكر") }, minLines = 2, modifier = Modifier.fillMaxWidth())
-                if (categoryKey != "WADHKURU") {
-                    OutlinedTextField(
-                        value = countText,
-                        onValueChange = { countText = it.filter { c -> c.isDigit() }.take(4) },
-                        label = { Text("عدد التكرار") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(value = source, onValueChange = { source = it }, label = { Text("المصدر (اختياري)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val cnt = (countText.toIntOrNull() ?: 1).coerceAtLeast(1)
-                    onSave(
-                        existing?.copy(text = text.trim(), targetCount = cnt, remainingCount = cnt, source = source.trim())
-                            ?: DhikrItemEntity(
-                                categoryKey = categoryKey,
-                                text = text.trim(),
-                                targetCount = cnt,
-                                remainingCount = cnt,
-                                source = source.trim(),
-                                isUserAdded = true
-                            )
-                    )
-                },
-                enabled = text.isNotBlank()
-            ) { Text("حفظ") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
-    )
 }

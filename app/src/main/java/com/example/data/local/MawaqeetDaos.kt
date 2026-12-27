@@ -46,14 +46,26 @@ interface SettingsDao {
 
 @Dao
 interface DhikrDao {
-    @Query("SELECT * FROM dhikr_items WHERE categoryKey = :category ORDER BY sortOrder ASC, id ASC")
+    @Query("SELECT * FROM dhikr_items WHERE categoryKey = :category AND isDeleted = 0 ORDER BY sortOrder ASC, originalNumber ASC, id ASC")
     fun observeByCategory(category: String): Flow<List<DhikrItemEntity>>
 
-    @Query("SELECT * FROM dhikr_items WHERE categoryKey = 'WADHKURU' AND isEnabled = 1 ORDER BY sortOrder ASC, id ASC")
+    @Query("SELECT * FROM dhikr_items WHERE categoryKey = :category AND isDeleted = 0 ORDER BY sortOrder ASC, originalNumber ASC, id ASC")
+    suspend fun getByCategoryOnce(category: String): List<DhikrItemEntity>
+
+    @Query("SELECT * FROM dhikr_items WHERE categoryKey = 'WADHKURU' AND isEnabled = 1 AND isDeleted = 0 ORDER BY sortOrder ASC, id ASC")
     suspend fun getEnabledFloatingDhikrsOnce(): List<DhikrItemEntity>
 
-    @Query("SELECT * FROM dhikr_items ORDER BY sortOrder ASC, id ASC")
+    @Query("SELECT * FROM dhikr_items WHERE isDeleted = 0 ORDER BY sortOrder ASC, originalNumber ASC, id ASC")
     fun observeAll(): Flow<List<DhikrItemEntity>>
+
+    @Query("SELECT stableKey FROM dhikr_items WHERE stableKey != ''")
+    suspend fun getAllStableKeysOnce(): List<String>
+
+    @Query("SELECT * FROM dhikr_items WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): DhikrItemEntity?
+
+    @Query("SELECT * FROM dhikr_items WHERE stableKey = :stableKey LIMIT 1")
+    suspend fun getByStableKey(stableKey: String): DhikrItemEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: DhikrItemEntity): Long
@@ -67,11 +79,20 @@ interface DhikrDao {
     @Delete
     suspend fun delete(item: DhikrItemEntity)
 
+    @Query("UPDATE dhikr_items SET isDeleted = 1 WHERE id = :id")
+    suspend fun markDeleted(id: Long)
+
     @Query("UPDATE dhikr_items SET remainingCount = :remaining WHERE id = :id")
     suspend fun updateRemaining(id: Long, remaining: Int)
 
-    @Query("UPDATE dhikr_items SET remainingCount = targetCount WHERE categoryKey = :category")
+    @Query("UPDATE dhikr_items SET completedCount = :completed, remainingCount = :remaining, isCompleted = :isCompleted WHERE id = :id")
+    suspend fun updateProgress(id: Long, completed: Int, remaining: Int, isCompleted: Boolean)
+
+    @Query("UPDATE dhikr_items SET completedCount = 0, remainingCount = CASE WHEN hasRepeatCount = 1 THEN targetCount ELSE 1 END, isCompleted = 0 WHERE categoryKey = :category AND isDeleted = 0")
     suspend fun resetCategoryCounts(category: String)
+
+    @Query("UPDATE dhikr_items SET sortOrder = :sortOrder WHERE id = :id")
+    suspend fun updateSortOrder(id: Long, sortOrder: Int)
 }
 
 @Dao

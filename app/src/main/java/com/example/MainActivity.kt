@@ -42,6 +42,7 @@ import com.example.ui.components.MawaqeetScreenBackground
 import com.example.ui.components.MawaqeetTopBar
 import com.example.ui.screens.adhkar.AdhkarHubScreen
 import com.example.ui.screens.adhkar.AdhkarListScreen
+import com.example.ui.screens.adhkar.MosqueAdhkarHubScreen
 import com.example.ui.screens.adhkar.WadhkuruAllahScreen
 import com.example.ui.screens.appointments.*
 import com.example.ui.screens.calendar.CalendarScreen
@@ -289,6 +290,7 @@ private fun MawaqeetRootApp(
             route == "istikhara_prayer" -> "صلاة الاستخارة"
             route == "duha_prayer" -> "صلاة الضحى"
             route == "adhkar_hub" -> "الأذكار"
+            route == "mosque_adhkar_hub" -> "أذكار المسجد"
             route.startsWith("adhkar_list/") -> backEntry?.arguments?.getString("title") ?: "الأذكار"
             route == "wadhkuru_allah" -> "واذكروا الله"
             route == "tasbeeh" -> "السبحة"
@@ -378,8 +380,16 @@ private fun MawaqeetRootApp(
 
                     composable("adhkar_hub") {
                         AdhkarHubScreen(
+                            allDhikrs = allDhikrs,
                             onOpenCategory = { key, title -> navController.navigate("adhkar_list/$key/$title") },
+                            onOpenMosqueHub = { navController.navigate("mosque_adhkar_hub") },
                             onOpenWadhkuru = { navController.navigate("wadhkuru_allah") }
+                        )
+                    }
+                    composable("mosque_adhkar_hub") {
+                        MosqueAdhkarHubScreen(
+                            allDhikrs = allDhikrs,
+                            onOpenSubSection = { key, title -> navController.navigate("adhkar_list/$key/$title") }
                         )
                     }
                     composable(
@@ -395,8 +405,12 @@ private fun MawaqeetRootApp(
                             categoryKey = k,
                             categoryTitle = t,
                             allDhikrs = allDhikrs,
-                            onDecrement = vm::decrementDhikr,
-                            onAddDhikr = vm::upsertDhikr
+                            onAdvance = vm::advanceDhikr,
+                            onAddUserDhikr = vm::addUserDhikr,
+                            onEditDhikr = vm::editDhikrItem,
+                            onDeleteDhikr = vm::deleteDhikr,
+                            onMoveDhikr = vm::moveDhikr,
+                            onResetCategory = vm::resetDhikrCategory
                         )
                     }
                     composable("wadhkuru_allah") {

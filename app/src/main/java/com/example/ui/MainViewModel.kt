@@ -441,9 +441,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Dhikr & Tasbeeh
-    fun decrementDhikr(item: DhikrItemEntity) = viewModelScope.launch { repository.decrementDhikr(item) }
+    fun decrementDhikr(item: DhikrItemEntity) = viewModelScope.launch { repository.advanceDhikr(item) }
+    fun advanceDhikr(item: DhikrItemEntity) = viewModelScope.launch { repository.advanceDhikr(item) }
     fun upsertDhikr(item: DhikrItemEntity) = viewModelScope.launch { repository.upsertDhikr(item) }
     fun updateDhikr(item: DhikrItemEntity) = viewModelScope.launch { repository.updateDhikr(item) }
+    fun addUserDhikr(categoryKey: String, text: String, hasRepeatCount: Boolean, repeatCount: Int, source: String) =
+        viewModelScope.launch { repository.addUserDhikr(categoryKey, text, hasRepeatCount, repeatCount, source) }
+    fun editDhikrItem(id: Long, newText: String, hasRepeatCount: Boolean, repeatCount: Int, source: String) =
+        viewModelScope.launch { repository.editDhikrItem(id, newText, hasRepeatCount, repeatCount, source) }
+    fun deleteDhikr(item: DhikrItemEntity) = viewModelScope.launch { repository.deleteDhikr(item) }
+    fun moveDhikr(categoryKey: String, id: Long, moveUp: Boolean) =
+        viewModelScope.launch { repository.moveDhikr(categoryKey, id, moveUp) }
+    fun resetDhikrCategory(categoryKey: String) =
+        viewModelScope.launch { repository.resetDhikrCategory(categoryKey) }
     fun upsertTasbeeh(item: TasbeehEntity) = viewModelScope.launch { repository.upsertTasbeeh(item) }
     fun deleteTasbeeh(item: TasbeehEntity) = viewModelScope.launch { repository.deleteTasbeeh(item) }
     fun incrementTasbeeh(id: Long, delta: Int) = viewModelScope.launch { repository.incrementTasbeeh(id, delta) }

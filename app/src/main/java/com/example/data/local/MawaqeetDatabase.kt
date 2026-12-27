@@ -67,7 +67,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         OccasionAttachmentEntity::class,
         BallighooItemEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class MawaqeetDatabase : RoomDatabase() {
@@ -648,6 +648,32 @@ abstract class MawaqeetDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Non-destructive v5 -> v6 migration extending dhikr_items for full Adhkar sections,
+         * stable idempotent keys, optional repeat counts, progress/completion tracking,
+         * user modification markers, tombstone deletion, and Mosque independent subsections.
+         */
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val cols = listOf(
+                    "stableKey TEXT NOT NULL DEFAULT ''",
+                    "originalNumber INTEGER NOT NULL DEFAULT 0",
+                    "hasRepeatCount INTEGER NOT NULL DEFAULT 1",
+                    "completedCount INTEGER NOT NULL DEFAULT 0",
+                    "isCompleted INTEGER NOT NULL DEFAULT 0",
+                    "isModifiedByUser INTEGER NOT NULL DEFAULT 0",
+                    "isDeleted INTEGER NOT NULL DEFAULT 0",
+                    "sectionTitleLabel TEXT NOT NULL DEFAULT ''",
+                    "subSectionKey TEXT NOT NULL DEFAULT ''"
+                )
+                cols.forEach { col ->
+                    db.execSQL("ALTER TABLE dhikr_items ADD COLUMN $col")
+                }
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_dhikr_items_categoryKey ON dhikr_items(categoryKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_dhikr_items_stableKey ON dhikr_items(stableKey)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: MawaqeetDatabase? = null
 
@@ -658,7 +684,7 @@ abstract class MawaqeetDatabase : RoomDatabase() {
                     MawaqeetDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

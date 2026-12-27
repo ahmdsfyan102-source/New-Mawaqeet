@@ -203,7 +203,10 @@ data class SunnahRawatibProgressEntity(
     val dailyTotal: Int get() = fajrBefore + dhuhrBefore + dhuhrAfter + maghribAfter + ishaAfter
 }
 
-@Entity(tableName = "dhikr_items")
+@Entity(
+    tableName = "dhikr_items",
+    indices = [Index("categoryKey"), Index("stableKey")]
+)
 data class DhikrItemEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val categoryKey: String,
@@ -214,7 +217,16 @@ data class DhikrItemEntity(
     val remainingCount: Int = 1,
     val isEnabled: Boolean = true,
     val sortOrder: Int = 0,
-    val isUserAdded: Boolean = false
+    val isUserAdded: Boolean = false,
+    val stableKey: String = "",
+    val originalNumber: Int = 0,
+    val hasRepeatCount: Boolean = true,
+    val completedCount: Int = 0,
+    val isCompleted: Boolean = false,
+    val isModifiedByUser: Boolean = false,
+    val isDeleted: Boolean = false,
+    val sectionTitleLabel: String = "",
+    val subSectionKey: String = ""
 )
 
 @Entity(tableName = "tasbeeh_items")
