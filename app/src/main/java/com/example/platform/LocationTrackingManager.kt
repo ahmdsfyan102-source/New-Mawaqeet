@@ -146,7 +146,12 @@ object LocationTrackingManager {
             val trustedCount = receivedLocations.count {
                 LocationFixPolicy.isTrustedForCitySelection(it, now)
             }
-            val selected = LocationFixPolicy.selectConsistentFix(receivedLocations, now)
+            val requiredProvider = LocationManager.GPS_PROVIDER.takeIf { it in providers }
+            val selected = LocationFixPolicy.selectConsistentFix(
+                receivedLocations,
+                now,
+                requiredProvider = requiredProvider
+            )
             if (selected == null && trustedCount > 1) {
                 Log.w(
                     TAG,
