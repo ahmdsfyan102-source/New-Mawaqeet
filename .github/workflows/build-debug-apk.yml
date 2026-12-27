@@ -5,6 +5,7 @@ on:
     branches:
       - "build/debug-apk-*"
       - "fix/geonames-*"
+      - "fix/location-*"
 
 permissions:
   contents: read
