@@ -340,6 +340,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.adhan.kotlin)
+  implementation(libs.androidx.work.runtime.ktx)
 
   // Coordinate-to-IANA-time-zone lookup uses the bundled Timeshape boundary dataset.
   implementation("net.iakovlev:timeshape:2026b.29") {
