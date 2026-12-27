@@ -110,11 +110,13 @@ jobs:
                   assert connection.execute("SELECT COUNT(*) FROM geonames_places").fetchone()[0] == int(manifest[0])
                   assert connection.execute("SELECT COUNT(*) FROM geonames_search_names WHERE normalizedName='cairo'").fetchone()[0] > 0
                   assert connection.execute("SELECT COUNT(*) FROM geonames_search_names WHERE normalizedName='القاهره'").fetchone()[0] > 0
-                  assert connection.execute("SELECT COUNT(*) FROM geonames_places_rtree").fetchone()[0] == int(manifest[0])
+                  assert connection.execute("SELECT COUNT(*) FROM geonames_places WHERE latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180").fetchone()[0] == int(manifest[0])
+                  indexes = {row[1] for row in connection.execute("PRAGMA index_list(geonames_places)")}
+                  assert "idx_geo_latitude_longitude" in indexes, f"Coordinate B-tree index is missing: {indexes}"
                   plan = connection.execute("EXPLAIN QUERY PLAN SELECT geoNameId FROM geonames_search_names WHERE normalizedName LIKE 'cairo%' COLLATE NOCASE").fetchall()
                   assert any("idx_geo_search_normalized" in str(row) for row in plan), f"Search index is not used: {plan}"
                   connection.close()
-                  print("Verified 22 Arab states, Arabic/English prefix indexes, R*Tree and complete SQLite integrity.")
+                  print("Verified 22 Arab states, Arabic/English prefix indexes, Android-compatible coordinate B-tree index and complete SQLite integrity.")
           PY
           ls -lh app/build/outputs/apk/debug/app-debug.apk
 
