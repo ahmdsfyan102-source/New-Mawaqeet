@@ -50,6 +50,23 @@ class LocationFixPolicyTest {
         val precise = fix("gps", 45f)
         assertTrue(LocationFixPolicy.isTrustedForCitySelection(precise, 1_000_000L))
     }
+
+    @Test fun choosesMostAccurateFixWhenProvidersAgree() {
+        val gps = fix("gps", 8f).apply { latitude = 31.0001 }
+        val network = fix("network", 90f).apply { latitude = 31.0004 }
+        assertSame(gps, LocationFixPolicy.selectConsistentFix(listOf(network, gps), 1_000_000L))
+    }
+
+    @Test fun rejectsFixesWhenGpsAndNetworkDisagreeBySeveralKilometres() {
+        val gps = fix("gps", 8f)
+        val network = fix("network", 70f).apply { latitude = 31.1 }
+        assertTrue(LocationFixPolicy.selectConsistentFix(listOf(gps, network), 1_000_000L) == null)
+    }
+
+    @Test fun acceptsSingleTrustedProviderWhenOtherProviderDoesNotRespond() {
+        val gps = fix("gps", 15f)
+        assertSame(gps, LocationFixPolicy.selectConsistentFix(listOf(gps), 1_000_000L))
+    }
 }
 
 class GeoPlaceSelectionPolicyTest {
