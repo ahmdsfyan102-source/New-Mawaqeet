@@ -96,7 +96,7 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 // The APK contains a locally compressed, offline-ready P-class dataset. The full upstream dump
 // is cached in .gradle and only the populated-place records are emitted; no population threshold
 // is applied. This download runs on the developer's build machine, never on the user's phone.
-val geoNamesCacheDir = layout.projectDirectory.dir(".gradle/geonames")
+val geoNamesCacheDir = rootProject.layout.projectDirectory.dir(".gradle/geonames")
 val geoNamesZipFile = geoNamesCacheDir.file("allCountries.zip")
 val geoNamesAdmin1File = geoNamesCacheDir.file("admin1CodesASCII.txt")
 val geoNamesAdmin2File = geoNamesCacheDir.file("admin2Codes.txt")
