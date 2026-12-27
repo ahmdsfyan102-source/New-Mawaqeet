@@ -54,7 +54,7 @@ object LocationTrackingManager {
         // LocationManager must add location extras to this PendingIntent. It therefore
         // needs to be mutable on Android 12+, while the explicit receiver keeps it scoped.
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) PendingIntent.FLAG_MUTABLE else 0
         return PendingIntent.getBroadcast(context, REQUEST_CODE, intent, flags)
     }
 
@@ -125,8 +125,8 @@ object LocationTrackingManager {
             }
         }
 
-        // LocationManager.getCurrentLocation is available from API 31. Android 10 (API 29)
-        // and Android 11 (API 30) use a one-shot listener with an explicit timeout instead.
+        // LocationManager.getCurrentLocation is available from API 30 (Android 11). Android 10 (API 29)
+        // uses a one-shot listener with an explicit timeout instead.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             fun requestNext(index: Int) {
                 if (index >= providers.size || completed.get()) return
