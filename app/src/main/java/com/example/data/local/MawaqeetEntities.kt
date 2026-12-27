@@ -16,7 +16,7 @@ data class AppSettingsEntity(
     val cornerRadiusDp: Float = 18f, // Global base corner radius (0..32dp)
     val appBgMode: String = "DEFAULT", // DEFAULT | PRESET | CUSTOM
     val appBgColorHex: String = "", // ARGB hex e.g. FFEEE7DC
-    val fontKey: String = "CAIRO", // CAIRO | TAJAWAL | IBM_PLEX | ALMARAI | AMIRI | THMANYAH
+    val fontKey: String = "THMANYAH", // CAIRO | TAJAWAL | IBM_PLEX | ALMARAI | AMIRI | THMANYAH
     val textSizeMode: String = "MEDIUM", // SMALL | MEDIUM | LARGE | VERY_LARGE
     val textScaleDelta: Float = 0f, // Fine +/- adjustment (-0.10f .. +0.20f)
     val spacingMode: String = "BALANCED", // COMPACT | BALANCED | SPACIOUS

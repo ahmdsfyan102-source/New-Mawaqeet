@@ -503,7 +503,7 @@ private fun AppearanceSubPage(
                                 themeMode = "LIGHT", isDarkMode = false, highContrast = false,
                                 cardStyle = "SOFT_SHADOWS", cornerRadiusDp = CornerTokens.DEFAULT_BASE_DP,
                                 appBgMode = "DEFAULT", appBgColorHex = "",
-                                fontKey = "CAIRO", textSizeMode = "MEDIUM",
+                                fontKey = "THMANYAH", textSizeMode = "MEDIUM",
                                 textScaleDelta = 0f, spacingMode = "BALANCED"
                             )
                         }
