@@ -21,6 +21,7 @@ object GeoNamesImporter {
     const val ASSET_PATH = "geonames_places.tsv.gz"
     const val CURRENT_VERSION = 2
     private const val MIN_EXPECTED_PLACES = 1_000_000
+    private const val EXPECTED_MANIFEST_SCHEMA = 3L
     private const val PREFS_NAME = "mawaqeet_geonames_meta"
     private const val KEY_IMPORTED_VERSION = "imported_version"
     private const val KEY_IMPORTED_DATASET_REVISION = "imported_dataset_revision"
@@ -47,14 +48,25 @@ object GeoNamesImporter {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val existingCount = db.geoPlaceDao().countPlaces()
             val savedVersion = prefs.getInt(KEY_IMPORTED_VERSION, 0)
-            val manifest = context.assets.open(EXPECTED_COUNT_ASSET).bufferedReader(Charsets.UTF_8).use {
-                it.readLines()
+            val manifest = runCatching {
+                context.assets.open(EXPECTED_COUNT_ASSET).bufferedReader(Charsets.UTF_8).use {
+                    it.readLines()
+                }
+            }.getOrElse { error ->
+                _isReady.value = false
+                _lastError.value = error.message ?: "تعذر قراءة ملف تعريف قاعدة المدن."
+                throw IllegalStateException("تعذر قراءة ملف تعريف قاعدة المدن المحلية.", error)
             }
             val expectedCount = manifest.getOrNull(0)?.trim()?.toLongOrNull()
                 ?: error("ملف بيانات المدن لا يحتوي على عدد السجلات المتوقع.")
             val datasetRevision = manifest.getOrNull(1)?.trim().orEmpty()
-            check(expectedCount >= MIN_EXPECTED_PLACES.toLong() && datasetRevision.isNotBlank()) {
-                "بيانات GeoNames أو رقم نسختها غير صالحين؛ أعد تجهيز allCountries."
+            val manifestSchema = manifest.getOrNull(2)?.trim()?.toLongOrNull()
+            check(
+                expectedCount >= MIN_EXPECTED_PLACES.toLong() &&
+                    datasetRevision.isNotBlank() &&
+                    manifestSchema == EXPECTED_MANIFEST_SCHEMA
+            ) {
+                "ملف تعريف بيانات GeoNames قديم أو غير صالح؛ أعد تجهيز allCountries."
             }
             val savedDatasetRevision = prefs.getString(KEY_IMPORTED_DATASET_REVISION, null)
 
