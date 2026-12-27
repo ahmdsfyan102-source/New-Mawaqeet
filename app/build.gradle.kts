@@ -288,19 +288,25 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
             for (code in countryCodes) {
               val archiveFile = File(archiveDir, "$code.zip")
               ZipInputStream(BufferedInputStream(archiveFile.inputStream(), 256 * 1024)).use { zip ->
+                // Country archives can contain auxiliary text files. Read only the dataset
+                // whose basename matches the ISO code; do not treat README/country metadata
+                // as the actual populated-place rows.
                 var entry = zip.nextEntry
-                while (entry != null && !entry.name.endsWith(".txt", ignoreCase = true)) {
+                while (entry != null && entry.name.substringAfterLast('/') != "$code.txt") {
                   zip.closeEntry()
                   entry = zip.nextEntry
                 }
-                check(entry != null) { "GeoNames country archive $code.zip does not contain a text dataset." }
+                check(entry != null) { "GeoNames country archive $code.zip does not contain the expected $code.txt dataset." }
                 sourceRevision = maxOf(sourceRevision, entry.time.takeIf { it > 0L } ?: archiveFile.lastModified())
 
+                var countryScannedRows = 0L
+                var countryExportedPlaces = 0L
                 BufferedReader(InputStreamReader(zip, StandardCharsets.UTF_8), 256 * 1024).use { reader ->
                   var pendingPlaces = 0
                   while (true) {
                     val line = reader.readLine() ?: break
                     scannedRows++
+                    countryScannedRows++
                     val fields = line.split('\t')
                     if (fields.size < 19 || fields[6] != "P") continue
                     val id = fields[0].toLongOrNull() ?: continue
@@ -354,6 +360,7 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
 
                     countriesSeen.add(iso)
                     pendingPlaces++
+                    countryExportedPlaces++
                     exportedPlaces++
                     if (pendingPlaces >= 5_000) {
                       placeInsert.executeBatch()
@@ -370,6 +377,10 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
                     nameInsert.executeBatch()
                     database.commit()
                   }
+                }
+                logger.lifecycle("GeoNames $code: scanned $countryScannedRows rows and retained $countryExportedPlaces populated places.")
+                check(countryExportedPlaces > 0L) {
+                  "GeoNames $code.txt was read, but no valid featureClass=P populated-place rows were retained."
                 }
               }
             }
