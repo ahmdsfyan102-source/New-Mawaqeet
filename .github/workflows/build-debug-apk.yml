@@ -29,8 +29,13 @@ jobs:
 
       - name: Install Android 37 SDK
         run: |
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager "platforms;android-37" "build-tools;37.0.0"
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --channel=3 "platforms;android-37" "build-tools;37.0.0" || {
+            echo "::error::Android API 37 packages are not available from the configured SDK repositories."
+            sdkmanager --list --channel=3
+            exit 1
+          }
 
       - name: Create temporary debug signing key
         run: |
