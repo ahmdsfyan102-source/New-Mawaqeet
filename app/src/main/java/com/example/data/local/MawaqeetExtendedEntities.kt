@@ -20,11 +20,13 @@ data class GeoPlaceEntity(
     val featureCode: String,
     val population: Long,
     val timeZoneId: String,
-    val alternateNames: String = ""
+    val alternateNames: String = "",
+    val arabicName: String = ""
 ) {
     fun displayLabel(): String {
-        val region = admin1.takeIf { it.isNotBlank() && it != name }
-        return listOfNotNull(name, region, countryName).joinToString(" — ")
+        val displayName = arabicName.ifBlank { name }
+        val region = admin1.takeIf { it.isNotBlank() && it != displayName }
+        return listOfNotNull(displayName, region, countryName).joinToString(" — ")
     }
 }
 

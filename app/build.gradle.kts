@@ -94,24 +94,29 @@ secrets {
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
 
-// Generate a self-contained, read-only SQLite GeoNames catalogue on the build host.
-// User devices never download GeoNames and never import millions of rows into Room.
+// Build a compact regional catalogue: every GeoNames populated-place row in the 22 Arab League states.
+// The rest of the world is not bundled; country archives remain independently downloadable packages.
 val geoNamesCacheDir = rootProject.layout.projectDirectory.dir(".gradle/geonames")
-val geoNamesZipFile = geoNamesCacheDir.file("allCountries.zip")
+val geoNamesCountryArchivesDir = geoNamesCacheDir.dir("countries")
 val geoNamesAdmin1File = geoNamesCacheDir.file("admin1CodesASCII.txt")
 val geoNamesAdmin2File = geoNamesCacheDir.file("admin2Codes.txt")
 val geoNamesGeneratedAssetsDir = geoNamesCacheDir.dir("generated-sqlite-assets")
 val geoNamesPlacesAsset = geoNamesGeneratedAssetsDir.file("geonames_places.db")
 val geoNamesExpectedCountAsset = geoNamesGeneratedAssetsDir.file("geonames_places.expected_count")
 
+val arabCountries = listOf(
+  "DZ", "BH", "KM", "DJ", "EG", "IQ", "JO", "KW", "LB", "LY", "MR",
+  "MA", "OM", "PS", "QA", "SA", "SO", "SD", "SY", "TN", "AE", "YE"
+)
+
 android.sourceSets.getByName("main").assets.srcDir(geoNamesGeneratedAssetsDir)
 
 abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
-  @get:Input abstract val geoNamesSourceUrl: Property<String>
+  @get:Input abstract val geoNamesCountryCodes: ListProperty<String>
   @get:Input abstract val geoNamesDatasetSchema: Property<Int>
   @get:Input abstract val refreshGeoNames: Property<String>
   @get:Internal abstract val cacheDir: DirectoryProperty
-  @get:Internal abstract val zipFile: RegularFileProperty
+  @get:Internal abstract val countryArchivesDir: DirectoryProperty
   @get:Internal abstract val admin1File: RegularFileProperty
   @get:Internal abstract val admin2File: RegularFileProperty
   @get:Internal abstract val generatedAssetsDir: DirectoryProperty
@@ -122,25 +127,30 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
   fun prepare() {
     val outputFile = placesAsset.get().asFile
     val manifestFile = expectedCountAsset.get().asFile
-    val archiveFile = zipFile.get().asFile
+    val archiveDir = countryArchivesDir.get().asFile
     val admin1 = admin1File.get().asFile
     val admin2 = admin2File.get().asFile
+    val countryCodes = geoNamesCountryCodes.get().distinct().sorted()
     val schemaVersion = geoNamesDatasetSchema.get()
     val refreshRequested = refreshGeoNames.get() == "true"
 
+    check(countryCodes.size == 22) { "The default GeoNames package must contain exactly 22 Arab League countries." }
     cacheDir.get().asFile.mkdirs()
+    archiveDir.mkdirs()
     generatedAssetsDir.get().asFile.mkdirs()
 
     fun cachedDatabaseIsValid(): Boolean {
-      if (!outputFile.isFile || outputFile.length() < 1_000_000L || !manifestFile.isFile) return false
+      if (!outputFile.isFile || outputFile.length() < 100_000L || !manifestFile.isFile) return false
       val manifest = manifestFile.readLines(StandardCharsets.UTF_8)
       val expected = manifest.getOrNull(0)?.trim()?.toLongOrNull() ?: return false
       val revision = manifest.getOrNull(1)?.trim().orEmpty()
-      if (expected < 1_000_000L || revision.isBlank() ||
-        manifest.getOrNull(2)?.trim()?.toIntOrNull() != schemaVersion) return false
+      val manifestCountries = manifest.getOrNull(3)?.split(',')?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
+      if (expected < 10_000L || revision.isBlank() ||
+        manifest.getOrNull(2)?.trim()?.toIntOrNull() != schemaVersion ||
+        manifestCountries != countryCodes.toSet()) return false
       return runCatching {
         Class.forName("org.sqlite.JDBC")
-        DriverManager.getConnection("jdbc:sqlite:${outputFile.absolutePath}").use { db ->
+        DriverManager.getConnection("jdbc:sqlite:\${outputFile.absolutePath}").use { db ->
           val meta = HashMap<String, String>()
           db.createStatement().use { statement ->
             statement.executeQuery("SELECT key, value FROM geonames_meta").use { cursor ->
@@ -152,67 +162,56 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
             statement.executeQuery("PRAGMA quick_check").use { cursor ->
               check(cursor.next() && cursor.getString(1) == "ok")
             }
+            statement.executeQuery("SELECT COUNT(DISTINCT countryIso) FROM geonames_places").use { cursor ->
+              check(cursor.next() && cursor.getInt(1) == 22)
+            }
+            statement.executeQuery("SELECT COUNT(*) FROM geonames_search_names WHERE normalizedName='القاهره'").use { cursor ->
+              check(cursor.next() && cursor.getLong(1) > 0L)
+            }
+            statement.executeQuery("SELECT COUNT(*) FROM geonames_places_rtree").use { cursor ->
+              check(cursor.next() && cursor.getLong(1) == expected)
+            }
           }
           meta["row_count"] == expected.toString() &&
             meta["dataset_revision"] == "$revision:$schemaVersion" &&
-            meta["dataset_schema"] == schemaVersion.toString()
+            meta["dataset_schema"] == schemaVersion.toString() &&
+            meta["country_count"] == "22"
         }
       }.getOrDefault(false)
     }
 
     if (!refreshRequested && cachedDatabaseIsValid()) {
-      logger.lifecycle("GeoNames SQLite catalogue is already prepared: ${outputFile.length()} bytes")
+      logger.lifecycle("Arab GeoNames SQLite catalogue is already prepared: \${outputFile.length()} bytes")
       return
     }
 
-    if (refreshRequested || !archiveFile.exists() || archiveFile.length() < 50_000_000L) {
-      val partialZip = File(archiveFile.parentFile, "allCountries.zip.part")
-      partialZip.delete()
-      logger.lifecycle("Downloading official GeoNames allCountries.zip (large build-host download)...")
-      val connection = URL(geoNamesSourceUrl.get())
-        .openConnection().apply {
-          connectTimeout = 30_000
-          readTimeout = 300_000
-          setRequestProperty("User-Agent", "MAWAQEET-Android-Build/1.0")
-        }
+    fun downloadFile(url: String, target: File, minBytes: Long) {
+      if (!refreshRequested && target.isFile && target.length() >= minBytes) return
+      val partial = File(target.parentFile, target.name + ".part")
+      if (partial.exists()) partial.delete()
+      val connection = URL(url).openConnection().apply {
+        connectTimeout = 30_000
+        readTimeout = 300_000
+        setRequestProperty("User-Agent", "MAWAQEET-Android-Build/1.0")
+      }
       connection.getInputStream().use { input ->
         BufferedInputStream(input, 1024 * 1024).use { buffered ->
-          FileOutputStream(partialZip).use { output ->
-            val buffer = ByteArray(1024 * 1024)
-            while (true) {
-              val read = buffered.read(buffer)
-              if (read < 0) break
-              output.write(buffer, 0, read)
-            }
+          FileOutputStream(partial).use { output ->
+            buffered.copyTo(output, 1024 * 1024)
             output.fd.sync()
           }
         }
       }
-      check(partialZip.length() >= 50_000_000L) { "GeoNames download is incomplete." }
-      if (archiveFile.exists()) archiveFile.delete()
-      check(partialZip.renameTo(archiveFile)) { "Could not finalize GeoNames archive." }
+      check(partial.isFile && partial.length() >= minBytes) { "GeoNames download is incomplete: \${target.name}" }
+      if (target.exists()) check(target.delete()) { "Could not replace cached GeoNames file: \${target.name}" }
+      check(partial.renameTo(target)) { "Could not finalize GeoNames download: \${target.name}" }
     }
 
-    fun downloadSupportFile(url: String, target: File) {
-      if (!refreshRequested && target.exists() && target.length() > 1_000L) return
-      val partial = File(target.parentFile, target.name + ".part")
-      partial.delete()
-      URL(url).openConnection().apply {
-        connectTimeout = 30_000
-        readTimeout = 120_000
-        setRequestProperty("User-Agent", "MAWAQEET-Android-Build/1.0")
-      }.getInputStream().use { input ->
-        BufferedInputStream(input, 128 * 1024).use { buffered ->
-          FileOutputStream(partial).use { output ->
-            buffered.copyTo(output, 128 * 1024)
-            output.fd.sync()
-          }
-        }
-      }
-      check(partial.length() > 1_000L) { "GeoNames support download is incomplete: ${target.name}" }
-      if (target.exists()) target.delete()
-      check(partial.renameTo(target)) { "Could not finalize GeoNames support file: ${target.name}" }
+    countryCodes.forEach { code ->
+      downloadFile("https://download.geonames.org/export/dump/$code.zip", File(archiveDir, "$code.zip"), 100L)
     }
+    downloadFile("https://download.geonames.org/export/dump/admin1CodesASCII.txt", admin1, 1_000L)
+    downloadFile("https://download.geonames.org/export/dump/admin2Codes.txt", admin2, 1_000L)
 
     fun loadAdminNames(file: File): Map<String, String> {
       val result = HashMap<String, String>()
@@ -226,20 +225,38 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
       return result
     }
 
-    downloadSupportFile("https://download.geonames.org/export/dump/admin1CodesASCII.txt", admin1)
-    downloadSupportFile("https://download.geonames.org/export/dump/admin2Codes.txt", admin2)
+    fun containsArabic(value: String): Boolean = value.any { it in '\u0600'..'\u06FF' }
+    fun normalizeSearchName(value: String): String {
+      val stripped = Regex("[\\u0610-\\u061A\\u064B-\\u065F\\u0670\\u06D6-\\u06ED\\u0640]").replace(value.trim(), "")
+      val normalized = buildString(stripped.length) {
+        stripped.forEach { char ->
+          append(
+            when (char) {
+              'أ', 'إ', 'آ', 'ٱ', 'ٲ', 'ٳ' -> 'ا'
+              'ة' -> 'ه'
+              'ى' -> 'ي'
+              'ؤ' -> 'و'
+              'ئ' -> 'ي'
+              else -> char.lowercaseChar()
+            }
+          )
+        }
+      }
+      return Regex("\\s+").replace(normalized, " ").trim()
+    }
+
     val admin1Names = loadAdminNames(admin1)
     val admin2Names = loadAdminNames(admin2)
-
     val partialOutput = File(outputFile.parentFile, "geonames_places.db.part")
     if (partialOutput.exists()) partialOutput.delete()
     var exportedPlaces = 0L
     var scannedRows = 0L
     var sourceRevision = 0L
+    val countriesSeen = LinkedHashSet<String>()
 
     try {
       Class.forName("org.sqlite.JDBC")
-      DriverManager.getConnection("jdbc:sqlite:${partialOutput.absolutePath}").use { database ->
+      DriverManager.getConnection("jdbc:sqlite:\${partialOutput.absolutePath}").use { database ->
         database.createStatement().use { statement ->
           statement.execute("PRAGMA journal_mode=OFF")
           statement.execute("PRAGMA synchronous=OFF")
@@ -250,104 +267,134 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
             countryName TEXT NOT NULL, countryIso TEXT NOT NULL, admin1 TEXT NOT NULL, admin2 TEXT NOT NULL,
             latitude REAL NOT NULL, longitude REAL NOT NULL, featureClass TEXT NOT NULL,
             featureCode TEXT NOT NULL, population INTEGER NOT NULL, timeZoneId TEXT NOT NULL,
-            alternateNames TEXT NOT NULL
+            alternateNames TEXT NOT NULL, arabicName TEXT NOT NULL
           )""")
+          statement.execute("""CREATE TABLE geonames_search_names (
+            normalizedName TEXT NOT NULL, geoNameId INTEGER NOT NULL,
+            PRIMARY KEY (normalizedName, geoNameId)
+          ) WITHOUT ROWID""")
           statement.execute("CREATE TABLE geonames_meta (key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID")
           statement.execute("PRAGMA user_version=1")
         }
 
         database.autoCommit = false
-        val insertSql = """INSERT INTO geonames_places
+        val insertPlaceSql = """INSERT INTO geonames_places
           (geoNameId, name, asciiName, countryName, countryIso, admin1, admin2,
-           latitude, longitude, featureClass, featureCode, population, timeZoneId, alternateNames)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
-
-        database.prepareStatement(insertSql).use { insert ->
-          ZipInputStream(BufferedInputStream(archiveFile.inputStream(), 1024 * 1024)).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null && entry.name != "allCountries.txt") {
-              zip.closeEntry()
-              entry = zip.nextEntry
-            }
-            val dataEntry = entry ?: error("GeoNames archive does not contain allCountries.txt.")
-            sourceRevision = dataEntry.time.takeIf { it > 0L } ?: archiveFile.lastModified()
-
-            BufferedReader(InputStreamReader(zip, StandardCharsets.UTF_8), 1024 * 1024).use { reader ->
-              var pending = 0
-              while (true) {
-                val line = reader.readLine() ?: break
-                scannedRows++
-                var fieldStart = 0
-                var featureClass = ""
-                for (fieldIndex in 0..6) {
-                  val tab = line.indexOf('\t', fieldStart)
-                  if (tab < 0) break
-                  if (fieldIndex == 6) featureClass = line.substring(fieldStart, tab)
-                  fieldStart = tab + 1
+           latitude, longitude, featureClass, featureCode, population, timeZoneId, alternateNames, arabicName)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+        val insertSearchSql = "INSERT OR IGNORE INTO geonames_search_names(normalizedName, geoNameId) VALUES (?, ?)"
+        database.prepareStatement(insertPlaceSql).use { placeInsert ->
+          database.prepareStatement(insertSearchSql).use { nameInsert ->
+            for (code in countryCodes) {
+              val archiveFile = File(archiveDir, "$code.zip")
+              ZipInputStream(BufferedInputStream(archiveFile.inputStream(), 256 * 1024)).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null && !entry.name.endsWith(".txt", ignoreCase = true)) {
+                  zip.closeEntry()
+                  entry = zip.nextEntry
                 }
-                if (featureClass != "P") continue
-                val fields = line.split('\t')
-                if (fields.size < 19) continue
-                val id = fields[0].toLongOrNull() ?: continue
-                val latitude = fields[4].toDoubleOrNull() ?: continue
-                val longitude = fields[5].toDoubleOrNull() ?: continue
-                if (!latitude.isFinite() || latitude !in -90.0..90.0 || !longitude.isFinite()) continue
+                check(entry != null) { "GeoNames country archive $code.zip does not contain a text dataset." }
+                sourceRevision = maxOf(sourceRevision, entry.time.takeIf { it > 0L } ?: archiveFile.lastModified())
 
-                val countryIso = fields[8]
-                val countryNameAr = if (countryIso.isBlank()) "" else
-                  Locale("", countryIso).getDisplayCountry(Locale.forLanguageTag("ar"))
-                val admin1Code = fields[10]
-                val admin2Code = fields[11]
-                val admin1Name = if (admin1Code.isBlank()) "" else admin1Names["$countryIso.$admin1Code"] ?: admin1Code
-                val admin2Name = if (admin2Code.isBlank()) "" else admin2Names["$countryIso.$admin1Code.$admin2Code"] ?: admin2Code
+                BufferedReader(InputStreamReader(zip, StandardCharsets.UTF_8), 256 * 1024).use { reader ->
+                  var pendingPlaces = 0
+                  while (true) {
+                    val line = reader.readLine() ?: break
+                    scannedRows++
+                    val fields = line.split('\t')
+                    if (fields.size < 19 || fields[6] != "P") continue
+                    val id = fields[0].toLongOrNull() ?: continue
+                    val latitude = fields[4].toDoubleOrNull() ?: continue
+                    val longitude = fields[5].toDoubleOrNull() ?: continue
+                    if (!latitude.isFinite() || latitude !in -90.0..90.0 ||
+                      !longitude.isFinite() || longitude !in -180.0..180.0) continue
 
-                insert.setLong(1, id)
-                insert.setString(2, fields[1])
-                insert.setString(3, fields[2])
-                insert.setString(4, countryNameAr)
-                insert.setString(5, countryIso)
-                insert.setString(6, admin1Name)
-                insert.setString(7, admin2Name)
-                insert.setDouble(8, latitude)
-                insert.setDouble(9, longitude)
-                insert.setString(10, fields[6])
-                insert.setString(11, fields[7])
-                insert.setLong(12, fields[14].toLongOrNull() ?: 0L)
-                insert.setString(13, fields[17])
-                insert.setString(14, fields[3])
-                insert.addBatch()
-                pending++
-                exportedPlaces++
+                    val iso = fields[8].ifBlank { code }
+                    if (iso != code) continue
+                    val countryNameAr = Locale("", iso).getDisplayCountry(Locale.forLanguageTag("ar"))
+                    val admin1Code = fields[10]
+                    val admin2Code = fields[11]
+                    val admin1Name = if (admin1Code.isBlank()) "" else admin1Names["$iso.$admin1Code"] ?: admin1Code
+                    val admin2Name = if (admin2Code.isBlank()) "" else admin2Names["$iso.$admin1Code.$admin2Code"] ?: admin2Code
+                    val alternates = fields[3]
+                    val alternateParts = alternates.split(',')
+                    val arabicName = alternateParts.firstOrNull(::containsArabic)
+                      ?: fields[1].takeIf(::containsArabic).orEmpty()
 
-                if (pending >= 5_000) {
-                  insert.executeBatch()
-                  database.commit()
-                  pending = 0
-                }
-                if (exportedPlaces % 500_000L == 0L) {
-                  logger.lifecycle("GeoNames SQLite: inserted ${exportedPlaces} places from ${scannedRows} source rows...")
+                    placeInsert.setLong(1, id)
+                    placeInsert.setString(2, fields[1])
+                    placeInsert.setString(3, fields[2])
+                    placeInsert.setString(4, countryNameAr)
+                    placeInsert.setString(5, iso)
+                    placeInsert.setString(6, admin1Name)
+                    placeInsert.setString(7, admin2Name)
+                    placeInsert.setDouble(8, latitude)
+                    placeInsert.setDouble(9, longitude)
+                    placeInsert.setString(10, fields[6])
+                    placeInsert.setString(11, fields[7])
+                    placeInsert.setLong(12, fields[14].toLongOrNull() ?: 0L)
+                    placeInsert.setString(13, fields[17])
+                    placeInsert.setString(14, alternates)
+                    placeInsert.setString(15, arabicName)
+                    placeInsert.addBatch()
+
+                    val perPlaceNames = HashSet<String>()
+                    fun addSearchName(value: String) {
+                      val normalized = normalizeSearchName(value)
+                      if (normalized.isNotEmpty() && perPlaceNames.add(normalized)) {
+                        nameInsert.setString(1, normalized)
+                        nameInsert.setLong(2, id)
+                        nameInsert.addBatch()
+                      }
+                    }
+                    addSearchName(fields[1])
+                    addSearchName(fields[2])
+                    if (arabicName.isNotBlank()) addSearchName(arabicName)
+                    alternateParts.filter(::containsArabic).forEach(::addSearchName)
+
+                    countriesSeen.add(iso)
+                    pendingPlaces++
+                    exportedPlaces++
+                    if (pendingPlaces >= 5_000) {
+                      placeInsert.executeBatch()
+                      nameInsert.executeBatch()
+                      database.commit()
+                      pendingPlaces = 0
+                    }
+                    if (exportedPlaces % 100_000L == 0L) {
+                      logger.lifecycle("Arab GeoNames: $exportedPlaces populated places from $scannedRows country rows...")
+                    }
+                  }
+                  if (pendingPlaces > 0) {
+                    placeInsert.executeBatch()
+                    nameInsert.executeBatch()
+                    database.commit()
+                  }
                 }
               }
-              if (pending > 0) insert.executeBatch()
             }
           }
         }
-        database.commit()
+        check(countriesSeen == countryCodes.toSet()) {
+          "The Arab GeoNames dataset is missing countries: \${(countryCodes.toSet() - countriesSeen).sorted().joinToString(", ")}"
+        }
 
         database.createStatement().use { statement ->
-          statement.execute("CREATE INDEX idx_geo_name_nocase ON geonames_places(name COLLATE NOCASE)")
-          statement.execute("CREATE INDEX idx_geo_ascii_nocase ON geonames_places(asciiName COLLATE NOCASE)")
           statement.execute("CREATE INDEX idx_geo_country_iso ON geonames_places(countryIso)")
           statement.execute("CREATE INDEX idx_geo_population_desc ON geonames_places(population DESC)")
-          statement.execute("CREATE INDEX idx_geo_coordinates ON geonames_places(latitude, longitude)")
           statement.execute("CREATE INDEX idx_geo_feature_code ON geonames_places(featureCode)")
+          statement.execute("CREATE INDEX idx_geo_search_normalized ON geonames_search_names(normalizedName COLLATE NOCASE, geoNameId)")
+          statement.execute("CREATE INDEX idx_geo_search_place ON geonames_search_names(geoNameId)")
+          statement.execute("CREATE VIRTUAL TABLE geonames_places_rtree USING rtree(geoNameId, minLat, maxLat, minLon, maxLon)")
+          statement.execute("INSERT INTO geonames_places_rtree SELECT geoNameId, latitude, latitude, longitude, longitude FROM geonames_places")
         }
 
         database.prepareStatement("INSERT INTO geonames_meta(key, value) VALUES (?, ?)").use { meta ->
           listOf(
             "row_count" to exportedPlaces.toString(),
             "dataset_revision" to "$sourceRevision:$schemaVersion",
-            "dataset_schema" to schemaVersion.toString()
+            "dataset_schema" to schemaVersion.toString(),
+            "country_count" to countriesSeen.size.toString()
           ).forEach { (key, value) ->
             meta.setString(1, key)
             meta.setString(2, value)
@@ -362,41 +409,38 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
           statement.execute("ANALYZE")
           statement.execute("VACUUM")
           statement.executeQuery("PRAGMA quick_check").use { cursor ->
-            check(cursor.next() && cursor.getString(1) == "ok") { "GeoNames SQLite integrity check failed." }
+            check(cursor.next() && cursor.getString(1) == "ok") { "GeoNames regional SQLite integrity check failed." }
           }
           statement.executeQuery("SELECT COUNT(*) FROM geonames_places").use { cursor ->
-            check(cursor.next() && cursor.getLong(1) == exportedPlaces) { "GeoNames SQLite row count does not match inserted source rows." }
+            check(cursor.next() && cursor.getLong(1) == exportedPlaces) { "GeoNames regional row count mismatch." }
           }
-          statement.executeQuery("""SELECT COUNT(*) FROM geonames_places
-            WHERE countryIso='EG' AND (name LIKE 'Cairo%' OR asciiName LIKE 'Cairo%')""").use { cursor ->
-            check(cursor.next() && cursor.getLong(1) > 0L) { "English Cairo lookup validation failed." }
+          statement.executeQuery("SELECT COUNT(DISTINCT countryIso) FROM geonames_places").use { cursor ->
+            check(cursor.next() && cursor.getInt(1) == 22) { "Expected all 22 Arab countries in the generated catalogue." }
           }
-          statement.executeQuery("""SELECT COUNT(*) FROM geonames_places
-            WHERE alternateNames LIKE '%القاهرة%' OR name LIKE '%القاهرة%'""").use { cursor ->
-            check(cursor.next() && cursor.getLong(1) > 0L) { "Arabic Cairo alternate-name validation failed." }
+          statement.executeQuery("SELECT COUNT(*) FROM geonames_search_names WHERE normalizedName='cairo'").use { cursor ->
+            check(cursor.next() && cursor.getLong(1) > 0L) { "English Cairo indexed-search validation failed." }
           }
-          statement.executeQuery("SELECT COUNT(*) FROM geonames_places WHERE countryName LIKE '%مصر%'").use { cursor ->
-            check(cursor.next() && cursor.getLong(1) > 0L) { "Arabic country-name validation failed." }
+          statement.executeQuery("SELECT COUNT(*) FROM geonames_search_names WHERE normalizedName='القاهره'").use { cursor ->
+            check(cursor.next() && cursor.getLong(1) > 0L) { "Arabic Cairo indexed-search validation failed." }
           }
           statement.executeQuery("SELECT COUNT(*) FROM geonames_places WHERE countryIso='EG' AND admin1 <> ''").use { cursor ->
             check(cursor.next() && cursor.getLong(1) > 0L) { "Administrative-region validation failed." }
           }
-          statement.executeQuery("""SELECT COUNT(*) FROM geonames_places
-            WHERE latitude BETWEEN 29.5 AND 30.5 AND longitude BETWEEN 30.5 AND 32.0""").use { cursor ->
-            check(cursor.next() && cursor.getLong(1) > 0L) { "Nearest-place coordinate validation failed." }
-          }
           statement.executeQuery("SELECT COUNT(*) FROM geonames_places WHERE population=0").use { cursor ->
-            check(cursor.next() && cursor.getLong(1) > 0L) { "Zero-population places were not retained." }
+            check(cursor.next() && cursor.getLong(1) > 0L) { "Zero-population populated places were not retained." }
           }
-          statement.executeQuery("EXPLAIN QUERY PLAN SELECT geoNameId FROM geonames_places WHERE name LIKE 'Cairo%' COLLATE NOCASE").use { cursor ->
+          statement.executeQuery("SELECT COUNT(*) FROM geonames_places_rtree").use { cursor ->
+            check(cursor.next() && cursor.getLong(1) == exportedPlaces) { "Spatial index does not cover every populated place." }
+          }
+          statement.executeQuery("EXPLAIN QUERY PLAN SELECT geoNameId FROM geonames_search_names WHERE normalizedName LIKE 'cairo%' COLLATE NOCASE").use { cursor ->
             var usesNameIndex = false
-            while (cursor.next()) if (cursor.getString(4).contains("idx_geo_name_nocase")) usesNameIndex = true
-            check(usesNameIndex) { "Prefix search is not using the GeoNames name index." }
+            while (cursor.next()) if (cursor.getString(4).contains("idx_geo_search_normalized")) usesNameIndex = true
+            check(usesNameIndex) { "Indexed prefix search plan is not using idx_geo_search_normalized." }
           }
         }
       }
 
-      check(exportedPlaces >= 1_000_000L) { "GeoNames export appears incomplete: only ${exportedPlaces} places were generated." }
+      check(exportedPlaces >= 10_000L) { "Arab GeoNames export appears incomplete: only $exportedPlaces populated places were generated." }
       check(sourceRevision > 0L) { "GeoNames source revision timestamp is invalid." }
       val previousOutput = File(outputFile.parentFile, "geonames_places.db.previous")
       if (previousOutput.exists()) check(previousOutput.delete()) { "Could not remove stale GeoNames build backup." }
@@ -410,7 +454,10 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
       }
 
       val partialManifest = File(manifestFile.parentFile, manifestFile.name + ".part")
-      partialManifest.writeText("$exportedPlaces\n$sourceRevision\n$schemaVersion", StandardCharsets.UTF_8)
+      partialManifest.writeText(
+        "$exportedPlaces\n$sourceRevision\n$schemaVersion\n\${countryCodes.joinToString(",")}",
+        StandardCharsets.UTF_8
+      )
       if (manifestFile.exists() && !manifestFile.delete()) {
         outputFile.delete()
         if (hadPreviousOutput) previousOutput.renameTo(outputFile)
@@ -422,20 +469,20 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
         throw GradleException("Could not finalize GeoNames manifest.")
       }
       if (previousOutput.exists()) previousOutput.delete()
-      logger.lifecycle("GeoNames SQLite ready: ${exportedPlaces} populated places; ${scannedRows} source rows; ${outputFile.length()} bytes.")
+      logger.lifecycle("Arab GeoNames SQLite ready: $exportedPlaces populated places, \${countriesSeen.size} countries, \${outputFile.length()} bytes.")
     } catch (error: Exception) {
       partialOutput.delete()
-      throw GradleException("Could not generate and validate the GeoNames SQLite database. Details: ${error.message}", error)
+      throw GradleException("Could not generate and validate the Arab GeoNames SQLite database. Details: \${error.message}", error)
     }
   }
 }
 
 val prepareGeoNamesDataset by tasks.registering(PrepareGeoNamesDatasetTask::class) {
-  geoNamesSourceUrl.set("https://download.geonames.org/export/dump/allCountries.zip")
-  geoNamesDatasetSchema.set(4)
+  geoNamesCountryCodes.set(arabCountries)
+  geoNamesDatasetSchema.set(5)
   refreshGeoNames.set(providers.gradleProperty("refreshGeoNames").orElse("false"))
   cacheDir.set(geoNamesCacheDir)
-  zipFile.set(geoNamesZipFile)
+  countryArchivesDir.set(geoNamesCountryArchivesDir)
   admin1File.set(geoNamesAdmin1File)
   admin2File.set(geoNamesAdmin2File)
   generatedAssetsDir.set(geoNamesGeneratedAssetsDir)
