@@ -71,8 +71,9 @@ fun OnboardingScreen(
     var filteredCities by remember { mutableStateOf<List<com.example.data.local.GeoPlaceEntity>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
     var citySearchError by remember { mutableStateOf<String?>(null) }
+    var citySearchRetry by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(searchQuery) {
+    LaunchedEffect(searchQuery, citySearchRetry) {
         isSearching = true
         citySearchError = null
         try {
@@ -336,11 +337,17 @@ fun OnboardingScreen(
                                 modifier = Modifier.fillMaxWidth().testTag("onboarding_city_search")
                             )
                             citySearchError?.let { message ->
-                                Text(
-                                    "تعذر تحميل المدن: $message",
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
+                                Column {
+                                    Text(
+                                        "تعذر تحميل المدن: $message",
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    TextButton(
+                                        onClick = { citySearchRetry++ },
+                                        enabled = !isSearching
+                                    ) { Text("إعادة المحاولة") }
+                                }
                             }
                             Spacer(Modifier.height(10.dp))
 
