@@ -257,13 +257,10 @@ fun OnboardingScreen(
                             }
                             Spacer(Modifier.height(10.dp))
 
-                            OutlinedTextField(
+                            MawaqeetSearchField(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
-                                label = { Text("ابحث عن مدينتك أو بلدتك") },
-                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(tokens.corners.medium),
+                                placeholder = "ابحث عن مدينتك أو بلدتك...",
                                 modifier = Modifier.fillMaxWidth().testTag("onboarding_city_search")
                             )
                             citySearchError?.let { message ->

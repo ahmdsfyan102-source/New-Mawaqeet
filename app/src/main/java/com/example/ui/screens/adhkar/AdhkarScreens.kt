@@ -658,12 +658,10 @@ fun WadhkuruAllahScreen(
                 Text("إضافة")
             }
         }
-        OutlinedTextField(
+        MawaqeetSearchField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            label = { Text("بحث في الأذكار") },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            singleLine = true,
+            placeholder = "بحث في الأذكار...",
             modifier = Modifier.fillMaxWidth()
         )
         floatingItems.forEach { d ->

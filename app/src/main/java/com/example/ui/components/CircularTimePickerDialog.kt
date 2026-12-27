@@ -29,6 +29,68 @@ import com.example.ui.theme.LocalMawaqeetTokens
 import kotlin.math.*
 
 /**
+ * Pure LTR-geometric dial coordinate mapper used by [CircularTimePickerDialog] and regression tests.
+ * Keeps visual labels, clock hand, and touch points strictly aligned even inside an Arabic RTL UI.
+ */
+object ClockDialMath {
+    data class DialPoint(val x: Float, val y: Float)
+
+    /** Returns normalized angle in degrees [0, 360) clockwise from 12 o'clock (top). */
+    fun pointToClockDegrees(x: Float, y: Float, width: Float, height: Float): Double {
+        val cx = width / 2f
+        val cy = height / 2f
+        val dx = x - cx
+        val dy = y - cy
+        var angle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())) + 90.0
+        if (angle < 0.0) angle += 360.0
+        if (angle >= 360.0) angle -= 360.0
+        return angle
+    }
+
+    /** Returns the (x, y) offset relative to center for a label at [clockDegrees] and [radius]. */
+    fun clockDegreesToOffset(clockDegrees: Double, radius: Float): DialPoint {
+        val rad = Math.toRadians(clockDegrees - 90.0)
+        return DialPoint(
+            x = (cos(rad) * radius).toFloat(),
+            y = (sin(rad) * radius).toFloat()
+        )
+    }
+
+    /** Maps a touch coordinate on the dial to minute (0..59). */
+    fun pointToMinute(x: Float, y: Float, width: Float, height: Float): Int {
+        val deg = pointToClockDegrees(x, y, width, height)
+        return ((deg / 6.0).roundToInt()) % 60
+    }
+
+    /** Maps a touch coordinate on the dial to 12-hour value (1..12) converted to 0..23 using [isPm]. */
+    fun pointToHour12As24(x: Float, y: Float, width: Float, height: Float, isPm: Boolean): Int {
+        val deg = pointToClockDegrees(x, y, width, height)
+        val slot = ((deg / 30.0).roundToInt()) % 12
+        val h12 = if (slot == 0) 12 else slot
+        return if (isPm) (if (h12 == 12) 12 else h12 + 12) else (if (h12 == 12) 0 else h12)
+    }
+
+    /**
+     * Maps a touch coordinate on the 24-hour dual-ring dial to hour (0..23).
+     * Outer ring = 1..12; Inner ring = 13..23 and 24->0.
+     */
+    fun pointToHour24(x: Float, y: Float, width: Float, height: Float): Int {
+        val cx = width / 2f
+        val cy = height / 2f
+        val dist = hypot(x - cx, y - cy)
+        val maxR = min(cx, cy)
+        val deg = pointToClockDegrees(x, y, width, height)
+        val slot = ((deg / 30.0).roundToInt()) % 12
+        val outer = dist > maxR * 0.60f
+        return if (outer) {
+            if (slot == 0) 12 else slot
+        } else {
+            if (slot == 0) 0 else slot + 12
+        }
+    }
+}
+
+/**
  * Custom Soft Geometric circular time picker:
  * - 24h mode shows hours 1..24
  * - 12h mode shows AM/PM + 1..12
@@ -36,6 +98,7 @@ import kotlin.math.*
  * - Digital manual editing preserves selected value
  * - Selecting an hour automatically advances to minutes
  * - Saves ONLY when pressing "تم"; "إلغاء" or outside tap dismisses without saving
+ * - Dial coordinates are strictly pinned to LTR + absoluteOffset so RTL never mirrors hours!
  */
 @Composable
 fun CircularTimePickerDialog(
@@ -100,7 +163,7 @@ fun CircularTimePickerDialog(
                             Box(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(tokens.corners.small))
                                     .background(if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
                                     .clickable {
                                         isPm = pmVal
@@ -170,7 +233,7 @@ fun CircularTimePickerDialog(
 
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(tokens.corners.medium))
                             .background(if (selectingMinutes) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
                             .clickable { selectingMinutes = true }
                             .padding(horizontal = 16.dp, vertical = 10.dp)
@@ -184,7 +247,7 @@ fun CircularTimePickerDialog(
                     Text(" : ", style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.onSurface)
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(tokens.corners.medium))
                             .background(if (!selectingMinutes) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
                             .clickable { selectingMinutes = false }
                             .padding(horizontal = 16.dp, vertical = 10.dp)
@@ -216,176 +279,154 @@ fun CircularTimePickerDialog(
                 val trackColor = MaterialTheme.colorScheme.surfaceVariant
                 val labelColor = MaterialTheme.colorScheme.onSurface
 
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .size(248.dp)
-                        .align(Alignment.CenterHorizontally)
-                ) {
-                    val dialSize = maxWidth
-                    val centerPx = remember(dialSize) { 0f }
-
-                    fun updateFromOffset(offset: Offset, width: Float, height: Float, finishStep: Boolean) {
-                        val cx = width / 2f
-                        val cy = height / 2f
-                        val dx = offset.x - cx
-                        val dy = offset.y - cy
-                        var angle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())) + 90.0
-                        if (angle < 0) angle += 360.0
-                        val dist = hypot(dx, dy)
-                        val maxR = min(cx, cy)
-
-                        if (selectingMinutes) {
-                            val selected = ((angle / 6.0).roundToInt()) % 60
-                            minute = selected
-                            syncTexts()
-                        } else if (use24Hour) {
-                            val outer = dist > maxR * 0.60f
-                            val slot = ((angle / 30.0).roundToInt()) % 12
-                            val h = if (outer) {
-                                if (slot == 0) 12 else slot
-                            } else {
-                                if (slot == 0) 0 else slot + 12
-                            }
-                            hour24 = h
-                            syncTexts()
-                            if (finishStep) selectingMinutes = true
-                        } else {
-                            val slot = ((angle / 30.0).roundToInt()) % 12
-                            val h12 = if (slot == 0) 12 else slot
-                            hour24 = if (isPm) (if (h12 == 12) 12 else h12 + 12) else (if (h12 == 12) 0 else h12)
-                            syncTexts()
-                            if (finishStep) selectingMinutes = true
-                        }
-                    }
-
-                    val selectedAngleRad = remember(selectingMinutes, hour24, minute, use24Hour, displayHour12) {
-                        val deg = if (selectingMinutes) minute * 6.0 - 90.0
-                        else if (use24Hour) (hour24 % 12) * 30.0 - 90.0
-                        else (displayHour12 % 12) * 30.0 - 90.0
-                        Math.toRadians(deg)
-                    }
-                    val isInnerRing24 = !selectingMinutes && use24Hour && (hour24 == 0 || hour24 >= 13)
-
-                    Box(
+                // Strictly pin clock dial geometry to LTR so labels, hand, and touch points never mirror in RTL!
+                CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
+                    BoxWithConstraints(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                            .background(trackColor.copy(alpha = 0.72f))
-                            .border(1.dp, tokens.cardBorderColor, CircleShape)
-                            .pointerInput(selectingMinutes, use24Hour, isPm) {
-                                detectTapGestures { offset ->
-                                    updateFromOffset(offset, size.width.toFloat(), size.height.toFloat(), finishStep = true)
-                                }
-                            }
-                            .pointerInput(selectingMinutes, use24Hour, isPm) {
-                                detectDragGestures(
-                                    onDrag = { change, _ ->
-                                        change.consume()
-                                        updateFromOffset(change.position, size.width.toFloat(), size.height.toFloat(), finishStep = false)
-                                    },
-                                    onDragEnd = {
-                                        if (!selectingMinutes) selectingMinutes = true
-                                    }
-                                )
-                            }
+                            .size(248.dp)
+                            .align(Alignment.CenterHorizontally)
+                            .testTag("circular_time_picker_dial")
                     ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val cx = size.width / 2f
-                            val cy = size.height / 2f
-                            val r = if (isInnerRing24) size.minDimension * 0.27f else size.minDimension * 0.40f
-                            val endX = cx + cos(selectedAngleRad).toFloat() * r
-                            val endY = cy + sin(selectedAngleRad).toFloat() * r
-                            drawLine(primaryColor, Offset(cx, cy), Offset(endX, endY), strokeWidth = 5f)
-                            drawCircle(primaryColor, radius = 9f, center = Offset(cx, cy))
-                            drawCircle(primaryColor, radius = 28f, center = Offset(endX, endY))
+                        val dialMin = minOf(maxWidth, maxHeight)
+                        val outerRadiusDp = dialMin * 0.39f
+                        val innerRadiusDp = dialMin * 0.26f
+
+                        fun updateFromOffset(offset: Offset, width: Float, height: Float, finishStep: Boolean) {
+                            if (selectingMinutes) {
+                                minute = ClockDialMath.pointToMinute(offset.x, offset.y, width, height)
+                                syncTexts()
+                            } else if (use24Hour) {
+                                hour24 = ClockDialMath.pointToHour24(offset.x, offset.y, width, height)
+                                syncTexts()
+                                if (finishStep) selectingMinutes = true
+                            } else {
+                                hour24 = ClockDialMath.pointToHour12As24(offset.x, offset.y, width, height, isPm)
+                                syncTexts()
+                                if (finishStep) selectingMinutes = true
+                            }
                         }
 
-                        // Labels positioned accurately on the circle
-                        if (selectingMinutes) {
-                            for (i in 0 until 12) {
-                                val minVal = i * 5
-                                val ang = Math.toRadians(i * 30.0 - 90.0)
-                                val rDp = 96.dp
-                                val isSel = minute == minVal
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .offset(
-                                            x = rDp * cos(ang).toFloat(),
-                                            y = rDp * sin(ang).toFloat()
+                        val selectedAngleRad = remember(selectingMinutes, hour24, minute, use24Hour, displayHour12) {
+                            val deg = if (selectingMinutes) minute * 6.0 - 90.0
+                            else if (use24Hour) (hour24 % 12) * 30.0 - 90.0
+                            else (displayHour12 % 12) * 30.0 - 90.0
+                            Math.toRadians(deg)
+                        }
+                        val isInnerRing24 = !selectingMinutes && use24Hour && (hour24 == 0 || hour24 >= 13)
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .background(trackColor.copy(alpha = 0.72f))
+                                .border(1.dp, tokens.cardBorderColor, CircleShape)
+                                .pointerInput(selectingMinutes, use24Hour, isPm) {
+                                    detectTapGestures { offset ->
+                                        updateFromOffset(offset, size.width.toFloat(), size.height.toFloat(), finishStep = true)
+                                    }
+                                }
+                                .pointerInput(selectingMinutes, use24Hour, isPm) {
+                                    detectDragGestures(
+                                        onDrag = { change, _ ->
+                                            change.consume()
+                                            updateFromOffset(change.position, size.width.toFloat(), size.height.toFloat(), finishStep = false)
+                                        },
+                                        onDragEnd = {
+                                            if (!selectingMinutes) selectingMinutes = true
+                                        }
+                                    )
+                                }
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val cx = size.width / 2f
+                                val cy = size.height / 2f
+                                val r = if (isInnerRing24) size.minDimension * 0.26f else size.minDimension * 0.39f
+                                val endX = cx + cos(selectedAngleRad).toFloat() * r
+                                val endY = cy + sin(selectedAngleRad).toFloat() * r
+                                drawLine(primaryColor, Offset(cx, cy), Offset(endX, endY), strokeWidth = 5f)
+                                drawCircle(primaryColor, radius = 9f, center = Offset(cx, cy))
+                                drawCircle(primaryColor, radius = 28f, center = Offset(endX, endY))
+                            }
+
+                            if (selectingMinutes) {
+                                for (i in 0 until 12) {
+                                    val minVal = i * 5
+                                    val pt = ClockDialMath.clockDegreesToOffset(i * 30.0, outerRadiusDp.value)
+                                    val isSel = minute == minVal
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .absoluteOffset(x = pt.x.dp, y = pt.y.dp)
+                                            .size(34.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = FormatUtils.ltr("%02d".format(minVal)),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (isSel) onPrimary else labelColor,
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                            textAlign = TextAlign.Center
                                         )
-                                        .size(34.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = FormatUtils.ltr("%02d".format(minVal)),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (isSel) onPrimary else labelColor,
-                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                        textAlign = TextAlign.Center
-                                    )
+                                    }
                                 }
-                            }
-                        } else if (use24Hour) {
-                            // Outer ring: 1..12
-                            for (i in 1..12) {
-                                val ang = Math.toRadians((i % 12) * 30.0 - 90.0)
-                                val rDp = 98.dp
-                                val isSel = hour24 == i
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .offset(x = rDp * cos(ang).toFloat(), y = rDp * sin(ang).toFloat())
-                                        .size(32.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = FormatUtils.ltr(i.toString()),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (isSel) onPrimary else labelColor,
-                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
-                                    )
+                            } else if (use24Hour) {
+                                // Outer ring: 1..12
+                                for (i in 1..12) {
+                                    val pt = ClockDialMath.clockDegreesToOffset((i % 12) * 30.0, outerRadiusDp.value)
+                                    val isSel = hour24 == i
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .absoluteOffset(x = pt.x.dp, y = pt.y.dp)
+                                            .size(32.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = FormatUtils.ltr(i.toString()),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (isSel) onPrimary else labelColor,
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    }
                                 }
-                            }
-                            // Inner ring: 13..24
-                            for (i in 13..24) {
-                                val mapped = if (i == 24) 0 else i
-                                val ang = Math.toRadians((i % 12) * 30.0 - 90.0)
-                                val rDp = 64.dp
-                                val isSel = hour24 == mapped
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .offset(x = rDp * cos(ang).toFloat(), y = rDp * sin(ang).toFloat())
-                                        .size(30.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = FormatUtils.ltr(i.toString()),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isSel) onPrimary else labelColor.copy(alpha = 0.78f),
-                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal
-                                    )
+                                // Inner ring: 13..24
+                                for (i in 13..24) {
+                                    val mapped = if (i == 24) 0 else i
+                                    val pt = ClockDialMath.clockDegreesToOffset((i % 12) * 30.0, innerRadiusDp.value)
+                                    val isSel = hour24 == mapped
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .absoluteOffset(x = pt.x.dp, y = pt.y.dp)
+                                            .size(30.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = FormatUtils.ltr(i.toString()),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isSel) onPrimary else labelColor.copy(alpha = 0.80f),
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    }
                                 }
-                            }
-                        } else {
-                            for (i in 1..12) {
-                                val ang = Math.toRadians((i % 12) * 30.0 - 90.0)
-                                val rDp = 96.dp
-                                val isSel = displayHour12 == i
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .offset(x = rDp * cos(ang).toFloat(), y = rDp * sin(ang).toFloat())
-                                        .size(32.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = FormatUtils.ltr(i.toString()),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (isSel) onPrimary else labelColor,
-                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
-                                    )
+                            } else {
+                                for (i in 1..12) {
+                                    val pt = ClockDialMath.clockDegreesToOffset((i % 12) * 30.0, outerRadiusDp.value)
+                                    val isSel = displayHour12 == i
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .absoluteOffset(x = pt.x.dp, y = pt.y.dp)
+                                            .size(32.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = FormatUtils.ltr(i.toString()),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (isSel) onPrimary else labelColor,
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    }
                                 }
                             }
                         }

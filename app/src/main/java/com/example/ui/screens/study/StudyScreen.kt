@@ -32,6 +32,7 @@ import com.example.platform.PdfExporter
 import com.example.ui.components.CircularTimePickerDialog
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetEmptyState
+import com.example.ui.components.MawaqeetSearchField
 import com.example.ui.components.NearestEventCard
 import com.example.ui.theme.*
 import kotlinx.coroutines.delay
@@ -326,12 +327,10 @@ fun StudyScreen(
             0 -> {
                 // Unified Chronological Subject Search
                 item {
-                    OutlinedTextField(
+                    MawaqeetSearchField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        label = { Text("بحث موحّد بالمادة أو العنوان") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        singleLine = true,
+                        placeholder = "بحث موحّد بالمادة أو العنوان...",
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

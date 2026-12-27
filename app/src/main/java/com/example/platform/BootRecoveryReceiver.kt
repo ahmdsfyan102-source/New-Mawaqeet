@@ -33,8 +33,10 @@ class BootRecoveryReceiver : BroadcastReceiver() {
             try {
                 val repo = app.container.repository
                 val settings = repo.getSettingsOnce()
+                val configs = repo.getAllPrayerConfigsOnce()
                 LocationTrackingManager.reconcile(context.applicationContext, settings)
                 ReminderReconciler.reconcileAll(context.applicationContext)
+                PrayerCountdownNotifier.update(context.applicationContext, settings, configs)
                 SakinahGeofenceManager.reconcileGeofences(context.applicationContext)
                 SakinahScheduler.ensurePeriodicSync(context.applicationContext)
                 SakinahScheduler.runImmediateSync(context.applicationContext)

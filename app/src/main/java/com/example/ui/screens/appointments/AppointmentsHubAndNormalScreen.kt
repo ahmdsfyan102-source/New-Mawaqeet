@@ -23,6 +23,7 @@ import com.example.domain.recurrence.RecurrenceEngine
 import com.example.domain.recurrence.RecurrenceType
 import com.example.ui.components.CircularTimePickerDialog
 import com.example.ui.components.MawaqeetCard
+import com.example.ui.components.MawaqeetSearchField
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.NearestEventCard
 import com.example.ui.theme.ApprovedAccentColors
@@ -205,12 +206,10 @@ fun NormalAppointmentsScreen(
             }
 
             item {
-                OutlinedTextField(
+                MawaqeetSearchField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    label = { Text("ابحث في المواعيد") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    singleLine = true,
+                    placeholder = "ابحث في المواعيد...",
                     modifier = Modifier.fillMaxWidth()
                 )
             }

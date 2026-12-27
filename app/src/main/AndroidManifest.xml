@@ -83,11 +83,11 @@
             </intent-filter>
         </receiver>
 
-        <!-- Home Screen Prayer Widget -->
+        <!-- Home Screen Prayer Widgets (3 distinct designs) -->
         <receiver
             android:name=".platform.MawaqeetPrayerWidget"
             android:exported="true"
-            android:label="@string/app_name">
+            android:label="مواقيت — كلاسيكي">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.mawaqeet.app.ACTION_UPDATE_WIDGET" />
@@ -96,6 +96,35 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/mawaqeet_widget_info" />
         </receiver>
+
+        <receiver
+            android:name=".platform.MawaqeetMinimalWidget"
+            android:exported="true"
+            android:label="مواقيت — مبسّط">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/mawaqeet_widget_minimal_info" />
+        </receiver>
+
+        <receiver
+            android:name=".platform.MawaqeetScheduleWidget"
+            android:exported="true"
+            android:label="مواقيت — جدول الصلوات">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/mawaqeet_widget_schedule_info" />
+        </receiver>
+
+        <!-- Persistent Prayer Countdown Refresh Receiver -->
+        <receiver
+            android:name=".platform.PrayerCountdownRefreshReceiver"
+            android:exported="false" />
 
         <!-- Floating Adhkar Overlay Service ("واذكروا الله") -->
         <service

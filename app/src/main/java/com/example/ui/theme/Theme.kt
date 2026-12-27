@@ -59,12 +59,73 @@ enum class SpacingMode(
 
 @Immutable
 data class CornerTokens(
+    val baseDp: Float = 18f,
     val small: Dp = 10.dp,
     val medium: Dp = 14.dp,
     val card: Dp = 18.dp,
     val hero: Dp = 24.dp,
     val pill: Dp = 32.dp
-)
+) {
+    companion object {
+        const val DEFAULT_BASE_DP = 18f
+        const val MIN_BASE_DP = 0f
+        const val MAX_BASE_DP = 32f
+
+        /** Derives coherent component corner radii from a single user-selected base radius. */
+        fun fromBase(baseDp: Float): CornerTokens {
+            val b = baseDp.coerceIn(MIN_BASE_DP, MAX_BASE_DP)
+            return CornerTokens(
+                baseDp = b,
+                small = (b * 0.56f).dp,
+                medium = (b * 0.78f).dp,
+                card = b.dp,
+                hero = (b * 1.33f).coerceAtMost(38f).dp,
+                pill = if (b <= 4f) (b * 1.5f).dp else (b * 1.75f).coerceAtLeast(18f).coerceAtMost(40f).dp
+            )
+        }
+    }
+}
+
+data class BgColorPreset(val key: String, val labelAr: String, val hex: String, val color: Color)
+
+object AppBackgroundPresets {
+    val lightPresets: List<BgColorPreset> = listOf(
+        BgColorPreset("IVORY", "عاجي دافئ", "FFEEE7DC", Color(0xFFEEE7DC)),
+        BgColorPreset("SAND", "رملي ناعم", "FFE8DED3", Color(0xFFE8DED3)),
+        BgColorPreset("CREAM", "كريمي فاتح", "FFF6F1E9", Color(0xFFF6F1E9)),
+        BgColorPreset("PARCHMENT", "بردي عتيق", "FFE5DACB", Color(0xFFE5DACB)),
+        BgColorPreset("SAGE", "رمادي عشبي", "FFE4E8E2", Color(0xFFE4E8E2)),
+        BgColorPreset("STONE", "حجري هادئ", "FFE6E2DD", Color(0xFFE6E2DD))
+    )
+
+    val darkPresets: List<BgColorPreset> = listOf(
+        BgColorPreset("ESPRESSO", "إسبريسو دافئ", "FF1D1613", Color(0xFF1D1613)),
+        BgColorPreset("OBSIDIAN", "فحمي عميق", "FF141110", Color(0xFF141110)),
+        BgColorPreset("COCOA", "كاكاو داكن", "FF251B16", Color(0xFF251B16)),
+        BgColorPreset("SLATE_DARK", "رمادي ليلي", "FF181C20", Color(0xFF181C20)),
+        BgColorPreset("PINE_DARK", "أخضر ليلي", "FF151E1A", Color(0xFF151E1A)),
+        BgColorPreset("PLUM_DARK", "عنابي ليلي", "FF1F161B", Color(0xFF1F161B))
+    )
+
+    fun parseHexOrNull(hex: String?): Color? {
+        if (hex.isNullOrBlank()) return null
+        val cleaned = hex.trim().removePrefix("#")
+        val argb = when (cleaned.length) {
+            6 -> ("FF$cleaned").toLongOrNull(16)
+            8 -> cleaned.toLongOrNull(16)
+            else -> null
+        } ?: return null
+        return Color(argb)
+    }
+
+    fun toHex(color: Color): String {
+        val a = (color.alpha * 255).toInt().coerceIn(0, 255)
+        val r = (color.red * 255).toInt().coerceIn(0, 255)
+        val g = (color.green * 255).toInt().coerceIn(0, 255)
+        val b = (color.blue * 255).toInt().coerceIn(0, 255)
+        return "%02X%02X%02X%02X".format(a, r, g, b)
+    }
+}
 
 @Immutable
 data class MawaqeetTokens(
@@ -75,6 +136,8 @@ data class MawaqeetTokens(
     val textSize: TextSizeMode = TextSizeMode.MEDIUM,
     val textScaleDelta: Float = 0f,
     val corners: CornerTokens = CornerTokens(),
+    val appBgMode: String = "DEFAULT",
+    val appBgColorHex: String = "",
     val hapticsEnabled: Boolean = true,
     val soundsEnabled: Boolean = true,
     val use24Hour: Boolean = false,
@@ -126,9 +189,9 @@ data class MawaqeetTokens(
         get() = when {
             highContrast && isDark -> HighContrastDarkCard
             highContrast && !isDark -> HighContrastLightCard
-            cardStyle == CardStyleMode.GLASSMORPHISM && isDark -> NightCard.copy(alpha = 0.80f)
-            cardStyle == CardStyleMode.GLASSMORPHISM && !isDark -> WarmIvoryElevated.copy(alpha = 0.82f)
-            isDark -> NightCard
+            cardStyle == CardStyleMode.GLASSMORPHISM && isDark -> NightCard.copy(alpha = 0.86f)
+            cardStyle == CardStyleMode.GLASSMORPHISM && !isDark -> WarmIvoryElevated.copy(alpha = 0.86f)
+            isDark -> NightCardElevated
             else -> WarmIvoryCard
         }
 
@@ -136,21 +199,30 @@ data class MawaqeetTokens(
         get() = when {
             highContrast && isDark -> NightGold.copy(alpha = 0.55f)
             highContrast && !isDark -> EspressoBrown.copy(alpha = 0.42f)
-            cardStyle == CardStyleMode.GLASSMORPHISM && isDark -> Color.White.copy(alpha = 0.20f)
+            cardStyle == CardStyleMode.GLASSMORPHISM && isDark -> Color.White.copy(alpha = 0.22f)
             cardStyle == CardStyleMode.GLASSMORPHISM && !isDark -> EspressoBrown.copy(alpha = 0.14f)
-            isDark -> NightOutline.copy(alpha = 0.72f)
-            else -> EspressoBrown.copy(alpha = 0.14f)
+            isDark -> NightOutline.copy(alpha = 0.82f)
+            else -> EspressoBrown.copy(alpha = 0.16f)
         }
 
     fun accentTextOnCard(accentKey: String): Color {
-        val bg = if (isDark) NightCard else WarmIvoryCard
+        val bg = if (isDark) NightCardElevated else WarmIvoryCard
         return accentColorByKey(accentKey).readableText(isDark, bg)
+    }
+
+    fun customBackgroundColorOrNull(): Color? {
+        if (highContrast || appBgMode == "DEFAULT") return null
+        return AppBackgroundPresets.parseHexOrNull(appBgColorHex)
     }
 
     fun screenGradient(variant: Int = 0): Brush {
         if (highContrast) {
             val c = if (isDark) HighContrastDarkBg else HighContrastLightBg
             return Brush.verticalGradient(listOf(c, c))
+        }
+        val solid = customBackgroundColorOrNull()
+        if (solid != null) {
+            return Brush.verticalGradient(listOf(solid, solid))
         }
         return if (isDark) {
             when (variant % 3) {
@@ -244,6 +316,9 @@ fun MawaqeetTheme(
     themeMode: ThemeMode? = null,
     highContrast: Boolean = false,
     cardStyle: CardStyleMode = CardStyleMode.SOFT_SHADOWS,
+    cornerRadiusDp: Float = CornerTokens.DEFAULT_BASE_DP,
+    appBgMode: String = "DEFAULT",
+    appBgColorHex: String = "",
     spacing: SpacingMode = SpacingMode.BALANCED,
     textSize: TextSizeMode = TextSizeMode.MEDIUM,
     textScaleDelta: Float = 0f,
@@ -271,10 +346,12 @@ fun MawaqeetTheme(
         }.getOrDefault(false)
     }
 
+    val derivedCorners = remember(cornerRadiusDp) { CornerTokens.fromBase(cornerRadiusDp) }
+
     val tokens = remember(
-        effectiveDark, highContrast, cardStyle, spacing, textSize, textScaleDelta,
-        activeFont, hapticsEnabled, soundsEnabled, use24Hour, hijriOffset,
-        primaryCalendarSystem, dateFormatPattern, timeZoneId, reducedMotion
+        effectiveDark, highContrast, cardStyle, derivedCorners, appBgMode, appBgColorHex,
+        spacing, textSize, textScaleDelta, activeFont, hapticsEnabled, soundsEnabled,
+        use24Hour, hijriOffset, primaryCalendarSystem, dateFormatPattern, timeZoneId, reducedMotion
     ) {
         MawaqeetTokens(
             isDark = effectiveDark,
@@ -283,7 +360,9 @@ fun MawaqeetTheme(
             spacing = spacing,
             textSize = textSize,
             textScaleDelta = textScaleDelta,
-            corners = CornerTokens(),
+            corners = derivedCorners,
+            appBgMode = appBgMode,
+            appBgColorHex = appBgColorHex,
             hapticsEnabled = hapticsEnabled,
             soundsEnabled = soundsEnabled,
             use24Hour = use24Hour,
@@ -298,11 +377,12 @@ fun MawaqeetTheme(
 
     val effectiveScale = (textSize.scaleFactor + textScaleDelta).coerceIn(0.80f, 1.45f)
     val typography = remember(activeFont, effectiveScale) {
-        buildMawaqeetTypography(activeFont.family, effectiveScale)
+        buildMawaqeetTypography(activeFont.roles, effectiveScale)
     }
 
     val shapes = remember(tokens.corners) {
         Shapes(
+            extraSmall = RoundedCornerShape(tokens.corners.small),
             small = RoundedCornerShape(tokens.corners.small),
             medium = RoundedCornerShape(tokens.corners.medium),
             large = RoundedCornerShape(tokens.corners.card),
@@ -310,12 +390,18 @@ fun MawaqeetTheme(
         )
     }
 
+    val customBg = tokens.customBackgroundColorOrNull()
+    val scheme = remember(effectiveDark, highContrast, customBg) {
+        val base = if (effectiveDark) buildDarkScheme(highContrast) else buildLightScheme(highContrast)
+        if (customBg != null) base.copy(background = customBg) else base
+    }
+
     CompositionLocalProvider(
         LocalLayoutDirection provides LayoutDirection.Rtl,
         LocalMawaqeetTokens provides tokens
     ) {
         MaterialTheme(
-            colorScheme = if (effectiveDark) buildDarkScheme(highContrast) else buildLightScheme(highContrast),
+            colorScheme = scheme,
             typography = typography,
             shapes = shapes,
             content = content

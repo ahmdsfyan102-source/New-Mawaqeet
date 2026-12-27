@@ -13,7 +13,10 @@ data class AppSettingsEntity(
     val themeMode: String = "LIGHT", // LIGHT | DARK | SYSTEM
     val highContrast: Boolean = false,
     val cardStyle: String = "SOFT_SHADOWS", // SOFT_SHADOWS | GLASSMORPHISM
-    val fontKey: String = "CAIRO", // CAIRO | TAJAWAL | IBM_PLEX | ALMARAI | AMIRI (applies immediately!)
+    val cornerRadiusDp: Float = 18f, // Global base corner radius (0..32dp)
+    val appBgMode: String = "DEFAULT", // DEFAULT | PRESET | CUSTOM
+    val appBgColorHex: String = "", // ARGB hex e.g. FFEEE7DC
+    val fontKey: String = "CAIRO", // CAIRO | TAJAWAL | IBM_PLEX | ALMARAI | AMIRI | THMANYAH
     val textSizeMode: String = "MEDIUM", // SMALL | MEDIUM | LARGE | VERY_LARGE
     val textScaleDelta: Float = 0f, // Fine +/- adjustment (-0.10f .. +0.20f)
     val spacingMode: String = "BALANCED", // COMPACT | BALANCED | SPACIOUS
@@ -45,6 +48,8 @@ data class AppSettingsEntity(
     val highLatitudeRule: String = "MIDDLE_OF_THE_NIGHT",
     val prayerSnoozeEnabled: Boolean = false,
     val defaultSnoozeMinutes: Int = 5,
+    val persistentPrayerNotifEnabled: Boolean = true,
+    val alarmShakeToDismissEnabled: Boolean = false,
     val globalNotifsEnabled: Boolean = true,
     val quietHoursEnabled: Boolean = false,
     val quietHoursStart: String = "22:00",
@@ -56,6 +61,10 @@ data class AppSettingsEntity(
     val homeGridLayout: String = "THREE_COL", // THREE_COL | TWO_COL
     val homeOrderCsv: String = DEFAULT_HOME_ORDER_CSV,
     val bottomNavCsv: String = DEFAULT_BOTTOM_NAV_CSV,
+    val homeCarouselEnabled: Boolean = true,
+    val homeCarouselCategoriesCsv: String = DEFAULT_CAROUSEL_CATEGORIES_CSV,
+    val homeCarouselShowIndicators: Boolean = true,
+    val homeCarouselMaxItems: Int = 6,
     // Calendar preferences
     val lastCalendarType: Int = 0, // 0=TRADITIONAL, 1=TIME_BLOCKS
     val defaultCalendarType: Int = 0,
@@ -66,6 +75,8 @@ data class AppSettingsEntity(
     val calendarPastRetentionDays: Int = 90,
     val timeBlockStartHour: Int = 0,
     val timeBlockEndHour: Int = 24,
+    val calendarSplitRatio: Float = 0.48f,
+    val calendarSplitMode: String = "BOTH", // BOTH | CALENDAR_ONLY | TIMEBLOCK_ONLY
     // Appointments & Travel
     val appointmentViewStyle: String = "CARDS", // TIMELINE | CARDS | SCHEDULE
     val retainOccasionHistory: Boolean = false,
@@ -111,6 +122,9 @@ data class AppSettingsEntity(
     val salawatDailyCount: Int = 0,
     val salawatDateIso: String = "",
     val ballighooItemIndex: Int = 0,
+    val dhikrCardStepIndex: Int = 0,
+    val dhikrCardStepCount: Int = 0,
+    val dhikrCardCompleted: Boolean = false,
     // App Lock & Privacy
     val appLockEnabled: Boolean = false,
     val appLockMethod: String = "PIN", // PIN | PATTERN | BIOMETRIC
@@ -150,6 +164,8 @@ data class AppSettingsEntity(
             "prayer_hub,adhkar_hub,appointments_hub,tasks,calendar,notes,sakinah,settings,tasbeeh"
         const val DEFAULT_BOTTOM_NAV_CSV =
             "home,obligatory_prayers,adhkar_hub,calendar,settings"
+        const val DEFAULT_CAROUSEL_CATEGORIES_CSV =
+            "TASK,APPOINTMENT,OCCASION,MEDICATION,STUDY,TRAVEL"
     }
 }
 

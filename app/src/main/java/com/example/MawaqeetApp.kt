@@ -7,11 +7,13 @@ import com.example.data.local.MawaqeetExtendedRepository
 import com.example.data.local.MawaqeetRepository
 import com.example.data.local.GeoNamesStore
 import com.example.domain.location.OfflineTimeZoneResolver
-import com.example.platform.ReminderScheduler
 import com.example.platform.LocationTrackingManager
+import com.example.platform.PrayerCountdownNotifier
+import com.example.platform.ReminderScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class AppContainer(val application: Application) {
@@ -32,13 +34,18 @@ class MawaqeetApp : Application() {
         super.onCreate()
         container = AppContainer(this)
         appScope.launch {
-            // Initialize user-owned Room data first. The separate GeoNames reference catalogue is
-            // prepared read-only afterward and never writes into the user's database.
+            // Fast critical path: Room init + notification channels + persistent prayer countdown
             container.repository.ensureInitialized()
             container.extendedRepository.ensureDefaults()
             val settings = container.repository.getSettingsOnce()
-            container.extendedRepository.runDailyMaintenance(settings.timeZoneId)
+            val configs = container.repository.getAllPrayerConfigsOnce()
             container.reminderScheduler.ensureNotificationChannels()
+            PrayerCountdownNotifier.ensureChannel(applicationContext)
+            runCatching { PrayerCountdownNotifier.update(applicationContext, settings, configs) }
+
+            // Defer heavy non-critical startup tasks so first frame renders immediately
+            delay(1_200L)
+            container.extendedRepository.runDailyMaintenance(settings.timeZoneId)
             LocationTrackingManager.reconcile(applicationContext, settings)
             runCatching { com.example.platform.ReminderReconciler.reconcileAll(applicationContext) }
             runCatching { com.example.platform.SakinahGeofenceManager.reconcileGeofences(applicationContext) }
@@ -48,15 +55,15 @@ class MawaqeetApp : Application() {
                 .onFailure { Log.w("Mawaqeet", "Sakinah immediate sync skipped: WorkManager unavailable.", it) }
             runCatching { com.example.platform.AutoBackupWorker.reconcile(applicationContext, settings.autoBackupEnabled, settings.autoBackupFreq) }
                 .onFailure { Log.w("Mawaqeet", "AutoBackup reconcile skipped: WorkManager unavailable.", it) }
-
-            runCatching { container.extendedRepository.ensureGeoNamesReady() }
-                .onFailure { Log.e("Mawaqeet", "Offline GeoNames reference database could not be prepared; searches can retry it.", it) }
         }
 
-        // The polygon timezone index is independent of Room and can initialize in parallel.
+        // Heavy reference catalogues start slightly after first-frame UI work settles
         appScope.launch {
+            delay(2_000L)
             runCatching { OfflineTimeZoneResolver.prepare() }
                 .onFailure { Log.e("Mawaqeet", "Offline timezone index initialization failed; it can retry on demand.", it) }
+            runCatching { container.extendedRepository.ensureGeoNamesReady() }
+                .onFailure { Log.e("Mawaqeet", "Offline GeoNames reference database could not be prepared; searches can retry it.", it) }
         }
     }
 }

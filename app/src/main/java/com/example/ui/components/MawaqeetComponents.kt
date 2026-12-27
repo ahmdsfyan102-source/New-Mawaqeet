@@ -229,69 +229,149 @@ fun MawaqeetFloatingBottomBar(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier
-                .widthIn(max = 520.dp)
-                .fillMaxWidth()
-                .then(
-                    if (tokens.cardStyle == CardStyleMode.SOFT_SHADOWS) {
-                        Modifier.shadow(10.dp, shape, ambientColor = EspressoBrown.copy(alpha = 0.16f))
-                    } else Modifier
-                )
-                .clip(shape)
-                .background(bgColor)
-                .border(if (tokens.highContrast) 1.5.dp else 1.dp, tokens.cardBorderColor, shape)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            items.forEach { item ->
-                val selected = currentRoute == item.route
-                val tint by animateColorAsState(
-                    targetValue = if (selected) {
-                        if (tokens.isDark) NightGoldText else EspressoBrown
-                    } else tokens.secondaryText,
-                    animationSpec = tween(if (tokens.reducedMotion) 0 else 180),
-                    label = "nav_tint"
-                )
-                val pillBg by animateColorAsState(
-                    targetValue = if (selected) {
-                        if (tokens.isDark) NightGold.copy(alpha = 0.22f) else MutedGold.copy(alpha = 0.24f)
-                    } else Color.Transparent,
-                    animationSpec = tween(if (tokens.reducedMotion) 0 else 180),
-                    label = "nav_pill"
-                )
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(pillBg)
-                        .clickable { onNavigate(item.route) }
-                        .testTag("bottom_nav_${item.route}")
-                        .padding(vertical = 6.dp, horizontal = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+            MawaqeetCard(
+                modifier = modifier
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth(),
+                cornerRadius = tokens.corners.pill,
+                tintColor = bgColor,
+                borderColor = tokens.cardBorderColor,
+                contentPadding = 6.dp
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                        contentDescription = item.labelAr,
-                        tint = tint,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = item.labelAr,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tint,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    items.forEach { item ->
+                        val selected = currentRoute == item.route
+                        val tint by animateColorAsState(
+                            targetValue = if (selected) {
+                                if (tokens.isDark) NightGoldText else EspressoBrown
+                            } else tokens.secondaryText,
+                            animationSpec = tween(if (tokens.reducedMotion) 0 else 180),
+                            label = "nav_tint"
+                        )
+                        val pillBg by animateColorAsState(
+                            targetValue = if (selected) {
+                                if (tokens.isDark) NightGold.copy(alpha = 0.22f) else MutedGold.copy(alpha = 0.24f)
+                            } else Color.Transparent,
+                            animationSpec = tween(if (tokens.reducedMotion) 0 else 180),
+                            label = "nav_pill"
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(tokens.corners.medium))
+                                .background(pillBg)
+                                .clickable { onNavigate(item.route) }
+                                .testTag("bottom_nav_${item.route}")
+                                .padding(vertical = 6.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                contentDescription = item.labelAr,
+                                tint = tint,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = item.labelAr,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tint,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
-        }
     }
+}
+
+/** Reserved visual height for the floating bottom navigation bar above system insets. */
+val FloatingNavReservedHeight: Dp = 96.dp
+
+/** Unified bottom clearance helper accounting for floating bottom bar + system navigation bar insets. */
+@Composable
+fun mawaqeetBottomClearance(extra: Dp = 0.dp): Dp {
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    return navBarBottom + FloatingNavReservedHeight + extra
+}
+
+/**
+ * Unified app-wide single-line rounded-rectangle search field.
+ * Always keeps a compact single-line height, vertically centered search icon, clear button,
+ * RTL-safe alignment, global corner radius, selected typography, and theme-aware colors.
+ */
+@Composable
+fun MawaqeetSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    testTag: String? = null,
+    trailingActions: (@Composable RowScope.() -> Unit)? = null
+) {
+    val tokens = LocalMawaqeetTokens.current
+    val fieldShape = RoundedCornerShape(tokens.corners.medium)
+    OutlinedTextField(
+        value = value,
+        onValueChange = { onValueChange(it.replace('\n', ' ')) },
+        placeholder = {
+            Text(
+                text = placeholder,
+                style = MaterialTheme.typography.bodyMedium,
+                color = tokens.secondaryText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = "بحث",
+                tint = tokens.goldText,
+                modifier = Modifier.size(20.dp)
+            )
+        },
+        trailingIcon = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (value.isNotEmpty()) {
+                    IconButton(onClick = { onValueChange("") }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Clear,
+                            contentDescription = "مسح البحث",
+                            tint = tokens.secondaryText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                trailingActions?.invoke(this)
+            }
+        },
+        singleLine = true,
+        maxLines = 1,
+        shape = fieldShape,
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = tokens.cardSurfaceColor,
+            unfocusedContainerColor = tokens.cardSurfaceColor.copy(alpha = 0.92f),
+            focusedBorderColor = tokens.gold,
+            unfocusedBorderColor = tokens.cardBorderColor,
+            cursorColor = tokens.goldText,
+            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+            unfocusedTextColor = MaterialTheme.colorScheme.onSurface
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+    )
 }
 
 @Composable

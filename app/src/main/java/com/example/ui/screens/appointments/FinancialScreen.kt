@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.*
 import com.example.domain.format.FormatUtils
 import com.example.ui.components.MawaqeetCard
+import com.example.ui.components.MawaqeetSearchField
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.NearestEventCard
 import com.example.ui.theme.LocalMawaqeetTokens
@@ -160,12 +161,10 @@ fun FinancialScreen(
             }
 
             item {
-                OutlinedTextField(
+                MawaqeetSearchField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    label = { Text("ابحث بالاسم أو الجهة (مثل: محمد)") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    singleLine = true,
+                    placeholder = "ابحث بالاسم أو الجهة (مثل: محمد)...",
                     modifier = Modifier.fillMaxWidth()
                 )
             }

@@ -67,7 +67,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         OccasionAttachmentEntity::class,
         BallighooItemEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class MawaqeetDatabase : RoomDatabase() {
@@ -619,6 +619,35 @@ abstract class MawaqeetDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Non-destructive v4 -> v5 migration adding appearance customization, Home carousel config,
+         * independent dhikr card progress, persistent prayer notification toggle, global alarm
+         * shake-to-dismiss toggle, and Calendar draggable split-bar persistence.
+         */
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val cols = listOf(
+                    "cornerRadiusDp REAL NOT NULL DEFAULT 18.0",
+                    "appBgMode TEXT NOT NULL DEFAULT 'DEFAULT'",
+                    "appBgColorHex TEXT NOT NULL DEFAULT ''",
+                    "persistentPrayerNotifEnabled INTEGER NOT NULL DEFAULT 1",
+                    "alarmShakeToDismissEnabled INTEGER NOT NULL DEFAULT 0",
+                    "homeCarouselEnabled INTEGER NOT NULL DEFAULT 1",
+                    "homeCarouselCategoriesCsv TEXT NOT NULL DEFAULT '${AppSettingsEntity.DEFAULT_CAROUSEL_CATEGORIES_CSV}'",
+                    "homeCarouselShowIndicators INTEGER NOT NULL DEFAULT 1",
+                    "homeCarouselMaxItems INTEGER NOT NULL DEFAULT 6",
+                    "calendarSplitRatio REAL NOT NULL DEFAULT 0.48",
+                    "calendarSplitMode TEXT NOT NULL DEFAULT 'BOTH'",
+                    "dhikrCardStepIndex INTEGER NOT NULL DEFAULT 0",
+                    "dhikrCardStepCount INTEGER NOT NULL DEFAULT 0",
+                    "dhikrCardCompleted INTEGER NOT NULL DEFAULT 0"
+                )
+                cols.forEach { col ->
+                    db.execSQL("ALTER TABLE app_settings ADD COLUMN $col")
+                }
+            }
+        }
+
         @Volatile
         private var INSTANCE: MawaqeetDatabase? = null
 
@@ -629,7 +658,7 @@ abstract class MawaqeetDatabase : RoomDatabase() {
                     MawaqeetDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

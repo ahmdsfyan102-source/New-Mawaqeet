@@ -7,7 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.*
-import android.view.View
+import android.os.SystemClock
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
 import com.example.MainActivity
@@ -16,6 +16,7 @@ import com.example.R
 import com.example.domain.calendar.HijriCalendar
 import com.example.domain.format.FormatUtils
 import com.example.domain.prayer.PrayerCalculator
+import com.example.domain.prayer.PrayerKey
 import com.example.ui.theme.ContrastUtils
 import com.example.ui.theme.MutedGoldTextDay
 import com.example.ui.theme.NightGoldText
@@ -25,25 +26,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
- * Native Android home-screen Prayer/Time widget supporting 3 distinct designs
- * (CLASSIC / MINIMAL / DETAILED), transparency, and accessible accent contrast.
+ * Shared engine for all 3 distinct MAWAQEET home-screen prayer widgets:
+ * 1. MawaqeetPrayerWidget (Classic with progress ring + live Chronometer + refresh)
+ * 2. MawaqeetMinimalWidget (Compact pill with next prayer + Chronometer)
+ * 3. MawaqeetScheduleWidget (Full 5-prayer capsule row + Hijri + Calendar + refresh)
+ *
+ * Uses a real rounded-rect Bitmap drawn onto widget_bg_image so soft rounded corners
+ * are NEVER wiped out by setBackgroundColor.
  */
-class MawaqeetPrayerWidget : AppWidgetProvider() {
+object MawaqeetWidgetRenderer {
+    const val ACTION_UPDATE_WIDGET = "com.mawaqeet.app.ACTION_UPDATE_WIDGET"
 
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        updateAll(context, appWidgetManager, appWidgetIds)
-    }
+    enum class Style { CLASSIC, MINIMAL, SCHEDULE }
 
-    override fun onReceive(context: Context, intent: Intent) {
-        super.onReceive(context, intent)
-        if (intent.action == ACTION_UPDATE_WIDGET) {
-            val mgr = AppWidgetManager.getInstance(context)
-            val ids = mgr.getAppWidgetIds(ComponentName(context, MawaqeetPrayerWidget::class.java))
-            updateAll(context, mgr, ids)
-        }
-    }
-
-    private fun updateAll(context: Context, mgr: AppWidgetManager, ids: IntArray) {
+    fun updateProvider(
+        context: Context,
+        mgr: AppWidgetManager,
+        ids: IntArray,
+        style: Style
+    ) {
         if (ids.isEmpty()) return
         val app = context.applicationContext as? MawaqeetApp ?: return
         CoroutineScope(Dispatchers.IO).launch {
@@ -64,65 +65,151 @@ class MawaqeetPrayerWidget : AppWidgetProvider() {
             val totalWindow = (sched.nextPrayer.adjustedEpochMillis - sched.previousPrayerMillis).coerceAtLeast(1L)
             val elapsed = (now - sched.previousPrayerMillis).coerceIn(0L, totalWindow)
             val progress = elapsed.toFloat() / totalWindow.toFloat()
+            val remainingMs = (sched.nextPrayer.adjustedEpochMillis - now).coerceAtLeast(1_000L)
+            val chronoBase = SystemClock.elapsedRealtime() + remainingMs
 
+            val isDark = settings.isDarkMode
             val accentCompose = if (settings.widgetAccentKey == "IDENTITY") {
-                if (settings.isDarkMode) NightGoldText else MutedGoldTextDay
+                if (isDark) NightGoldText else MutedGoldTextDay
             } else {
-                accentColorByKey(settings.widgetAccentKey).resolve(settings.isDarkMode)
+                accentColorByKey(settings.widgetAccentKey).resolve(isDark)
             }
-            val surfaceCompose = if (settings.isDarkMode) androidx.compose.ui.graphics.Color(0xFF28201B)
+            val surfaceCompose = if (isDark) androidx.compose.ui.graphics.Color(0xFF28201B)
             else androidx.compose.ui.graphics.Color(0xFFEEE7DC)
-            val readableAccent = ContrastUtils.ensureReadableText(accentCompose, surfaceCompose, settings.isDarkMode, 4.5).toArgb()
-            val primaryTxt = if (settings.isDarkMode) Color.parseColor("#F4EDE4") else Color.parseColor("#3C1810")
-            val bgAlpha = (settings.widgetTransparency.coerceIn(0.45f, 1.0f) * 255).toInt()
-            val ringBitmap = drawProgressRing(progress, settings.isDarkMode, readableAccent, primaryTxt)
-            val hijri = HijriCalendar.fromEpochMillis(now, settings.timeZoneId, settings.hijriOffset)
+            val readableAccent = ContrastUtils.ensureReadableText(accentCompose, surfaceCompose, isDark, 4.5).toArgb()
+            val primaryTxt = if (isDark) Color.parseColor("#F4EDE4") else Color.parseColor("#3C1810")
+            val bgAlpha = (settings.widgetTransparency.coerceIn(0.50f, 1.0f) * 255).toInt()
+            val bgBaseRgb = if (isDark) Color.rgb(0x28, 0x20, 0x1B) else Color.rgb(0xEE, 0xE7, 0xDC)
+            val borderRgb = if (isDark) Color.argb(140, 0xC6, 0x91, 0x36) else Color.argb(110, 0xC6, 0x91, 0x36)
+            val roundedBg = drawRoundedBackground(
+                width = 480,
+                height = 220,
+                radiusPx = settings.cornerRadiusDp.coerceIn(4f, 32f) * 2.2f,
+                fillColor = Color.argb(bgAlpha, Color.red(bgBaseRgb), Color.green(bgBaseRgb), Color.blue(bgBaseRgb)),
+                borderColor = borderRgb
+            )
 
-            val launchIntent = Intent(context, MainActivity::class.java)
-            val pi = PendingIntent.getActivity(context, 0, launchIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val openPrayersPi = PendingIntent.getActivity(
+                context,
+                100 + style.ordinal,
+                Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra(PrayerCountdownNotifier.EXTRA_OPEN_ROUTE, "obligatory_prayers")
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val openCalendarPi = PendingIntent.getActivity(
+                context,
+                200 + style.ordinal,
+                Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra(PrayerCountdownNotifier.EXTRA_OPEN_ROUTE, "calendar")
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val refreshPi = PendingIntent.getBroadcast(
+                context,
+                300 + style.ordinal,
+                Intent(context, MawaqeetPrayerWidget::class.java).apply { action = ACTION_UPDATE_WIDGET },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val hijri = HijriCalendar.fromEpochMillis(now, settings.timeZoneId, settings.hijriOffset)
+            val nowTime = FormatUtils.formatTime(now, settings.timeZoneId, settings.use24Hour)
+            val nextTime = FormatUtils.formatTime(sched.nextPrayer.adjustedEpochMillis, settings.timeZoneId, settings.use24Hour)
 
             ids.forEach { widgetId ->
-                val bgBaseRgb = if (settings.isDarkMode) Color.rgb(0x28, 0x20, 0x1B) else Color.rgb(0xEE, 0xE7, 0xDC)
-                val bgWithAlpha = Color.argb(bgAlpha, Color.red(bgBaseRgb), Color.green(bgBaseRgb), Color.blue(bgBaseRgb))
-                val views = RemoteViews(context.packageName, R.layout.widget_prayer).apply {
-                    setInt(R.id.widget_root, "setBackgroundColor", bgWithAlpha)
-                    setTextColor(R.id.widget_current_time, primaryTxt)
-                    setTextColor(R.id.widget_next_prayer_label, readableAccent)
-                    setTextColor(R.id.widget_next_prayer_time, primaryTxt)
-                    setTextColor(R.id.widget_countdown, primaryTxt)
+                val views = when (style) {
+                    Style.MINIMAL -> RemoteViews(context.packageName, R.layout.widget_prayer_minimal).apply {
+                        setImageViewBitmap(R.id.widget_bg_image, roundedBg)
+                        setTextViewText(R.id.widget_next_prayer_label, "القادمة: ${sched.nextPrayer.key.labelAr}")
+                        setTextColor(R.id.widget_next_prayer_label, readableAccent)
+                        setTextViewText(R.id.widget_next_prayer_time, nextTime)
+                        setTextColor(R.id.widget_next_prayer_time, primaryTxt)
+                        setTextColor(R.id.widget_chronometer, primaryTxt)
+                        setChronometer(R.id.widget_chronometer, chronoBase, null, true)
+                        setChronometerCountDown(R.id.widget_chronometer, true)
+                        setOnClickPendingIntent(R.id.widget_root, openPrayersPi)
+                    }
+                    Style.SCHEDULE -> {
+                        val map = sched.prayers.associateBy { it.key }
+                        fun slotText(key: PrayerKey, label: String): String {
+                            val t = map[key]?.adjustedEpochMillis?.let { FormatUtils.formatTime(it, settings.timeZoneId, settings.use24Hour) } ?: "--"
+                            return "$label\n$t"
+                        }
+                        RemoteViews(context.packageName, R.layout.widget_prayer_schedule).apply {
+                            setImageViewBitmap(R.id.widget_bg_image, roundedBg)
+                            setTextViewText(R.id.widget_schedule_header, "مواقيت ${settings.cityNameAr.ifBlank { "اليوم" }}")
+                            setTextColor(R.id.widget_schedule_header, primaryTxt)
+                            setTextViewText(R.id.widget_hijri_date, "${hijri.day} ${hijri.monthNameAr} ${hijri.year} هـ")
+                            setTextColor(R.id.widget_hijri_date, readableAccent)
+                            setTextColor(R.id.widget_chronometer, readableAccent)
+                            setChronometer(R.id.widget_chronometer, chronoBase, null, true)
+                            setChronometerCountDown(R.id.widget_chronometer, true)
 
-                    when (settings.widgetDesignKey) {
-                        "MINIMAL" -> {
-                            setTextViewText(R.id.widget_current_time, FormatUtils.formatTime(now, settings.timeZoneId, settings.use24Hour))
-                            setTextViewText(R.id.widget_next_prayer_label, sched.nextPrayer.key.labelAr)
-                            setTextViewText(R.id.widget_next_prayer_time, FormatUtils.formatTime(sched.nextPrayer.adjustedEpochMillis, settings.timeZoneId, settings.use24Hour))
-                            setViewVisibility(R.id.widget_countdown, View.GONE)
-                            setViewVisibility(R.id.widget_progress_ring, View.GONE)
-                        }
-                        "DETAILED" -> {
-                            setTextViewText(R.id.widget_current_time, "${FormatUtils.formatTime(now, settings.timeZoneId, settings.use24Hour)} • ${hijri.day} ${hijri.monthNameAr}")
-                            setTextViewText(R.id.widget_next_prayer_label, "القادمة: ${sched.nextPrayer.key.labelAr}")
-                            setTextViewText(R.id.widget_next_prayer_time, FormatUtils.formatTime(sched.nextPrayer.adjustedEpochMillis, settings.timeZoneId, settings.use24Hour))
-                            setTextViewText(R.id.widget_countdown, "المتبقي: ${FormatUtils.formatCountdown(sched.nextPrayer.adjustedEpochMillis - now)}")
-                            setViewVisibility(R.id.widget_countdown, View.VISIBLE)
-                            setViewVisibility(R.id.widget_progress_ring, View.VISIBLE)
-                            setImageViewBitmap(R.id.widget_progress_ring, ringBitmap)
-                        }
-                        else -> { // CLASSIC
-                            setTextViewText(R.id.widget_current_time, FormatUtils.formatTime(now, settings.timeZoneId, settings.use24Hour))
-                            setTextViewText(R.id.widget_next_prayer_label, "القادمة: ${sched.nextPrayer.key.labelAr}")
-                            setTextViewText(R.id.widget_next_prayer_time, FormatUtils.formatTime(sched.nextPrayer.adjustedEpochMillis, settings.timeZoneId, settings.use24Hour))
-                            setTextViewText(R.id.widget_countdown, FormatUtils.formatCountdown(sched.nextPrayer.adjustedEpochMillis - now))
-                            setViewVisibility(R.id.widget_countdown, View.VISIBLE)
-                            setViewVisibility(R.id.widget_progress_ring, View.VISIBLE)
-                            setImageViewBitmap(R.id.widget_progress_ring, ringBitmap)
+                            val slots = listOf(
+                                R.id.widget_slot_fajr to (PrayerKey.FAJR to "فجر"),
+                                R.id.widget_slot_dhuhr to (PrayerKey.DHUHR to "ظهر"),
+                                R.id.widget_slot_asr to (PrayerKey.ASR to "عصر"),
+                                R.id.widget_slot_maghrib to (PrayerKey.MAGHRIB to "مغرب"),
+                                R.id.widget_slot_isha to (PrayerKey.ISHA to "عشاء")
+                            )
+                            slots.forEach { (viewId, pair) ->
+                                val isNext = sched.nextPrayer.key == pair.first
+                                setTextViewText(viewId, slotText(pair.first, pair.second))
+                                setTextColor(viewId, if (isNext) readableAccent else primaryTxt)
+                            }
+                            setOnClickPendingIntent(R.id.widget_prayer_click_area, openPrayersPi)
+                            setOnClickPendingIntent(R.id.widget_calendar_btn, openCalendarPi)
+                            setOnClickPendingIntent(R.id.widget_refresh_btn, refreshPi)
                         }
                     }
-                    setOnClickPendingIntent(R.id.widget_root, pi)
+                    Style.CLASSIC -> {
+                        val ringBitmap = drawProgressRing(progress, isDark, readableAccent, primaryTxt)
+                        RemoteViews(context.packageName, R.layout.widget_prayer).apply {
+                            setImageViewBitmap(R.id.widget_bg_image, roundedBg)
+                            setTextViewText(R.id.widget_current_time, "$nowTime • ${hijri.day} ${hijri.monthNameAr}")
+                            setTextColor(R.id.widget_current_time, primaryTxt)
+                            setTextViewText(R.id.widget_next_prayer_label, "القادمة: ${sched.nextPrayer.key.labelAr}")
+                            setTextColor(R.id.widget_next_prayer_label, readableAccent)
+                            setTextViewText(R.id.widget_next_prayer_time, nextTime)
+                            setTextColor(R.id.widget_next_prayer_time, primaryTxt)
+                            setTextColor(R.id.widget_chronometer, primaryTxt)
+                            setChronometer(R.id.widget_chronometer, chronoBase, null, true)
+                            setChronometerCountDown(R.id.widget_chronometer, true)
+                            setImageViewBitmap(R.id.widget_progress_ring, ringBitmap)
+                            setOnClickPendingIntent(R.id.widget_prayer_click_area, openPrayersPi)
+                            setOnClickPendingIntent(R.id.widget_refresh_btn, refreshPi)
+                        }
+                    }
                 }
                 mgr.updateAppWidget(widgetId, views)
             }
         }
+    }
+
+    private fun drawRoundedBackground(
+        width: Int,
+        height: Int,
+        radiusPx: Float,
+        fillColor: Int,
+        borderColor: Int
+    ): Bitmap {
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val rect = RectF(2f, 2f, width - 2f, height - 2f)
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = fillColor
+            style = Paint.Style.FILL
+        }
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = borderColor
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+        }
+        canvas.drawRoundRect(rect, radiusPx, radiusPx, fill)
+        canvas.drawRoundRect(rect, radiusPx, radiusPx, stroke)
+        return bmp
     }
 
     private fun drawProgressRing(progress: Float, isDark: Boolean, activeColor: Int, textColor: Int): Bitmap {
@@ -131,7 +218,6 @@ class MawaqeetPrayerWidget : AppWidgetProvider() {
         val canvas = Canvas(bmp)
         val pad = 18f
         val rect = RectF(pad, pad, size - pad, size - pad)
-
         val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 18f
@@ -150,15 +236,40 @@ class MawaqeetPrayerWidget : AppWidgetProvider() {
             textAlign = Paint.Align.CENTER
             isFakeBoldText = true
         }
-
         canvas.drawArc(rect, 0f, 360f, false, trackPaint)
         canvas.drawArc(rect, -90f, progress.coerceIn(0f, 1f) * 360f, false, activePaint)
         canvas.drawText("${(progress * 100).toInt()}%", size / 2f, size / 2f + 13f, txtPaint)
         return bmp
     }
 
+}
+
+class MawaqeetPrayerWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        MawaqeetWidgetRenderer.updateProvider(context, appWidgetManager, appWidgetIds, MawaqeetWidgetRenderer.Style.CLASSIC)
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        if (intent.action == ACTION_UPDATE_WIDGET) {
+            val mgr = AppWidgetManager.getInstance(context)
+            MawaqeetWidgetRenderer.updateProvider(
+                context, mgr, mgr.getAppWidgetIds(ComponentName(context, MawaqeetPrayerWidget::class.java)),
+                MawaqeetWidgetRenderer.Style.CLASSIC
+            )
+            MawaqeetWidgetRenderer.updateProvider(
+                context, mgr, mgr.getAppWidgetIds(ComponentName(context, MawaqeetMinimalWidget::class.java)),
+                MawaqeetWidgetRenderer.Style.MINIMAL
+            )
+            MawaqeetWidgetRenderer.updateProvider(
+                context, mgr, mgr.getAppWidgetIds(ComponentName(context, MawaqeetScheduleWidget::class.java)),
+                MawaqeetWidgetRenderer.Style.SCHEDULE
+            )
+        }
+    }
+
     companion object {
-        const val ACTION_UPDATE_WIDGET = "com.mawaqeet.app.ACTION_UPDATE_WIDGET"
+        const val ACTION_UPDATE_WIDGET = MawaqeetWidgetRenderer.ACTION_UPDATE_WIDGET
 
         fun requestRefresh(context: Context) {
             val intent = Intent(context, MawaqeetPrayerWidget::class.java).apply {
@@ -166,5 +277,17 @@ class MawaqeetPrayerWidget : AppWidgetProvider() {
             }
             context.sendBroadcast(intent)
         }
+    }
+}
+
+class MawaqeetMinimalWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        MawaqeetWidgetRenderer.updateProvider(context, appWidgetManager, appWidgetIds, MawaqeetWidgetRenderer.Style.MINIMAL)
+    }
+}
+
+class MawaqeetScheduleWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        MawaqeetWidgetRenderer.updateProvider(context, appWidgetManager, appWidgetIds, MawaqeetWidgetRenderer.Style.SCHEDULE)
     }
 }

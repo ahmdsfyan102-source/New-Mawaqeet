@@ -7,10 +7,14 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.MawaqeetApp
 import com.example.data.local.*
+import com.example.domain.home.ForgottenDhikrCard
+import com.example.domain.home.UpcomingCarouselBuilder
+import com.example.domain.home.UpcomingCarouselItem
 import com.example.platform.FloatingDhikrService
 import com.example.platform.LocalMediaStorage
 import com.example.platform.MawaqeetPrayerWidget
 import com.example.platform.LocationTrackingManager
+import com.example.platform.PrayerCountdownNotifier
 import com.example.platform.ReminderReconciler
 import com.example.platform.SakinahGeofenceManager
 import com.example.platform.SakinahScheduler
@@ -39,8 +43,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isImportingGeoNames: StateFlow<Boolean> = GeoNamesStore.isPreparing
     val geoImportedCount: StateFlow<Int> = GeoNamesStore.availableCount
 
-    val settings: StateFlow<AppSettingsEntity> = repository.settingsFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettingsEntity())
+    // Optimistic in-memory copy so theme, background, font, and corner radius apply on the very next frame.
+    private val _optimisticSettings = MutableStateFlow<AppSettingsEntity?>(null)
+    val settings: StateFlow<AppSettingsEntity> = combine(
+        repository.settingsFlow,
+        _optimisticSettings
+    ) { dbSettings, optimistic ->
+        optimistic ?: dbSettings
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettingsEntity())
 
     val prayerConfigs: StateFlow<List<PrayerConfigEntity>> = repository.prayerConfigsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -161,6 +171,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val ballighooItems: StateFlow<List<BallighooItemEntity>> = extRepository.ballighooItemsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    // Chronological aggregator over genuinely persisted local entries for the Home carousel.
+    val upcomingCarouselItems: StateFlow<List<UpcomingCarouselItem>> = combine(
+        listOf(
+            settings,
+            nowMillis,
+            tasks,
+            calendarEvents,
+            occasions,
+            medications,
+            studyItems,
+            trips
+        )
+    ) { arr ->
+        val s = arr[0] as AppSettingsEntity
+        val now = arr[1] as Long
+        @Suppress("UNCHECKED_CAST")
+        val taskList = arr[2] as List<TaskEntity>
+        @Suppress("UNCHECKED_CAST")
+        val eventList = arr[3] as List<CalendarEventEntity>
+        @Suppress("UNCHECKED_CAST")
+        val occasionList = arr[4] as List<OccasionEntity>
+        @Suppress("UNCHECKED_CAST")
+        val medList = arr[5] as List<MedicationEntity>
+        @Suppress("UNCHECKED_CAST")
+        val studyList = arr[6] as List<StudyItemEntity>
+        @Suppress("UNCHECKED_CAST")
+        val tripList = arr[7] as List<TripEntity>
+
+        if (!s.homeCarouselEnabled) {
+            emptyList()
+        } else {
+            UpcomingCarouselBuilder.build(
+                nowMillis = now,
+                timeZoneId = s.timeZoneId,
+                enabledCategoriesCsv = s.homeCarouselCategoriesCsv,
+                maxItems = s.homeCarouselMaxItems,
+                tasks = taskList,
+                events = eventList,
+                occasions = occasionList,
+                medications = medList,
+                studyItems = studyList,
+                trips = tripList
+            )
+        }
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     init {
         viewModelScope.launch {
             repository.ensureInitialized()
@@ -171,10 +228,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isLoaded.value = true
             reschedulePrayers()
         }
+        // Root ticker aligns to ~15s intervals so the entire NavHost never recomposes every second.
+        // Leaf composables (Home live clock/countdown) run their own isolated 1-second ticker.
         viewModelScope.launch {
             while (true) {
-                _nowMillis.value = System.currentTimeMillis()
-                delay(1000L)
+                val now = System.currentTimeMillis()
+                _nowMillis.value = now
+                val msToNextQuarterMin = 15_000L - (now % 15_000L)
+                delay(msToNextQuarterMin.coerceAtLeast(1_000L))
             }
         }
     }
@@ -206,10 +267,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var lastForegroundLocationRefreshMillis = 0L
 
     fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) {
+        // Apply immediately in memory for zero-frame visual updates (theme, bg, radius, font, switches)
+        val optimisticBase = _optimisticSettings.value ?: settings.value
+        val optimisticNext = transform(optimisticBase)
+        _optimisticSettings.value = optimisticNext
+
         viewModelScope.launch {
             val previousSettings = repository.getSettingsOnce()
             repository.updateSettings(transform)
             val updatedSettings = repository.getSettingsOnce()
+            _optimisticSettings.value = null
             LocationTrackingManager.reconcile(app.applicationContext, updatedSettings)
 
             val locationControlsChanged =
@@ -257,8 +324,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Font changes now apply IMMEDIATELY without restarting the app (Prompt 2 override). */
     fun selectFontImmediate(fontKey: String) {
+        val base = _optimisticSettings.value ?: settings.value
+        _optimisticSettings.value = base.copy(fontKey = fontKey)
         viewModelScope.launch {
             repository.updateSettings { it.copy(fontKey = fontKey) }
+            _optimisticSettings.value = null
         }
     }
 
@@ -284,6 +354,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val s = repository.getSettingsOnce()
             val cfgs = repository.getAllPrayerConfigsOnce()
             scheduler.schedulePrayerReminders(s, cfgs)
+            PrayerCountdownNotifier.update(app.applicationContext, s, cfgs)
         }
     }
 
@@ -307,6 +378,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             BallighooItemEntity(text = text, sourceLabel = sourceLabel, isUserAdded = true, sortOrder = nextSort)
         )
         repository.updateSettings { it.copy(ballighooItemIndex = ballighooItems.value.size) }
+    }
+
+    // Independent «واذكر ربك إذا نسيت» Home card (5 dhikrs × 10 taps each)
+    fun advanceDhikrCard() {
+        val base = _optimisticSettings.value ?: settings.value
+        val nextState = ForgottenDhikrCard.advance(ForgottenDhikrCard.fromSettings(base))
+        _optimisticSettings.value = base.copy(
+            dhikrCardStepIndex = nextState.stepIndex,
+            dhikrCardStepCount = nextState.stepCount,
+            dhikrCardCompleted = nextState.completed
+        )
+        viewModelScope.launch {
+            repository.updateSettings {
+                val st = ForgottenDhikrCard.advance(ForgottenDhikrCard.fromSettings(it))
+                it.copy(
+                    dhikrCardStepIndex = st.stepIndex,
+                    dhikrCardStepCount = st.stepCount,
+                    dhikrCardCompleted = st.completed
+                )
+            }
+            _optimisticSettings.value = null
+        }
+    }
+
+    fun resetDhikrCard() {
+        val base = _optimisticSettings.value ?: settings.value
+        val resetState = ForgottenDhikrCard.reset()
+        _optimisticSettings.value = base.copy(
+            dhikrCardStepIndex = resetState.stepIndex,
+            dhikrCardStepCount = resetState.stepCount,
+            dhikrCardCompleted = resetState.completed
+        )
+        viewModelScope.launch {
+            repository.updateSettings {
+                val st = ForgottenDhikrCard.reset()
+                it.copy(
+                    dhikrCardStepIndex = st.stepIndex,
+                    dhikrCardStepCount = st.stepCount,
+                    dhikrCardCompleted = st.completed
+                )
+            }
+            _optimisticSettings.value = null
+        }
     }
 
     fun toggleFloatingDhikrService(enabled: Boolean) {

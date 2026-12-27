@@ -39,8 +39,11 @@ import com.example.domain.calendar.ReligiousOccasions
 import com.example.domain.calendar.TimeBlockLayoutEngine
 import com.example.domain.format.FormatUtils
 import com.example.domain.recurrence.RecurrenceEngine
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import com.example.ui.components.CircularTimePickerDialog
 import com.example.ui.components.MawaqeetCard
+import com.example.ui.components.MawaqeetSearchField
+import com.example.ui.components.mawaqeetBottomClearance
 import com.example.ui.theme.*
 import java.util.Calendar
 import java.util.TimeZone
@@ -63,8 +66,10 @@ fun CalendarScreen(
     val tokens = LocalMawaqeetTokens.current
     val tz = remember(settings.timeZoneId) { TimeZone.getTimeZone(settings.timeZoneId) }
 
-    // 0 = Traditional Calendar, 1 = Time Blocks (each remembers its OWN independent Month/Week/Day/Year mode!)
+    // 0 = Traditional Calendar, 1 = Time Blocks (persisted split mode: BOTH | CALENDAR_ONLY | TIMEBLOCK_ONLY)
     var activeType by remember(settings.lastCalendarType) { mutableIntStateOf(settings.lastCalendarType.coerceIn(0, 1)) }
+    var splitMode by remember(settings.calendarSplitMode) { mutableStateOf(settings.calendarSplitMode.ifBlank { "BOTH" }) }
+    var splitRatio by remember(settings.calendarSplitRatio) { mutableFloatStateOf(settings.calendarSplitRatio.coerceIn(0.22f, 0.78f)) }
     val activeViewMode = if (activeType == 0) settings.traditionalCalendarView else settings.timeBlockCalendarView
 
     var anchorMillis by remember { mutableLongStateOf(startOfDay(System.currentTimeMillis(), tz)) }
@@ -173,52 +178,64 @@ fun CalendarScreen(
             )
         }
 
-        // Two separate calendar types (remembered persistently)
+        // Two separate calendar types + Split view chip (remembered persistently)
         Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             FilterChip(
-                selected = activeType == 0,
+                selected = splitMode == "CALENDAR_ONLY",
                 onClick = {
                     activeType = 0
-                    onUpdateSettings { it.copy(lastCalendarType = 0) }
+                    splitMode = "CALENDAR_ONLY"
+                    onUpdateSettings { it.copy(lastCalendarType = 0, calendarSplitMode = "CALENDAR_ONLY") }
                 },
-                label = { Text("التقويم التقليدي") },
+                label = { Text("التقويم", maxLines = 1) },
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("calendar_type_traditional")
             )
             FilterChip(
-                selected = activeType == 1,
+                selected = splitMode == "BOTH",
+                onClick = {
+                    splitMode = "BOTH"
+                    onUpdateSettings { it.copy(calendarSplitMode = "BOTH") }
+                },
+                label = { Text("مقسّم", maxLines = 1) },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("calendar_type_split")
+            )
+            FilterChip(
+                selected = splitMode == "TIMEBLOCK_ONLY",
                 onClick = {
                     activeType = 1
-                    onUpdateSettings { it.copy(lastCalendarType = 1) }
+                    splitMode = "TIMEBLOCK_ONLY"
+                    onUpdateSettings { it.copy(lastCalendarType = 1, calendarSplitMode = "TIMEBLOCK_ONLY") }
                 },
-                label = { Text("الكتل الزمنية") },
+                label = { Text("الكتل", maxLines = 1) },
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("calendar_type_timeblocks")
             )
         }
 
-        // Search & Source Filter Bar
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("بحث في المواعيد والكتل...") },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            trailingIcon = {
-                Row {
-                    if (searchQuery.isNotBlank()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Rounded.Clear, contentDescription = "مسح البحث")
-                        }
-                    }
-                    IconButton(onClick = { showCalendarSettings = true }) {
-                        Icon(Icons.Rounded.Tune, contentDescription = "إعدادات التقويم")
-                    }
+        // Unified single-line search bar + calendar settings icon
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            MawaqeetSearchField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = "بحث في المواعيد والكتل...",
+                modifier = Modifier.weight(1f)
+            )
+            Surface(
+                shape = RoundedCornerShape(tokens.corners.medium),
+                color = tokens.cardSurfaceColor,
+                border = androidx.compose.foundation.BorderStroke(1.dp, tokens.cardBorderColor)
+            ) {
+                IconButton(onClick = { showCalendarSettings = true }) {
+                    Icon(Icons.Rounded.Tune, contentDescription = "إعدادات التقويم", tint = tokens.goldText)
                 }
-            },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
-        )
+            }
+        }
 
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val filters = listOf(
@@ -308,54 +325,255 @@ fun CalendarScreen(
                         else it.copy(timeBlockCalendarView = "MONTH")
                     }
                 },
-                modifier = Modifier.weight(1f)
-            )
-        } else if (activeType == 0) {
-            // Traditional Calendar
-            TraditionalCalendarBody(
-                viewMode = activeViewMode,
-                anchorMillis = anchorMillis,
-                selectedDayMillis = selectedDayMillis,
-                weekStartDay = settings.weekStartDay,
-                hijriOffset = settings.hijriOffset,
-                showReligiousOccasions = settings.showReligiousOccasions,
-                events = expandedEvents,
-                tasks = tasks,
-                tz = tz,
-                use24Hour = settings.use24Hour,
-                isDark = tokens.isDark,
-                onSelectDay = { selectedDayMillis = it },
-                onClickEvent = { editingBlock = it },
-                onToggleTask = onToggleTask,
-                onAddBlock = { showAddBlockDialog = true },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).padding(bottom = mawaqeetBottomClearance(extra = 4.dp))
             )
         } else {
-            // Time Blocks Calendar with Intelligent Overlap Column Packing & WCAG-checked foreground contrast
-            TimeBlocksBody(
-                viewMode = activeViewMode,
-                selectedDayMillis = selectedDayMillis,
-                weekStartDay = settings.weekStartDay,
-                startHour = settings.timeBlockStartHour.coerceIn(0, 22),
-                endHour = settings.timeBlockEndHour.coerceIn(1, 24),
-                events = expandedEvents,
-                tz = tz,
-                use24Hour = settings.use24Hour,
-                isDark = tokens.isDark,
-                hapticsEnabled = settings.hapticsEnabled,
-                onSelectDay = { selectedDayMillis = it },
-                onClickEvent = { editingBlock = it },
-                onAddBlock = { prefilledCreateRange = null; showAddBlockDialog = true },
-                onCreateBlockRange = { sMs, eMs ->
-                    prefilledCreateRange = sMs to eMs
-                    editingBlock = null
-                    showAddBlockDialog = true
-                },
-                onUpdateEventTimes = { ev, newStartMs, newEndMs ->
-                    onUpsertEvent(ev.copy(startEpochMillis = newStartMs, endEpochMillis = newEndMs))
-                },
-                modifier = Modifier.weight(1f)
+            val density = LocalDensity.current
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(bottom = mawaqeetBottomClearance(extra = 4.dp))
+            ) {
+                val isWide = maxWidth >= 680.dp
+                val totalAxisPx = with(density) { (if (isWide) maxWidth else maxHeight).toPx().coerceAtLeast(1f) }
+
+                val calendarPane: @Composable (Modifier) -> Unit = { mod ->
+                    TraditionalCalendarBody(
+                        viewMode = settings.traditionalCalendarView.let { if (it == "YEAR") "MONTH" else it },
+                        anchorMillis = anchorMillis,
+                        selectedDayMillis = selectedDayMillis,
+                        weekStartDay = settings.weekStartDay,
+                        hijriOffset = settings.hijriOffset,
+                        showReligiousOccasions = settings.showReligiousOccasions,
+                        events = expandedEvents,
+                        tasks = tasks,
+                        tz = tz,
+                        use24Hour = settings.use24Hour,
+                        isDark = tokens.isDark,
+                        onSelectDay = { selectedDayMillis = it },
+                        onClickEvent = { editingBlock = it },
+                        onToggleTask = onToggleTask,
+                        onAddBlock = { showAddBlockDialog = true },
+                        modifier = mod
+                    )
+                }
+
+                val timeBlocksPane: @Composable (Modifier) -> Unit = { mod ->
+                    TimeBlocksBody(
+                        viewMode = settings.timeBlockCalendarView.let { if (it == "YEAR") "WEEK" else it },
+                        selectedDayMillis = selectedDayMillis,
+                        weekStartDay = settings.weekStartDay,
+                        startHour = settings.timeBlockStartHour.coerceIn(0, 22),
+                        endHour = settings.timeBlockEndHour.coerceIn(1, 24),
+                        events = expandedEvents,
+                        tz = tz,
+                        use24Hour = settings.use24Hour,
+                        isDark = tokens.isDark,
+                        hapticsEnabled = settings.hapticsEnabled,
+                        onSelectDay = { selectedDayMillis = it },
+                        onClickEvent = { editingBlock = it },
+                        onAddBlock = { prefilledCreateRange = null; showAddBlockDialog = true },
+                        onCreateBlockRange = { sMs, eMs ->
+                            prefilledCreateRange = sMs to eMs
+                            editingBlock = null
+                            showAddBlockDialog = true
+                        },
+                        onUpdateEventTimes = { ev, newStartMs, newEndMs ->
+                            onUpsertEvent(ev.copy(startEpochMillis = newStartMs, endEpochMillis = newEndMs))
+                        },
+                        modifier = mod
+                    )
+                }
+
+                val handleDrag: (Float) -> Unit = { deltaPx ->
+                    val next = (splitRatio + deltaPx / totalAxisPx).coerceIn(0.10f, 0.90f)
+                    splitRatio = next
+                }
+                val handleDragEnd: () -> Unit = {
+                    val snappedMode = when {
+                        splitRatio < 0.18f -> "TIMEBLOCK_ONLY"
+                        splitRatio > 0.82f -> "CALENDAR_ONLY"
+                        else -> "BOTH"
+                    }
+                    val clampedRatio = splitRatio.coerceIn(0.24f, 0.76f)
+                    splitMode = snappedMode
+                    splitRatio = clampedRatio
+                    onUpdateSettings {
+                        it.copy(calendarSplitMode = snappedMode, calendarSplitRatio = clampedRatio)
+                    }
+                }
+
+                when (splitMode) {
+                    "CALENDAR_ONLY" -> Column(Modifier.fillMaxSize()) {
+                        calendarPane(Modifier.weight(1f))
+                        CalendarSplitBar(
+                            isHorizontalLayout = false,
+                            splitMode = splitMode,
+                            onDragDelta = { delta ->
+                                if (delta < -6f) {
+                                    splitMode = "BOTH"
+                                    splitRatio = 0.70f
+                                }
+                            },
+                            onDragEnd = {
+                                onUpdateSettings { it.copy(calendarSplitMode = splitMode, calendarSplitRatio = splitRatio) }
+                            },
+                            onSelectMode = { mode ->
+                                splitMode = mode
+                                onUpdateSettings { it.copy(calendarSplitMode = mode) }
+                            }
+                        )
+                    }
+                    "TIMEBLOCK_ONLY" -> Column(Modifier.fillMaxSize()) {
+                        CalendarSplitBar(
+                            isHorizontalLayout = false,
+                            splitMode = splitMode,
+                            onDragDelta = { delta ->
+                                if (delta > 6f) {
+                                    splitMode = "BOTH"
+                                    splitRatio = 0.30f
+                                }
+                            },
+                            onDragEnd = {
+                                onUpdateSettings { it.copy(calendarSplitMode = splitMode, calendarSplitRatio = splitRatio) }
+                            },
+                            onSelectMode = { mode ->
+                                splitMode = mode
+                                onUpdateSettings { it.copy(calendarSplitMode = mode) }
+                            }
+                        )
+                        timeBlocksPane(Modifier.weight(1f))
+                    }
+                    else -> {
+                        val safeTopWeight = splitRatio.coerceIn(0.22f, 0.78f)
+                        val safeBottomWeight = (1f - safeTopWeight).coerceIn(0.22f, 0.78f)
+                        if (isWide) {
+                            Row(Modifier.fillMaxSize()) {
+                                calendarPane(Modifier.weight(safeTopWeight).fillMaxHeight())
+                                CalendarSplitBar(
+                                    isHorizontalLayout = true,
+                                    splitMode = splitMode,
+                                    onDragDelta = handleDrag,
+                                    onDragEnd = handleDragEnd,
+                                    onSelectMode = { mode ->
+                                        splitMode = mode
+                                        onUpdateSettings { it.copy(calendarSplitMode = mode) }
+                                    }
+                                )
+                                timeBlocksPane(Modifier.weight(safeBottomWeight).fillMaxHeight())
+                            }
+                        } else {
+                            Column(Modifier.fillMaxSize()) {
+                                calendarPane(Modifier.weight(safeTopWeight).fillMaxWidth())
+                                CalendarSplitBar(
+                                    isHorizontalLayout = false,
+                                    splitMode = splitMode,
+                                    onDragDelta = handleDrag,
+                                    onDragEnd = handleDragEnd,
+                                    onSelectMode = { mode ->
+                                        splitMode = mode
+                                        onUpdateSettings { it.copy(calendarSplitMode = mode) }
+                                    }
+                                )
+                                timeBlocksPane(Modifier.weight(safeBottomWeight).fillMaxWidth())
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalendarSplitBar(
+    isHorizontalLayout: Boolean,
+    splitMode: String,
+    onDragDelta: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+    onSelectMode: (String) -> Unit
+) {
+    val tokens = LocalMawaqeetTokens.current
+    if (isHorizontalLayout) {
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(24.dp)
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = { onDragEnd() },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            onDragDelta(dragAmount)
+                        }
+                    )
+                }
+                .testTag("calendar_split_handle"),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(5.dp)
+                    .height(48.dp)
+                    .clip(CircleShape)
+                    .background(tokens.gold.copy(alpha = 0.65f))
             )
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(30.dp)
+                .clip(RoundedCornerShape(tokens.corners.small))
+                .background(tokens.cardSurfaceColor.copy(alpha = 0.7f))
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures(
+                        onDragEnd = { onDragEnd() },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            onDragDelta(dragAmount)
+                        }
+                    )
+                }
+                .padding(horizontal = 10.dp)
+                .testTag("calendar_split_handle"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = if (splitMode == "BOTH") "اسحب لتغيير الحجم" else "اسحب لإظهار القسم الآخر",
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.secondaryText
+            )
+            Box(
+                modifier = Modifier
+                    .width(44.dp)
+                    .height(5.dp)
+                    .clip(CircleShape)
+                    .background(tokens.gold.copy(alpha = 0.75f))
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (splitMode != "BOTH") {
+                    Text(
+                        text = "تقسيم",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.goldText,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { onSelectMode("BOTH") }
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.DragHandle,
+                        contentDescription = "شريط الفصل القابل للسحب",
+                        tint = tokens.goldText,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
         }
     }
 }

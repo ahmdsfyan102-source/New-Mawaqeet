@@ -35,6 +35,7 @@ import com.example.domain.format.FormatUtils
 import com.example.platform.SakinahPermissionHelper
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetEmptyState
+import com.example.ui.components.MawaqeetSearchField
 import com.example.ui.theme.*
 import kotlinx.coroutines.delay
 
@@ -810,11 +811,10 @@ private fun InstalledAppPickerDialog(
         title = { Text(title) },
         text = {
             Column(modifier = Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+                MawaqeetSearchField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text("بحث في التطبيقات المثبّتة") },
-                    singleLine = true,
+                    placeholder = "بحث في التطبيقات المثبّتة...",
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (filtered.isEmpty()) {

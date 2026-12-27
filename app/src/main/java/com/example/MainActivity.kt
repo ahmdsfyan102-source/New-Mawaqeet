@@ -1,7 +1,10 @@
 package com.example
 
+import android.content.Intent
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
@@ -31,6 +34,7 @@ import androidx.navigation.navArgument
 import com.example.platform.AppLockHelper
 import com.example.platform.LocalCrypto
 import com.example.platform.PatternLockGrid
+import com.example.platform.PrayerCountdownNotifier
 import com.example.ui.MainViewModel
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetFloatingBottomBar
@@ -55,17 +59,49 @@ import com.example.ui.screens.tasks.TasksScreen
 import com.example.ui.theme.*
 
 class MainActivity : FragmentActivity() {
+    private val pendingRouteState = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingRouteState.value = intent?.getStringExtra(PrayerCountdownNotifier.EXTRA_OPEN_ROUTE)
         enableEdgeToEdge()
         setContent {
-            MawaqeetRootApp()
+            val pendingRoute by pendingRouteState
+            MawaqeetRootApp(
+                pendingDeepLinkRoute = pendingRoute,
+                onDeepLinkConsumed = { pendingRouteState.value = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(PrayerCountdownNotifier.EXTRA_OPEN_ROUTE)?.let {
+            pendingRouteState.value = it
         }
     }
 }
 
+private val PRIMARY_TAB_ROOTS = setOf(
+    "home",
+    "prayer_hub",
+    "adhkar_hub",
+    "appointments_hub",
+    "tasks",
+    "calendar",
+    "notes",
+    "sakinah",
+    "settings",
+    "tasbeeh"
+)
+
 @Composable
-private fun MawaqeetRootApp(vm: MainViewModel = viewModel()) {
+private fun MawaqeetRootApp(
+    vm: MainViewModel = viewModel(),
+    pendingDeepLinkRoute: String? = null,
+    onDeepLinkConsumed: () -> Unit = {}
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val activity = context as? FragmentActivity
@@ -120,7 +156,7 @@ private fun MawaqeetRootApp(vm: MainViewModel = viewModel()) {
     val notificationGroups by vm.notificationGroups.collectAsStateWithLifecycle()
     val backupHistory by vm.backupHistory.collectAsStateWithLifecycle()
     val occasionAttachments by vm.occasionAttachments.collectAsStateWithLifecycle()
-    val ballighooItems by vm.ballighooItems.collectAsStateWithLifecycle()
+    val carouselItems by vm.upcomingCarouselItems.collectAsStateWithLifecycle()
 
     // Independent FLAG_SECURE toggle: only active when BOTH appLockEnabled AND recentAppsPrivacyEnabled are true
     LaunchedEffect(settings.appLockEnabled, settings.recentAppsPrivacyEnabled) {
@@ -163,7 +199,7 @@ private fun MawaqeetRootApp(vm: MainViewModel = viewModel()) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Font, text size, spacing, contrast, and ThemeMode ALL apply IMMEDIATELY without restarting (Prompt 2)
+    // Font, text size, spacing, contrast, corner radius, background, and ThemeMode ALL apply IMMEDIATELY
     MawaqeetTheme(
         isDark = settings.isDarkMode,
         themeMode = ThemeMode.fromKey(settings.themeMode, settings.isDarkMode),
@@ -172,6 +208,9 @@ private fun MawaqeetRootApp(vm: MainViewModel = viewModel()) {
         spacing = SpacingMode.fromKey(settings.spacingMode),
         textSize = TextSizeMode.fromKey(settings.textSizeMode),
         textScaleDelta = settings.textScaleDelta,
+        cornerRadiusDp = settings.cornerRadiusDp,
+        appBgMode = settings.appBgMode,
+        appBgColorHex = settings.appBgColorHex,
         activeFont = AppFontOption.fromKey(settings.fontKey),
         hapticsEnabled = settings.hapticsEnabled,
         soundsEnabled = settings.soundsEnabled,
@@ -181,6 +220,21 @@ private fun MawaqeetRootApp(vm: MainViewModel = viewModel()) {
         dateFormatPattern = settings.dateFormatPattern,
         timeZoneId = settings.timeZoneId
     ) {
+        val isDarkActive = LocalMawaqeetTokens.current.isDark
+        LaunchedEffect(isDarkActive) {
+            activity?.enableEdgeToEdge(
+                statusBarStyle = if (isDarkActive) {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                },
+                navigationBarStyle = if (isDarkActive) {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                }
+            )
+        }
         if (!isLoaded) {
             MawaqeetScreenBackground {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -216,7 +270,15 @@ private fun MawaqeetRootApp(vm: MainViewModel = viewModel()) {
         val navController = rememberNavController()
         val backEntry by navController.currentBackStackEntryAsState()
         val route = backEntry?.destination?.route ?: "home"
-        val isHome = route == "home"
+        val isRootDestination = route in PRIMARY_TAB_ROOTS
+
+        LaunchedEffect(pendingDeepLinkRoute) {
+            val target = pendingDeepLinkRoute
+            if (!target.isNullOrBlank()) {
+                navController.navigate(target) { launchSingleTop = true }
+                onDeepLinkConsumed()
+            }
+        }
 
         val pageTitle = when {
             route == "home" -> "مواقيت"
@@ -263,7 +325,7 @@ private fun MawaqeetRootApp(vm: MainViewModel = viewModel()) {
                     val isDarkCurrent = LocalMawaqeetTokens.current.isDark
                     MawaqeetTopBar(
                         title = pageTitle,
-                        showBack = !isHome,
+                        showBack = !isRootDestination,
                         onBack = { navController.popBackStack() },
                         isDark = isDarkCurrent,
                         onToggleDark = {
@@ -284,14 +346,14 @@ private fun MawaqeetRootApp(vm: MainViewModel = viewModel()) {
                         HomeScreen(
                             settings = settings,
                             prayerConfigs = prayerConfigs,
-                            ballighooItems = ballighooItems,
+                            carouselItems = carouselItems,
                             nowMillis = nowMillis,
                             onOpenObligatoryPrayers = { navController.navigate("obligatory_prayers") },
                             onNavigateSection = { dest -> navController.navigate(dest) },
                             onIncrementSalawat = vm::incrementSalawat,
                             onResetSalawat = vm::resetSalawat,
-                            onSwitchBallighoo = vm::switchBallighooItem,
-                            onAddBallighooItem = vm::addBallighooItem,
+                            onAdvanceDhikrCard = vm::advanceDhikrCard,
+                            onResetDhikrCard = vm::resetDhikrCard,
                             bottomBarHeight = innerPadding
                         )
                     }

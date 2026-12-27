@@ -49,6 +49,12 @@ class ReminderReceiver : BroadcastReceiver() {
                 }
                 val group = groups.firstOrNull { it.groupKey == groupKey }
 
+                if (section == "PRAYER" && app != null && settings != null) {
+                    val prayerConfigs = runCatching { app.container.repository.getAllPrayerConfigsOnce() }.getOrDefault(emptyList())
+                    runCatching { PrayerCountdownNotifier.update(context, settings, prayerConfigs) }
+                    runCatching { MawaqeetPrayerWidget.requestRefresh(context) }
+                }
+
                 if (settings != null) {
                     if (!settings.globalNotifsEnabled) return@launch
                     if (group != null && !group.inheritGlobal && !group.enabledOverride) return@launch

@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,6 +23,7 @@ import com.example.data.local.*
 import com.example.platform.LocalCrypto
 import com.example.platform.SakinahPermissionHelper
 import com.example.ui.components.MawaqeetCard
+import com.example.ui.components.mawaqeetBottomClearance
 import com.example.ui.theme.LocalMawaqeetTokens
 
 /**
@@ -63,13 +65,13 @@ internal fun SakinahSettingsPage(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(top = 6.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(top = 6.dp, bottom = mawaqeetBottomClearance(extra = 12.dp)),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.Rounded.ArrowForward, contentDescription = "رجوع")
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع")
                 }
                 Text("إعدادات سكينة (12 بطاقة)", style = MaterialTheme.typography.titleMedium)
             }
@@ -253,8 +255,14 @@ internal fun SakinahSettingsPage(
         // 12. Battery & Honest limitation note
         item {
             MawaqeetCard {
-                Text("12. تحسين البطارية والقيود التقنية", style = MaterialTheme.typography.titleSmall)
-                Text("لضمان ثبات الجداول قد تحتاج لاستثناء التطبيق من توفير البطارية. لا يملك التطبيق صلاحيات نظام تمنع إلغاء التثبيت أو تجاوز إعدادات أندرويد.", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
+                Text("12. تحسين البطارية والقيود التقنية (قفل الجهاز الكامل)", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "لضمان ثبات الجداول قد تحتاج لاستثناء التطبيق من توفير البطارية. " +
+                        "يدعم أندرويد حظر التطبيقات عبر خدمة إمكانية الوصول وبيانات الاستخدام فقط؛ " +
+                        "أما قفل الجهاز بالكامل أو منع إلغاء التثبيت فيتطلب صلاحيات مالك الجهاز (Device Owner/MDM) غير المتاحة للتطبيقات العادية.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.secondaryText
+                )
                 Spacer(Modifier.height(6.dp))
                 OutlinedButton(
                     onClick = { SakinahPermissionHelper.openBatteryOptimizationSettings(context) },
