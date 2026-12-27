@@ -45,6 +45,8 @@ object GeoNamesImporter {
 
     suspend fun ensureImported(context: Context, db: MawaqeetDatabase) = withContext(Dispatchers.IO) {
         importMutex.withLock {
+            _isReady.value = false
+            _lastError.value = null
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val existingCount = db.geoPlaceDao().countPlaces()
             val savedVersion = prefs.getInt(KEY_IMPORTED_VERSION, 0)
@@ -58,7 +60,11 @@ object GeoNamesImporter {
                 throw IllegalStateException("تعذر قراءة ملف تعريف قاعدة المدن المحلية.", error)
             }
             val expectedCount = manifest.getOrNull(0)?.trim()?.toLongOrNull()
-                ?: error("ملف بيانات المدن لا يحتوي على عدد السجلات المتوقع.")
+                ?: run {
+                    val message = "ملف بيانات المدن لا يحتوي على عدد السجلات المتوقع."
+                    _lastError.value = message
+                    throw IllegalStateException(message)
+                }
             val sourceRevision = manifest.getOrNull(1)?.trim().orEmpty()
             val manifestSchema = manifest.getOrNull(2)?.trim()?.toLongOrNull()
             // Include the transformation schema in the persisted revision so any output-mapping
@@ -68,12 +74,13 @@ object GeoNamesImporter {
             } else {
                 ""
             }
-            check(
-                expectedCount >= MIN_EXPECTED_PLACES.toLong() &&
-                    datasetRevision.isNotBlank() &&
-                    manifestSchema == EXPECTED_MANIFEST_SCHEMA
+            if (expectedCount < MIN_EXPECTED_DATASET_ROWS.toLong() ||
+                datasetRevision.isBlank() ||
+                manifestSchema != EXPECTED_MANIFEST_SCHEMA
             ) {
-                "ملف تعريف بيانات GeoNames قديم أو غير صالح؛ أعد تجهيز allCountries."
+                val message = "ملف تعريف بيانات GeoNames قديم أو غير صالح؛ أعد تجهيز allCountries."
+                _lastError.value = message
+                throw IllegalStateException(message)
             }
             val savedDatasetRevision = prefs.getString(KEY_IMPORTED_DATASET_REVISION, null)
 
