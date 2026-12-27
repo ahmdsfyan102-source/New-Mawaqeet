@@ -200,6 +200,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.updateSettings(transform)
             val updatedSettings = repository.getSettingsOnce()
             LocationTrackingManager.reconcile(app.applicationContext, updatedSettings)
+            if (updatedSettings.gpsEnabled && updatedSettings.autoCityUpdateEnabled && !updatedSettings.locationPinned) {
+                refreshLocationIfNeeded(force = true)
+            }
             reschedulePrayers()
             MawaqeetPrayerWidget.requestRefresh(app)
         }
