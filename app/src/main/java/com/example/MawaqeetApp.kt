@@ -31,22 +31,27 @@ class MawaqeetApp : Application() {
         super.onCreate()
         container = AppContainer(this)
         appScope.launch {
+            // Complete Room schema opening, core defaults, and initial maintenance BEFORE starting
+            // the large GeoNames import. This prevents the dataset writer racing first-run setup.
             container.repository.ensureInitialized()
             container.extendedRepository.ensureDefaults()
-            val s = container.repository.getSettingsOnce()
-            container.extendedRepository.runDailyMaintenance(s.timeZoneId)
+            val settings = container.repository.getSettingsOnce()
+            container.extendedRepository.runDailyMaintenance(settings.timeZoneId)
             container.reminderScheduler.ensureNotificationChannels()
-            LocationTrackingManager.reconcile(applicationContext, s)
+            LocationTrackingManager.reconcile(applicationContext, settings)
+
+            // Only after Room initialization and defaults have completed may the large dataset
+            // import start. Search calls share the same serialized importer and await readiness.
+            appScope.launch {
+                runCatching { GeoNamesImporter.ensureImported(applicationContext, container.database) }
+                    .onFailure { Log.e("Mawaqeet", "Offline GeoNames import failed; screens can retry it.", it) }
+            }
         }
-        // Initialize the offline timezone boundary index in the background only once.
+
+        // The polygon timezone index is independent of Room and can initialize in parallel.
         appScope.launch {
             runCatching { OfflineTimeZoneResolver.prepare() }
                 .onFailure { Log.e("Mawaqeet", "Offline timezone index initialization failed; it can retry on demand.", it) }
-        }
-        // GeoNames import is idempotent and serialized with any search-triggered import.
-        appScope.launch {
-            runCatching { GeoNamesImporter.ensureImported(applicationContext, container.database) }
-                .onFailure { Log.e("Mawaqeet", "Offline GeoNames import failed; screens can retry it.", it) }
         }
     }
 }
