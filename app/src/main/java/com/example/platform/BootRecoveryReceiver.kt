@@ -32,6 +32,7 @@ class BootRecoveryReceiver : BroadcastReceiver() {
             try {
                 val repo = app.container.repository
                 val settings = repo.getSettingsOnce()
+                LocationTrackingManager.reconcile(context.applicationContext, settings)
                 val configs = repo.getAllPrayerConfigsOnce()
                 app.container.reminderScheduler.ensureNotificationChannels()
                 app.container.reminderScheduler.schedulePrayerReminders(settings, configs)
