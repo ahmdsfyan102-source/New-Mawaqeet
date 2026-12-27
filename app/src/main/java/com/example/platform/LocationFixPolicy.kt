@@ -7,6 +7,7 @@ internal object LocationFixPolicy {
     const val MAX_AGE_MS = 120_000L
     const val MAX_FUTURE_SKEW_MS = 10_000L
     const val MAX_ACCURACY_METERS = 500f
+    const val MAX_CITY_ACCURACY_METERS = 250f
 
     fun isTrusted(location: Location, nowMillis: Long): Boolean {
         if (!location.latitude.isFinite() || location.latitude !in -90.0..90.0) return false
@@ -17,6 +18,12 @@ internal object LocationFixPolicy {
         val age = nowMillis - location.time
         return age >= -MAX_FUTURE_SKEW_MS && age <= MAX_AGE_MS
     }
+
+    /** City selection is stricter than generic location acceptance: uncertain fixes must never rename the city. */
+    fun isTrustedForCitySelection(location: Location, nowMillis: Long): Boolean =
+        isTrusted(location, nowMillis) &&
+            location.hasAccuracy() &&
+            location.accuracy <= MAX_CITY_ACCURACY_METERS
 }
 
 /**
