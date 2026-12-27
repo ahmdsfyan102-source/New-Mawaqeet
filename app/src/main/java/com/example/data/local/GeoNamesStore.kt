@@ -13,6 +13,28 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 
+/**
+ * Keeps the SQLite bind order for the nearest-place query in one testable place.
+ * The WHERE clause has ten bounds (latitude + two longitude branches), followed
+ * by ten ordering values. A missing longitude pair silently corrupts the distance
+ * ordering and can return a distant place from the 200-row candidate window.
+ */
+internal object GeoNamesNearestQueryArgs {
+    fun build(
+        lat: Double, lon: Double, minLat: Double, maxLat: Double,
+        minLon: Double, maxLon: Double, longitudeScale: Double
+    ): Array<String> = arrayOf(
+        minLat.toString(), maxLat.toString(),
+        minLon.toString(), maxLon.toString(),
+        minLon.toString(), maxLon.toString(),
+        minLon.toString(), maxLon.toString(),
+        minLon.toString(), maxLon.toString(),
+        lat.toString(), lat.toString(),
+        lon.toString(), lon.toString(), lon.toString(), longitudeScale.toString(),
+        lon.toString(), lon.toString(), lon.toString(), longitudeScale.toString()
+    )
+}
+
 /** Read-only access to the prebuilt Arab-region GeoNames database. */
 class GeoNamesStore(context: Context) {
     private val appContext = context.applicationContext
@@ -218,14 +240,14 @@ class GeoNamesStore(context: Context) {
         lat: Double, lon: Double, minLat: Double, maxLat: Double,
         minLon: Double, maxLon: Double, longitudeScale: Double
     ): List<GeoPlaceEntity> = withContext(Dispatchers.IO) {
-        val args = arrayOf(
-            minLat.toString(), maxLat.toString(),
-            minLon.toString(), maxLon.toString(),
-            minLon.toString(), maxLon.toString(),
-            minLon.toString(), maxLon.toString(),
-            lat.toString(), lat.toString(),
-            lon.toString(), lon.toString(), lon.toString(), longitudeScale.toString(),
-            lon.toString(), lon.toString(), lon.toString(), longitudeScale.toString()
+        val args = GeoNamesNearestQueryArgs.build(
+            lat = lat,
+            lon = lon,
+            minLat = minLat,
+            maxLat = maxLat,
+            minLon = minLon,
+            maxLon = maxLon,
+            longitudeScale = longitudeScale
         )
         readPlaces(
             readyDatabase(),
