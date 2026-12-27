@@ -5,13 +5,14 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
 /**
- * Role-aware font assignment so future multi-weight families (e.g. Thmanyah Display/Sans/Serif)
- * can drop straight into each typographic role without rewriting screens.
+ * Role-aware font assignment allowing distinct display, subheading, body, and label families
+ * (used by Thmanyah Serif Display / Serif Text / Sans as well as unified families).
  */
 @Immutable
 data class RoleFontFamilies(
@@ -21,44 +22,128 @@ data class RoleFontFamilies(
     val label: FontFamily
 )
 
-private val CairoFamily = FontFamily(Font(R.font.cairo, FontWeight.Normal))
-private val TajawalFamily = FontFamily(Font(R.font.tajawal, FontWeight.Normal))
-private val IbmPlexFamily = FontFamily(Font(R.font.ibm_plex_sans_arabic, FontWeight.Normal))
-private val AlmaraiFamily = FontFamily(Font(R.font.almarai, FontWeight.Normal))
-private val AmiriFamily = FontFamily(Font(R.font.amiri, FontWeight.Normal))
+private val ThmanyahSansFamily = FontFamily(
+    Font(R.font.thmanyah_sans_light, FontWeight.Light),
+    Font(R.font.thmanyah_sans_regular, FontWeight.Normal),
+    Font(R.font.thmanyah_sans_medium, FontWeight.Medium),
+    Font(R.font.thmanyah_sans_bold, FontWeight.Bold),
+    Font(R.font.thmanyah_sans_black, FontWeight.Black)
+)
+
+private val ThmanyahSerifDisplayFamily = FontFamily(
+    Font(R.font.thmanyah_serif_display_light, FontWeight.Light),
+    Font(R.font.thmanyah_serif_display_regular, FontWeight.Normal),
+    Font(R.font.thmanyah_serif_display_medium, FontWeight.Medium),
+    Font(R.font.thmanyah_serif_display_bold, FontWeight.Bold),
+    Font(R.font.thmanyah_serif_display_black, FontWeight.Black)
+)
+
+private val ThmanyahSerifTextFamily = FontFamily(
+    Font(R.font.thmanyah_serif_text_light, FontWeight.Light),
+    Font(R.font.thmanyah_serif_text_regular, FontWeight.Normal),
+    Font(R.font.thmanyah_serif_text_medium, FontWeight.Medium),
+    Font(R.font.thmanyah_serif_text_bold, FontWeight.Bold),
+    Font(R.font.thmanyah_serif_text_black, FontWeight.Black)
+)
+
+private val ThmanyahRoles = RoleFontFamilies(
+    primaryHeading = ThmanyahSerifDisplayFamily,
+    secondaryHeading = ThmanyahSerifTextFamily,
+    body = ThmanyahSansFamily,
+    label = ThmanyahSansFamily
+)
+
+private val CairoFamily = FontFamily(
+    Font(R.font.cairo_extralight, FontWeight.ExtraLight),
+    Font(R.font.cairo_light, FontWeight.Light),
+    Font(R.font.cairo_regular, FontWeight.Normal),
+    Font(R.font.cairo_medium, FontWeight.Medium),
+    Font(R.font.cairo_semibold, FontWeight.SemiBold),
+    Font(R.font.cairo_bold, FontWeight.Bold),
+    Font(R.font.cairo_extrabold, FontWeight.ExtraBold),
+    Font(R.font.cairo_black, FontWeight.Black)
+)
+
+private val TajawalFamily = FontFamily(
+    Font(R.font.tajawal_extralight, FontWeight.ExtraLight),
+    Font(R.font.tajawal_light, FontWeight.Light),
+    Font(R.font.tajawal_regular, FontWeight.Normal),
+    Font(R.font.tajawal_medium, FontWeight.Medium),
+    Font(R.font.tajawal_bold, FontWeight.Bold),
+    Font(R.font.tajawal_extrabold, FontWeight.ExtraBold),
+    Font(R.font.tajawal_black, FontWeight.Black)
+)
+
+private val IbmPlexFamily = FontFamily(
+    Font(R.font.ibm_plex_sans_arabic_thin, FontWeight.Thin),
+    Font(R.font.ibm_plex_sans_arabic_extralight, FontWeight.ExtraLight),
+    Font(R.font.ibm_plex_sans_arabic_light, FontWeight.Light),
+    Font(R.font.ibm_plex_sans_arabic_regular, FontWeight.Normal),
+    Font(R.font.ibm_plex_sans_arabic_medium, FontWeight.Medium),
+    Font(R.font.ibm_plex_sans_arabic_semibold, FontWeight.SemiBold),
+    Font(R.font.ibm_plex_sans_arabic_bold, FontWeight.Bold)
+)
+
+private val AlmaraiFamily = FontFamily(
+    Font(R.font.almarai_light, FontWeight.Light),
+    Font(R.font.almarai_regular, FontWeight.Normal),
+    Font(R.font.almarai_bold, FontWeight.Bold),
+    Font(R.font.almarai_extrabold, FontWeight.ExtraBold)
+)
+
+private val AmiriFamily = FontFamily(
+    Font(R.font.amiri_regular, FontWeight.Normal, FontStyle.Normal),
+    Font(R.font.amiri_italic, FontWeight.Normal, FontStyle.Italic),
+    Font(R.font.amiri_bold, FontWeight.Bold, FontStyle.Normal),
+    Font(R.font.amiri_bold_italic, FontWeight.Bold, FontStyle.Italic)
+)
 
 enum class AppFontOption(
     val key: String,
     val labelAr: String,
     val family: FontFamily,
+    val roles: RoleFontFamilies,
     val isBundled: Boolean = true,
     val availabilityNoteAr: String? = null
 ) {
-    /**
-     * NOTE: No Thmanyah font files were attached to the workspace/prompt.
-     * We do NOT substitute or fabricate filenames; we keep the role-aware slot ready
-     * and transparently render with the bundled Cairo fallback until official files are added.
-     */
     THMANYAH(
         key = "THMANYAH",
         labelAr = "ثمانية (Thmanyah)",
-        family = CairoFamily,
-        isBundled = false,
-        availabilityNoteAr = "ملفات خط ثمانية غير مرفقة في المشروع؛ يُعرض بخط القاهرة مؤقتاً حتى إضافة ملفات الخط الرسمية."
+        family = ThmanyahSansFamily,
+        roles = ThmanyahRoles,
+        isBundled = true,
+        availabilityNoteAr = null
     ),
-    CAIRO("CAIRO", "القاهرة (Cairo)", CairoFamily),
-    TAJAWAL("TAJAWAL", "تجوال (Tajawal)", TajawalFamily),
-    IBM_PLEX("IBM_PLEX", "آي بي إم بلكس (IBM Plex)", IbmPlexFamily),
-    ALMARAI("ALMARAI", "المراعي (Almarai)", AlmaraiFamily),
-    AMIRI("AMIRI", "أميري (Amiri)", AmiriFamily);
-
-    val roles: RoleFontFamilies
-        get() = RoleFontFamilies(
-            primaryHeading = family,
-            secondaryHeading = family,
-            body = family,
-            label = family
-        )
+    CAIRO(
+        key = "CAIRO",
+        labelAr = "القاهرة (Cairo)",
+        family = CairoFamily,
+        roles = RoleFontFamilies(CairoFamily, CairoFamily, CairoFamily, CairoFamily)
+    ),
+    TAJAWAL(
+        key = "TAJAWAL",
+        labelAr = "تجوال (Tajawal)",
+        family = TajawalFamily,
+        roles = RoleFontFamilies(TajawalFamily, TajawalFamily, TajawalFamily, TajawalFamily)
+    ),
+    IBM_PLEX(
+        key = "IBM_PLEX",
+        labelAr = "آي بي إم بلكس (IBM Plex)",
+        family = IbmPlexFamily,
+        roles = RoleFontFamilies(IbmPlexFamily, IbmPlexFamily, IbmPlexFamily, IbmPlexFamily)
+    ),
+    ALMARAI(
+        key = "ALMARAI",
+        labelAr = "المراعي (Almarai)",
+        family = AlmaraiFamily,
+        roles = RoleFontFamilies(AlmaraiFamily, AlmaraiFamily, AlmaraiFamily, AlmaraiFamily)
+    ),
+    AMIRI(
+        key = "AMIRI",
+        labelAr = "أميري (Amiri)",
+        family = AmiriFamily,
+        roles = RoleFontFamilies(AmiriFamily, AmiriFamily, AmiriFamily, AmiriFamily)
+    );
 
     companion object {
         fun fromKey(key: String): AppFontOption = entries.firstOrNull { it.key == key } ?: CAIRO
@@ -92,17 +177,17 @@ fun buildMawaqeetTypography(roles: RoleFontFamilies, sizeScale: Float): Typograp
     return Typography(
         displayLarge = TextStyle(fontFamily = roles.primaryHeading, fontWeight = FontWeight.Bold, fontSize = s(36f), lineHeight = s(44f)),
         displayMedium = TextStyle(fontFamily = roles.primaryHeading, fontWeight = FontWeight.Bold, fontSize = s(30f), lineHeight = s(38f)),
-        displaySmall = TextStyle(fontFamily = roles.primaryHeading, fontWeight = FontWeight.SemiBold, fontSize = s(26f), lineHeight = s(34f)),
+        displaySmall = TextStyle(fontFamily = roles.primaryHeading, fontWeight = FontWeight.Medium, fontSize = s(26f), lineHeight = s(34f)),
         headlineLarge = TextStyle(fontFamily = roles.primaryHeading, fontWeight = FontWeight.Bold, fontSize = s(24f), lineHeight = s(32f)),
         headlineMedium = TextStyle(fontFamily = roles.primaryHeading, fontWeight = FontWeight.Bold, fontSize = s(20f), lineHeight = s(28f)),
-        headlineSmall = TextStyle(fontFamily = roles.secondaryHeading, fontWeight = FontWeight.SemiBold, fontSize = s(18f), lineHeight = s(26f)),
+        headlineSmall = TextStyle(fontFamily = roles.secondaryHeading, fontWeight = FontWeight.Medium, fontSize = s(18f), lineHeight = s(26f)),
         titleLarge = TextStyle(fontFamily = roles.secondaryHeading, fontWeight = FontWeight.Bold, fontSize = s(18f), lineHeight = s(25f)),
-        titleMedium = TextStyle(fontFamily = roles.secondaryHeading, fontWeight = FontWeight.SemiBold, fontSize = s(16f), lineHeight = s(23f)),
-        titleSmall = TextStyle(fontFamily = roles.secondaryHeading, fontWeight = FontWeight.SemiBold, fontSize = s(14f), lineHeight = s(20f)),
+        titleMedium = TextStyle(fontFamily = roles.secondaryHeading, fontWeight = FontWeight.Medium, fontSize = s(16f), lineHeight = s(23f)),
+        titleSmall = TextStyle(fontFamily = roles.secondaryHeading, fontWeight = FontWeight.Medium, fontSize = s(14f), lineHeight = s(20f)),
         bodyLarge = TextStyle(fontFamily = roles.body, fontWeight = FontWeight.Normal, fontSize = s(15.5f), lineHeight = s(24f)),
         bodyMedium = TextStyle(fontFamily = roles.body, fontWeight = FontWeight.Normal, fontSize = s(14f), lineHeight = s(22f)),
         bodySmall = TextStyle(fontFamily = roles.body, fontWeight = FontWeight.Normal, fontSize = s(12.5f), lineHeight = s(18f)),
-        labelLarge = TextStyle(fontFamily = roles.label, fontWeight = FontWeight.SemiBold, fontSize = s(14f), lineHeight = s(20f)),
+        labelLarge = TextStyle(fontFamily = roles.label, fontWeight = FontWeight.Medium, fontSize = s(14f), lineHeight = s(20f)),
         labelMedium = TextStyle(fontFamily = roles.label, fontWeight = FontWeight.Medium, fontSize = s(12f), lineHeight = s(16f)),
         labelSmall = TextStyle(fontFamily = roles.label, fontWeight = FontWeight.Medium, fontSize = s(11f), lineHeight = s(15f))
     )
