@@ -104,4 +104,14 @@ class GeoPlaceSelectionPolicyTest {
         val nearest = Place("nearest", 0.7, "PPL", 200)
         assertSame(nearest, choose(farther, nearest))
     }
+
+    @Test fun rejectsPlacesOutsideAutomaticCityDistanceLimit() {
+        val distantSettlement = Place(
+            "distant",
+            GeoPlaceSelectionPolicy.MAX_AUTOMATIC_CITY_DISTANCE_KM + 1.0,
+            "PPL",
+            50_000
+        )
+        assertTrue(choose(distantSettlement) == null)
+    }
 }
