@@ -144,7 +144,7 @@ internal fun NoteRichEditorScreen(
     var tableRows by remember {
         mutableStateOf(
             if (existing?.tableJson.isNullOrBlank()) listOf<List<String>>()
-            else existing!!.tableJson.split("\n").map { it.split("|") }
+            else existing.tableJson.split("\n").map { it.split("|") }
         )
     }
 
