@@ -58,6 +58,8 @@ import com.example.ui.screens.study.StudyScreen
 import com.example.ui.screens.tasbeeh.TasbeehScreen
 import com.example.ui.screens.tasks.TasksScreen
 import com.example.ui.theme.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 class MainActivity : FragmentActivity() {
     private val pendingRouteState = mutableStateOf<String?>(null)
@@ -107,63 +109,222 @@ private fun MawaqeetRootApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     val activity = context as? FragmentActivity
     val db = remember(context) { (context.applicationContext as MawaqeetApp).container.database }
+    val navController = rememberNavController()
+    val backEntry by navController.currentBackStackEntryAsState()
+    val route = backEntry?.destination?.route ?: "home"
 
     val isLoaded by vm.isLoaded.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val nowMillis by vm.nowMillis.collectAsStateWithLifecycle()
-    val prayerConfigs by vm.prayerConfigs.collectAsStateWithLifecycle()
-    val prayerNotifications by vm.prayerNotifications.collectAsStateWithLifecycle()
-    val sunnahProgress by vm.sunnahProgress.collectAsStateWithLifecycle()
-    val allDhikrs by vm.allDhikrs.collectAsStateWithLifecycle()
-    val tasbeehList by vm.tasbeehList.collectAsStateWithLifecycle()
-    val categories by vm.timeBlockCategories.collectAsStateWithLifecycle()
-    val events by vm.calendarEvents.collectAsStateWithLifecycle()
-    val eventsForExpansion by vm.calendarEventsForExpansion.collectAsStateWithLifecycle()
-    val tasks by vm.tasks.collectAsStateWithLifecycle()
-    val notes by vm.notes.collectAsStateWithLifecycle()
-    val occasions by vm.occasions.collectAsStateWithLifecycle()
-    val medPeople by vm.medicationPeople.collectAsStateWithLifecycle()
-    val medications by vm.medications.collectAsStateWithLifecycle()
-    val medicationReminders by vm.medicationReminders.collectAsStateWithLifecycle()
-    val doseLogs by vm.doseLogs.collectAsStateWithLifecycle()
-    val obligations by vm.obligations.collectAsStateWithLifecycle()
-    val allInstallments by vm.allInstallments.collectAsStateWithLifecycle()
-    val distinctParties by vm.distinctParties.collectAsStateWithLifecycle()
+    val nowMillis by vm.nowMillis.collectAsStateWhen(
+        active = route in setOf("home", "sakinah", "financial", "normal_appointments", "study", "travel"),
+        initialValue = vm.nowMillis.value
+    )
+    val prayerConfigs by vm.prayerConfigs.collectAsStateWhen(
+        active = route in setOf("home", "obligatory_prayers"),
+        initialValue = vm.prayerConfigs.value
+    )
+    val prayerNotifications by vm.prayerNotifications.collectAsStateWhen(
+        active = route == "obligatory_prayers",
+        initialValue = vm.prayerNotifications.value
+    )
+    val sunnahProgress by vm.sunnahProgress.collectAsStateWhen(
+        active = route == "sunnah_rawatib",
+        initialValue = vm.sunnahProgress.value
+    )
+    val allDhikrs by vm.allDhikrs.collectAsStateWhen(
+        active = route in setOf("adhkar_hub", "mosque_adhkar_hub", "wadhkuru_allah") || route.startsWith("adhkar_list/"),
+        initialValue = vm.allDhikrs.value
+    )
+    val tasbeehList by vm.tasbeehList.collectAsStateWhen(
+        active = route == "tasbeeh",
+        initialValue = vm.tasbeehList.value
+    )
+    val categories by vm.timeBlockCategories.collectAsStateWhen(
+        active = route == "calendar",
+        initialValue = vm.timeBlockCategories.value
+    )
+    val events by vm.calendarEvents.collectAsStateWhen(
+        active = route in setOf("calendar", "normal_appointments", "study"),
+        initialValue = vm.calendarEvents.value
+    )
+    val eventsForExpansion by vm.calendarEventsForExpansion.collectAsStateWhen(
+        active = route == "calendar",
+        initialValue = vm.calendarEventsForExpansion.value
+    )
+    val tasks by vm.tasks.collectAsStateWhen(
+        active = route in setOf("calendar", "tasks", "settings", "trash_hub", "travel"),
+        initialValue = vm.tasks.value
+    )
+    val notes by vm.notes.collectAsStateWhen(
+        active = route in setOf("notes", "settings", "trash_hub"),
+        initialValue = vm.notes.value
+    )
+    val occasions by vm.occasions.collectAsStateWhen(
+        active = route == "occasions",
+        initialValue = vm.occasions.value
+    )
+    val medPeople by vm.medicationPeople.collectAsStateWhen(
+        active = route == "medication",
+        initialValue = vm.medicationPeople.value
+    )
+    val medications by vm.medications.collectAsStateWhen(
+        active = route == "medication",
+        initialValue = vm.medications.value
+    )
+    val medicationReminders by vm.medicationReminders.collectAsStateWhen(
+        active = route == "medication",
+        initialValue = vm.medicationReminders.value
+    )
+    val doseLogs by vm.doseLogs.collectAsStateWhen(
+        active = route == "medication",
+        initialValue = vm.doseLogs.value
+    )
+    val obligations by vm.obligations.collectAsStateWhen(
+        active = route == "financial",
+        initialValue = vm.obligations.value
+    )
+    val allInstallments by vm.allInstallments.collectAsStateWhen(
+        active = route == "financial",
+        initialValue = vm.allInstallments.value
+    )
+    val distinctParties by vm.distinctParties.collectAsStateWhen(
+        active = route == "financial",
+        initialValue = vm.distinctParties.value
+    )
 
     // Extended v2 flows
-    val studySubjects by vm.studySubjects.collectAsStateWithLifecycle()
-    val studyItems by vm.studyItems.collectAsStateWithLifecycle()
-    val studyCrossRefs by vm.studyCrossRefs.collectAsStateWithLifecycle()
-    val studyStatHistory by vm.studyStatHistory.collectAsStateWithLifecycle()
-    val trips by vm.trips.collectAsStateWithLifecycle()
-    val trashedTrips by vm.trashedTrips.collectAsStateWithLifecycle()
-    val tripStops by vm.tripStops.collectAsStateWithLifecycle()
-    val tripBookings by vm.tripBookings.collectAsStateWithLifecycle()
-    val tripTravelers by vm.tripTravelers.collectAsStateWithLifecycle()
-    val tripAttachments by vm.tripAttachments.collectAsStateWithLifecycle()
-    val tripReminders by vm.tripReminders.collectAsStateWithLifecycle()
-    val tripPrepTasks by vm.tripPrepTasks.collectAsStateWithLifecycle()
-    val noteFolders by vm.noteFolders.collectAsStateWithLifecycle()
-    val noteFolderRefs by vm.noteFolderRefs.collectAsStateWithLifecycle()
-    val noteLabels by vm.noteLabels.collectAsStateWithLifecycle()
-    val noteLabelRefs by vm.noteLabelRefs.collectAsStateWithLifecycle()
-    val noteAttachments by vm.noteAttachments.collectAsStateWithLifecycle()
-    val taskFolders by vm.taskFolders.collectAsStateWithLifecycle()
-    val taskCategories by vm.taskCategories.collectAsStateWithLifecycle()
-    val taskProjects by vm.taskProjects.collectAsStateWithLifecycle()
-    val taskHistory by vm.taskHistory.collectAsStateWithLifecycle()
-    val sakinahAppLists by vm.sakinahAppLists.collectAsStateWithLifecycle()
-    val sakinahPresets by vm.sakinahPresets.collectAsStateWithLifecycle()
-    val sakinahSchedules by vm.sakinahSchedules.collectAsStateWithLifecycle()
-    val sakinahSessions by vm.sakinahSessions.collectAsStateWithLifecycle()
-    val sakinahGeofences by vm.sakinahGeofences.collectAsStateWithLifecycle()
-    val sakinahGeofenceLogs by vm.sakinahGeofenceLogs.collectAsStateWithLifecycle()
-    val sakinahDailyLimits by vm.sakinahDailyLimits.collectAsStateWithLifecycle()
-    val notificationGroups by vm.notificationGroups.collectAsStateWithLifecycle()
-    val backupHistory by vm.backupHistory.collectAsStateWithLifecycle()
-    val occasionAttachments by vm.occasionAttachments.collectAsStateWithLifecycle()
-    val customSounds by vm.customSounds.collectAsStateWithLifecycle()
-    val carouselItems by vm.upcomingCarouselItems.collectAsStateWithLifecycle()
+    val studySubjects by vm.studySubjects.collectAsStateWhen(
+        active = route == "study",
+        initialValue = vm.studySubjects.value
+    )
+    val studyItems by vm.studyItems.collectAsStateWhen(
+        active = route == "study",
+        initialValue = vm.studyItems.value
+    )
+    val studyCrossRefs by vm.studyCrossRefs.collectAsStateWhen(
+        active = route == "study",
+        initialValue = vm.studyCrossRefs.value
+    )
+    val studyStatHistory by vm.studyStatHistory.collectAsStateWhen(
+        active = route == "study",
+        initialValue = vm.studyStatHistory.value
+    )
+    val trips by vm.trips.collectAsStateWhen(
+        active = route == "travel",
+        initialValue = vm.trips.value
+    )
+    val trashedTrips by vm.trashedTrips.collectAsStateWhen(
+        active = route in setOf("settings", "trash_hub", "travel"),
+        initialValue = vm.trashedTrips.value
+    )
+    val tripStops by vm.tripStops.collectAsStateWhen(
+        active = route == "travel",
+        initialValue = vm.tripStops.value
+    )
+    val tripBookings by vm.tripBookings.collectAsStateWhen(
+        active = route == "travel",
+        initialValue = vm.tripBookings.value
+    )
+    val tripTravelers by vm.tripTravelers.collectAsStateWhen(
+        active = route == "travel",
+        initialValue = vm.tripTravelers.value
+    )
+    val tripAttachments by vm.tripAttachments.collectAsStateWhen(
+        active = route == "travel",
+        initialValue = vm.tripAttachments.value
+    )
+    val tripReminders by vm.tripReminders.collectAsStateWhen(
+        active = route == "travel",
+        initialValue = vm.tripReminders.value
+    )
+    val tripPrepTasks by vm.tripPrepTasks.collectAsStateWhen(
+        active = route == "travel",
+        initialValue = vm.tripPrepTasks.value
+    )
+    val noteFolders by vm.noteFolders.collectAsStateWhen(
+        active = route == "notes",
+        initialValue = vm.noteFolders.value
+    )
+    val noteFolderRefs by vm.noteFolderRefs.collectAsStateWhen(
+        active = route == "notes",
+        initialValue = vm.noteFolderRefs.value
+    )
+    val noteLabels by vm.noteLabels.collectAsStateWhen(
+        active = route == "notes",
+        initialValue = vm.noteLabels.value
+    )
+    val noteLabelRefs by vm.noteLabelRefs.collectAsStateWhen(
+        active = route == "notes",
+        initialValue = vm.noteLabelRefs.value
+    )
+    val noteAttachments by vm.noteAttachments.collectAsStateWhen(
+        active = route == "notes",
+        initialValue = vm.noteAttachments.value
+    )
+    val taskFolders by vm.taskFolders.collectAsStateWhen(
+        active = route == "tasks",
+        initialValue = vm.taskFolders.value
+    )
+    val taskCategories by vm.taskCategories.collectAsStateWhen(
+        active = route == "tasks",
+        initialValue = vm.taskCategories.value
+    )
+    val taskProjects by vm.taskProjects.collectAsStateWhen(
+        active = route == "tasks",
+        initialValue = vm.taskProjects.value
+    )
+    val taskHistory by vm.taskHistory.collectAsStateWhen(
+        active = route == "tasks",
+        initialValue = vm.taskHistory.value
+    )
+    val sakinahAppLists by vm.sakinahAppLists.collectAsStateWhen(
+        active = route == "sakinah",
+        initialValue = vm.sakinahAppLists.value
+    )
+    val sakinahPresets by vm.sakinahPresets.collectAsStateWhen(
+        active = route in setOf("sakinah", "study"),
+        initialValue = vm.sakinahPresets.value
+    )
+    val sakinahSchedules by vm.sakinahSchedules.collectAsStateWhen(
+        active = route == "sakinah",
+        initialValue = vm.sakinahSchedules.value
+    )
+    val sakinahSessions by vm.sakinahSessions.collectAsStateWhen(
+        active = route == "sakinah",
+        initialValue = vm.sakinahSessions.value
+    )
+    val sakinahGeofences by vm.sakinahGeofences.collectAsStateWhen(
+        active = route == "sakinah",
+        initialValue = vm.sakinahGeofences.value
+    )
+    val sakinahGeofenceLogs by vm.sakinahGeofenceLogs.collectAsStateWhen(
+        active = route == "sakinah",
+        initialValue = vm.sakinahGeofenceLogs.value
+    )
+    val sakinahDailyLimits by vm.sakinahDailyLimits.collectAsStateWhen(
+        active = route == "sakinah",
+        initialValue = vm.sakinahDailyLimits.value
+    )
+    val notificationGroups by vm.notificationGroups.collectAsStateWhen(
+        active = route == "settings",
+        initialValue = vm.notificationGroups.value
+    )
+    val backupHistory by vm.backupHistory.collectAsStateWhen(
+        active = route == "settings",
+        initialValue = vm.backupHistory.value
+    )
+    val occasionAttachments by vm.occasionAttachments.collectAsStateWhen(
+        active = route == "occasions",
+        initialValue = vm.occasionAttachments.value
+    )
+    val customSounds by vm.customSounds.collectAsStateWhen(
+        active = route in setOf("obligatory_prayers", "wadhkuru_allah", "calendar", "tasks", "notes", "settings", "normal_appointments", "occasions", "medication", "financial", "study", "travel"),
+        initialValue = vm.customSounds.value
+    )
+    val carouselItems by vm.upcomingCarouselItems.collectAsStateWhen(
+        active = route == "home",
+        initialValue = vm.upcomingCarouselItems.value
+    )
 
     // Independent FLAG_SECURE toggle: only active when BOTH appLockEnabled AND recentAppsPrivacyEnabled are true
     LaunchedEffect(settings.appLockEnabled, settings.recentAppsPrivacyEnabled) {
@@ -274,9 +435,6 @@ private fun MawaqeetRootApp(
             return@MawaqeetTheme
         }
 
-        val navController = rememberNavController()
-        val backEntry by navController.currentBackStackEntryAsState()
-        val route = backEntry?.destination?.route ?: "home"
         val isRootDestination = route in PRIMARY_TAB_ROOTS
 
         LaunchedEffect(pendingDeepLinkRoute) {
@@ -869,3 +1027,16 @@ private fun AppLockGate(
         }
     }
 }
+
+
+/**
+ * Subscribe to a Room-backed state stream only while its destination is visible.
+ * Inactive screens retain their last ViewModel value but do not keep DAO observers alive.
+ */
+@Composable
+private fun <T> Flow<T>.collectAsStateWhen(
+    active: Boolean,
+    initialValue: T
+) = remember(this, active) {
+    if (active) this else flowOf(initialValue)
+}.collectAsStateWithLifecycle(initialValue = initialValue)
