@@ -1,1 +1,2 @@
 This file intentionally triggers the debug APK workflow on this build branch.
+Build request: Sakinah popup dismissal and Mohammed Al-Qassas default adhan.
