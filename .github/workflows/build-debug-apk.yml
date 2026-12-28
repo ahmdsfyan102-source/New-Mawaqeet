@@ -51,22 +51,28 @@ jobs:
           grep -Eq 'minSdk[[:space:]]*=[[:space:]]*26' app/build.gradle.kts
           echo "Verified minSdk 26 (Android 8.0 Oreo)."
 
-      - name: Create temporary debug signing key
+      - name: Restore persistent debug signing key
+        env:
+          MAWAQEET_DEBUG_KEYSTORE_BASE64: ${{ secrets.MAWAQEET_DEBUG_KEYSTORE_BASE64 }}
+          MAWAQEET_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.MAWAQEET_DEBUG_KEYSTORE_PASSWORD }}
         run: |
-          keytool -genkeypair -v \
-            -keystore debug.keystore \
-            -storetype JKS \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          set -euo pipefail
+          if [ -z "${MAWAQEET_DEBUG_KEYSTORE_BASE64:-}" ] || [ -z "${MAWAQEET_DEBUG_KEYSTORE_PASSWORD:-}" ]; then
+            echo "::error::Configure MAWAQEET_DEBUG_KEYSTORE_BASE64 and MAWAQEET_DEBUG_KEYSTORE_PASSWORD in GitHub Actions Secrets before building."
+            exit 1
+          fi
+          printf '%s' "$MAWAQEET_DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
+          test -s debug.keystore
+          keytool -list -keystore debug.keystore -storepass "$MAWAQEET_DEBUG_KEYSTORE_PASSWORD" -alias androiddebugkey >/dev/null
+          echo "Restored the persistent MAWAQEET debug signing identity."
 
       - name: Set up Gradle dependency cache
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run unit tests and build debug APK
         shell: bash
+        env:
+          MAWAQEET_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.MAWAQEET_DEBUG_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
           max_attempts=4
