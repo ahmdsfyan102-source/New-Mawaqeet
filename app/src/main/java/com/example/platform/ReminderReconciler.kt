@@ -767,7 +767,7 @@ object ReminderReconciler {
     ): Long? {
         if (!reminder.isEnabled) return null
         val zone = runCatching { ZoneId.of(timeZoneId) }.getOrDefault(ZoneId.systemDefault())
-        val baseDate = reminder.startDateIso?.takeIf { it.isNotBlank() }
+        val baseDate = reminder.startDateIso.takeIf { it.isNotBlank() }
             ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
             ?: Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
         val time = LocalTime.of(reminder.hour24.coerceIn(0, 23), reminder.minute.coerceIn(0, 59))
