@@ -174,7 +174,7 @@ data class PrayerConfigEntity(
     @PrimaryKey val prayerKey: String,
     val minuteOffset: Int = 0,
     val adhanEnabled: Boolean = true,
-    val adhanSoundKey: String = "DEFAULT_ADHAN",
+    val adhanSoundKey: String = "ADHAN_MOHAMMED_ALQASSAS",
     val adhanSoundUri: String? = null,
     val adhanVolume: Float = 0.85f,
     val preReminderEnabled: Boolean = false,
@@ -197,7 +197,7 @@ data class PrayerNotificationEntity(
     val triggerType: String = "AT_TIME", // BEFORE | AT_TIME | AFTER
     val offsetMinutes: Int = 0,
     val isEnabled: Boolean = true,
-    val soundKey: String = "DEFAULT_ADHAN",
+    val soundKey: String = "ADHAN_MOHAMMED_ALQASSAS",
     val soundUri: String? = null,
     val alertMode: String = "FULLSCREEN", // POPUP | FULLSCREEN | STANDARD
     val label: String = "",
