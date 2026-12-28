@@ -116,7 +116,7 @@ private fun MawaqeetRootApp(
     val isLoaded by vm.isLoaded.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val nowMillis by vm.nowMillis.collectAsStateWhen(
-        active = route in setOf("home", "sakinah", "financial", "normal_appointments", "study", "travel"),
+        active = route in setOf("home", "obligatory_prayers", "sakinah", "financial", "normal_appointments", "study", "travel"),
         initialValue = vm.nowMillis.value
     )
     val prayerConfigs by vm.prayerConfigs.collectAsStateWhen(
