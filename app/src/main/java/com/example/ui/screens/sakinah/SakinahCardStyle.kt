@@ -50,8 +50,10 @@ fun resolveSakinahCardVisuals(
         } else {
             EspressoBrown.copy(alpha = 0.24f)
         }
+        val glassTint = tokens.cardStyle == CardStyleMode.GLASSMORPHISM && !tokens.highContrast
+        val resolvedTint = if (glassTint) tintColor.copy(alpha = minOf(tintColor.alpha, 0.90f)) else tintColor
         return SakinahCardVisuals(
-            fillColor = tintColor,
+            fillColor = resolvedTint,
             borderColor = border,
             shadowElevation = if (tokens.cardStyle == CardStyleMode.GLASSMORPHISM) 0.dp else 4.dp,
             borderWidth = if (tokens.highContrast) 1.5.dp else 1.dp
