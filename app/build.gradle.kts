@@ -3,7 +3,7 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStreamReader
-import java.net.URL
+import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.sql.DriverManager
@@ -109,7 +109,7 @@ val arabCountries = listOf(
   "MA", "OM", "PS", "QA", "SA", "SO", "SD", "SY", "TN", "AE", "YE"
 )
 
-android.sourceSets.getByName("main").assets.directories.add(geoNamesGeneratedAssetsDir)
+android.sourceSets.getByName("main").assets.directories.add(geoNamesGeneratedAssetsDir.asFile.absolutePath)
 
 abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
   @get:Input abstract val geoNamesCountryCodes: ListProperty<String>
@@ -189,7 +189,7 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
       if (!refreshRequested && target.isFile && target.length() >= minBytes) return
       val partial = File(target.parentFile, target.name + ".part")
       if (partial.exists()) partial.delete()
-      val connection = java.net.URI(url).toURL().openConnection().apply {
+      val connection = URI(url).toURL().openConnection().apply {
         connectTimeout = 30_000
         readTimeout = 300_000
         setRequestProperty("User-Agent", "MAWAQEET-Android-Build/1.0")
