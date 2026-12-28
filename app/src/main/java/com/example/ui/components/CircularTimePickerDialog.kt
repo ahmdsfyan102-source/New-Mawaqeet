@@ -152,7 +152,7 @@ fun CircularTimePickerDialog(
                 } else {
                     if (isPm) (if (h == 12) 12 else h!! + 12) else (if (h == 12) 0 else h!!)
                 }
-                minute = m!!
+                minute = m
                 true
             }
         }
