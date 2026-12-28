@@ -49,10 +49,12 @@ android {
       keyPassword = System.getenv("KEY_PASSWORD")
     }
     create("debugConfig") {
+      // A single long-lived keystore is supplied by GitHub Actions Secrets.
+      // Never generate a new key per run or commit the keystore to the repository.
       storeFile = file("${rootDir}/debug.keystore")
-      storePassword = "android"
+      storePassword = System.getenv("MAWAQEET_DEBUG_KEYSTORE_PASSWORD")
       keyAlias = "androiddebugkey"
-      keyPassword = "android"
+      keyPassword = System.getenv("MAWAQEET_DEBUG_KEYSTORE_PASSWORD")
     }
   }
 
