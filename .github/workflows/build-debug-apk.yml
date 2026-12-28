@@ -20,7 +20,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 21 for Robolectric Android 16 tests
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
@@ -68,7 +68,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          max_attempts=4
+          max_attempts=5
           for attempt in $(seq 1 "$max_attempts"); do
             log_file="$(mktemp)"
             echo "Gradle build attempt $attempt/$max_attempts"
@@ -83,7 +83,7 @@ jobs:
             fi
 
             if grep -Eqi 'status code 429|HTTP 429|Too Many Requests' "$log_file" && [ "$attempt" -lt "$max_attempts" ]; then
-              delay=$((attempt * 30))
+              delay=$((attempt * 120))
               echo "::warning::Maven Central rate-limited this build (HTTP 429). Retrying after ${delay}s; tests remain enabled."
               rm -f "$log_file"
               sleep "$delay"
