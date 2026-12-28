@@ -1,6 +1,12 @@
 name: Build MAWAQEET Debug APK
 
 on:
+  push:
+    branches:
+      - "build/debug-apk-*"
+      - "fix/geonames-*"
+      - "fix/location-*"
+      - "fix/unified-location-*"
   workflow_dispatch:
 
 permissions:
