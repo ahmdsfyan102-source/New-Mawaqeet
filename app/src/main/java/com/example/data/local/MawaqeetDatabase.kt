@@ -73,7 +73,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MedicationReminderEntity::class,
         TripPrepTaskEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class MawaqeetDatabase : RoomDatabase() {
@@ -972,6 +972,23 @@ abstract class MawaqeetDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v9 -> v10: make Mohammed Al-Qassas the default for untouched adhan selections.
+         * Explicit user-selected sounds and custom URIs are preserved.
+         */
+        val MIGRATION_9_10: Migration = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "UPDATE prayer_configs SET adhanSoundKey = 'ADHAN_MOHAMMED_ALQASSAS' " +
+                        "WHERE adhanSoundKey = 'DEFAULT_ADHAN' AND (adhanSoundUri IS NULL OR TRIM(adhanSoundUri) = '')"
+                )
+                db.execSQL(
+                    "UPDATE prayer_notifications SET soundKey = 'ADHAN_MOHAMMED_ALQASSAS' " +
+                        "WHERE soundKey = 'DEFAULT_ADHAN' AND (soundUri IS NULL OR TRIM(soundUri) = '')"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: MawaqeetDatabase? = null
 
@@ -990,7 +1007,8 @@ abstract class MawaqeetDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
-                        MIGRATION_8_9
+                        MIGRATION_8_9,
+                        MIGRATION_9_10
                     )
                     .build()
                     .also { INSTANCE = it }
