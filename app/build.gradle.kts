@@ -109,7 +109,7 @@ val arabCountries = listOf(
   "MA", "OM", "PS", "QA", "SA", "SO", "SD", "SY", "TN", "AE", "YE"
 )
 
-android.sourceSets.getByName("main").assets.srcDir(geoNamesGeneratedAssetsDir)
+android.sourceSets.getByName("main").assets.directories.add(geoNamesGeneratedAssetsDir)
 
 abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
   @get:Input abstract val geoNamesCountryCodes: ListProperty<String>
@@ -189,7 +189,7 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
       if (!refreshRequested && target.isFile && target.length() >= minBytes) return
       val partial = File(target.parentFile, target.name + ".part")
       if (partial.exists()) partial.delete()
-      val connection = URL(url).openConnection().apply {
+      val connection = java.net.URI(url).toURL().openConnection().apply {
         connectTimeout = 30_000
         readTimeout = 300_000
         setRequestProperty("User-Agent", "MAWAQEET-Android-Build/1.0")
@@ -317,7 +317,7 @@ abstract class PrepareGeoNamesDatasetTask : DefaultTask() {
 
                     val iso = fields[8].ifBlank { code }
                     if (iso != code) continue
-                    val countryNameAr = Locale("", iso).getDisplayCountry(Locale.forLanguageTag("ar"))
+                    val countryNameAr = Locale.Builder().setRegion(iso).build().getDisplayCountry(Locale.forLanguageTag("ar"))
                     val admin1Code = fields[10]
                     val admin2Code = fields[11]
                     val admin1Name = if (admin1Code.isBlank()) "" else admin1Names["$iso.$admin1Code"] ?: admin1Code
