@@ -59,6 +59,7 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
                 PrayerConfigEntity(
                     prayerKey = key,
                     adhanEnabled = key != "SUNRISE",
+                    adhanSoundKey = "ADHAN_MOHAMMED_ALQASSAS",
                     autoVibrate = key != "SUNRISE"
                 )
             }
