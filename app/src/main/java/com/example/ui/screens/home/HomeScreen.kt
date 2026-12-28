@@ -79,7 +79,7 @@ object HomeAndNavRegistry {
 
     val allNavCandidates: List<FloatingNavItem> = listOf(
         FloatingNavItem("home", "الرئيسية", Icons.Rounded.Home, Icons.Outlined.Home),
-        FloatingNavItem("obligatory_prayers", "الصلوات", Icons.Rounded.Mosque, Icons.Outlined.Mosque),
+        FloatingNavItem("prayer_hub", "الصلاة", Icons.Rounded.Mosque, Icons.Outlined.Mosque),
         FloatingNavItem("adhkar_hub", "الأذكار", Icons.Rounded.AutoStories, Icons.Outlined.AutoStories),
         FloatingNavItem("appointments_hub", "المواعيد", Icons.Rounded.EventNote, Icons.Outlined.EventNote),
         FloatingNavItem("tasks", "المهام", Icons.Rounded.TaskAlt, Icons.Outlined.TaskAlt),
@@ -99,7 +99,14 @@ object HomeAndNavRegistry {
 
     fun resolveBottomNav(csv: String): List<FloatingNavItem> {
         val byRoute = allNavCandidates.associateBy { it.route }
-        val parsed = csv.split(',').mapNotNull { byRoute[it.trim()] }.distinctBy { it.route }.toMutableList()
+        val parsed = csv.split(',')
+            .map { raw ->
+                val trimmed = raw.trim()
+                if (trimmed == "obligatory_prayers") "prayer_hub" else trimmed
+            }
+            .mapNotNull { byRoute[it] }
+            .distinctBy { it.route }
+            .toMutableList()
         val homeItem = byRoute["home"]!!
         if (parsed.none { it.route == "home" }) parsed.add(0, homeItem)
         val clamped = parsed.take(6)

@@ -104,12 +104,13 @@ class AlertActivity : ComponentActivity() {
         }
 
         previewPlayer = AudioPreviewPlayer(this).also {
+            val usageCategory = AudioUsageCategory.forSection(section)
             it.playPreview(
                 soundKey = soundKey,
                 volume = volume,
                 customUri = soundUri,
                 isAdhan = section == "PRAYER" && soundKey in BuiltInSounds.adhanSounds.map { s -> s.key },
-                usageAlarm = true
+                usageCategory = usageCategory
             )
         }
         if (autoVibrate) HapticsHelper.gentlePulse(this, true)

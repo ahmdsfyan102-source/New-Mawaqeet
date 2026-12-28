@@ -34,6 +34,7 @@ import com.example.data.local.*
 import com.example.domain.format.FormatUtils
 import com.example.platform.SakinahPermissionHelper
 import com.example.ui.components.MawaqeetCard
+import com.example.ui.components.mawaqeetBottomClearance
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.MawaqeetSearchField
 import com.example.ui.theme.*
@@ -251,7 +252,7 @@ fun SakinahScreen(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(top = 6.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(top = 6.dp, bottom = mawaqeetBottomClearance(extra = 12.dp)),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.itemGap)
     ) {
         // Honest Android platform status note

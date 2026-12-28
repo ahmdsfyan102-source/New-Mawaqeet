@@ -189,15 +189,26 @@ object RecurrenceEngine {
         val interval = rule.interval.coerceAtLeast(1).toLong()
         val unit = resolveEffectiveUnit(rule)
         val policy = MissingDayPolicy.fromId(rule.missingDayPolicy)
-        val limit = (maxOccurrences ?: 2000).coerceAtLeast(1)
+        val hasLimit = maxOccurrences != null
+        val limit = maxOccurrences?.coerceAtLeast(1)?.toLong() ?: Long.MAX_VALUE
         val results = LinkedHashSet<LocalDate>()
-        var emittedCount = 0
+        var emittedCount = 0L
 
         if (type == RecurrenceType.ORDINAL_WEEKDAY) {
             val targetDow = parseWeekdays(rule.weekdaysCsv).firstOrNull() ?: startBound.dayOfWeek
-            var ym = YearMonth.from(startBound)
-            var guard = 0
-            while (guard < 2400 && emittedCount < limit) {
+            val startYm = YearMonth.from(startBound)
+            val rangeStartYm = YearMonth.from(rangeStart)
+            var step = 0L
+            if (rangeStartYm.isAfter(startYm)) {
+                val monthsBetween = ChronoUnit.MONTHS.between(startYm, rangeStartYm)
+                step = (monthsBetween / interval).coerceAtLeast(0L)
+                if (hasLimit) {
+                    emittedCount = step
+                }
+            }
+            while (emittedCount < limit) {
+                val ym = runCatching { startYm.plusMonths(Math.multiplyExact(step, interval)) }.getOrNull() ?: break
+                if (ym.year > 999_999) break
                 val firstDay = ym.atDay(1)
                 if (firstDay.isAfter(effectiveEnd)) break
                 val matching = (1..ym.lengthOfMonth())
@@ -206,11 +217,10 @@ object RecurrenceEngine {
                 val picked = if (rule.ordinal == -1) matching.lastOrNull()
                 else matching.getOrNull((rule.ordinal - 1).coerceAtLeast(0))
                 if (picked != null && !picked.isBefore(startBound) && !picked.isAfter(effectiveEnd)) {
-                    emittedCount++
+                    if (hasLimit) emittedCount++
                     if (!picked.isBefore(rangeStart)) results.add(picked)
                 }
-                ym = ym.plusMonths(interval)
-                guard++
+                step++
             }
             return results.toList().sorted()
         }
@@ -220,18 +230,18 @@ object RecurrenceEngine {
                 var date = startBound
                 if (date.isBefore(rangeStart)) {
                     val daysBetween = ChronoUnit.DAYS.between(date, rangeStart)
-                    val skips = (daysBetween / interval).coerceAtLeast(0)
-                    date = date.plusDays(skips * interval)
-                    emittedCount += skips.toInt()
+                    val skips = (daysBetween / interval).coerceAtLeast(0L)
+                    date = runCatching { date.plusDays(Math.multiplyExact(skips, interval)) }.getOrNull() ?: return emptyList()
+                    if (hasLimit) emittedCount += skips
                     if (date.isBefore(rangeStart)) {
-                        date = date.plusDays(interval)
-                        emittedCount++
+                        date = runCatching { date.plusDays(interval) }.getOrNull() ?: return emptyList()
+                        if (hasLimit) emittedCount++
                     }
                 }
                 while (!date.isAfter(effectiveEnd) && emittedCount < limit) {
                     if (!date.isBefore(rangeStart)) results.add(date)
-                    emittedCount++
-                    date = date.plusDays(interval)
+                    if (hasLimit) emittedCount++
+                    date = runCatching { date.plusDays(interval) }.getOrNull() ?: break
                 }
             }
 
@@ -243,43 +253,55 @@ object RecurrenceEngine {
                 var weekIndex = 0L
                 if (baseWeekMonday.plusDays(6).isBefore(rangeStart)) {
                     val weeksBetween = ChronoUnit.WEEKS.between(baseWeekMonday, rangeStart)
-                    weekIndex = ((weeksBetween / interval) - 1).coerceAtLeast(0)
-                    // Only count exact limit if maxOccurrences explicitly specified
-                    if (maxOccurrences != null) {
-                        var approx = 0L
-                        for (w in 0L until weekIndex) {
-                            val mon = baseWeekMonday.plusWeeks(w * interval)
-                            for (dow in selectedDays) {
-                                val cand = mon.plusDays((dow.value - 1).toLong())
-                                if (!cand.isBefore(startBound)) approx++
-                            }
+                    weekIndex = ((weeksBetween / interval) - 1L).coerceAtLeast(0L)
+                    if (hasLimit && weekIndex > 0L) {
+                        // Exact O(1) count for all full weeks skipped:
+                        // First week (w=0) may have fewer days if startBound is mid-week
+                        var skippedCount = 0L
+                        val firstWeekEnd = baseWeekMonday.plusDays(6)
+                        for (dow in selectedDays) {
+                            val cand = baseWeekMonday.plusDays((dow.value - 1).toLong())
+                            if (!cand.isBefore(startBound) && !cand.isAfter(firstWeekEnd)) skippedCount++
                         }
-                        emittedCount = approx.toInt()
+                        if (weekIndex > 1L) {
+                            skippedCount += (weekIndex - 1L) * selectedDays.size.toLong()
+                        }
+                        emittedCount = skippedCount
                     }
                 }
-                var guard = 0
-                while (guard < 2500 && emittedCount < limit) {
-                    val weekMonday = baseWeekMonday.plusWeeks(weekIndex * interval)
+                while (emittedCount < limit) {
+                    val weekMonday = runCatching {
+                        baseWeekMonday.plusWeeks(Math.multiplyExact(weekIndex, interval))
+                    }.getOrNull() ?: break
                     if (weekMonday.isAfter(effectiveEnd)) break
                     for (dow in selectedDays) {
-                        val cand = weekMonday.plusDays((dow.value - 1).toLong())
+                        val cand = runCatching { weekMonday.plusDays((dow.value - 1).toLong()) }.getOrNull() ?: break
                         if (cand.isBefore(startBound)) continue
                         if (cand.isAfter(effectiveEnd)) break
-                        emittedCount++
+                        if (hasLimit) emittedCount++
                         if (!cand.isBefore(rangeStart)) results.add(cand)
-                        if (emittedCount >= limit) break
+                        if (hasLimit && emittedCount >= limit) break
                     }
                     weekIndex++
-                    guard++
                 }
             }
 
             RecurrenceUnit.MONTH -> {
                 val targetDom = startBound.dayOfMonth
+                val startYm = YearMonth.from(startBound)
+                val rangeStartYm = YearMonth.from(rangeStart)
                 var step = 0L
-                var guard = 0
-                while (guard < 1200 && emittedCount < limit) {
-                    val ym = YearMonth.from(startBound.withDayOfMonth(1)).plusMonths(step * interval)
+                if (rangeStartYm.isAfter(startYm)) {
+                    val monthsBetween = ChronoUnit.MONTHS.between(startYm, rangeStartYm)
+                    step = ((monthsBetween / interval) - 1L).coerceAtLeast(0L)
+                    if (hasLimit) {
+                        // FIRST_NEXT_MONTH can shift a month's occurrence into the next month, so step back 1
+                        emittedCount = step
+                    }
+                }
+                while (emittedCount < limit) {
+                    val ym = runCatching { startYm.plusMonths(Math.multiplyExact(step, interval)) }.getOrNull() ?: break
+                    if (ym.year > 999_999) break
                     val firstOfYm = ym.atDay(1)
                     if (firstOfYm.isAfter(effectiveEnd)) break
                     val cand = if (targetDom <= ym.lengthOfMonth()) {
@@ -291,22 +313,29 @@ object RecurrenceEngine {
                         }
                     }
                     if (!cand.isBefore(startBound) && !cand.isAfter(effectiveEnd)) {
-                        emittedCount++
+                        if (hasLimit) emittedCount++
                         if (!cand.isBefore(rangeStart)) results.add(cand)
                     }
                     step++
-                    guard++
                 }
             }
 
             RecurrenceUnit.YEAR -> {
                 val targetMonth = startBound.monthValue
                 val targetDom = startBound.dayOfMonth
+                val startYear = startBound.year.toLong()
                 var step = 0L
-                var guard = 0
-                while (guard < 250 && emittedCount < limit) {
-                    val year = startBound.year + (step * interval).toInt()
-                    val ym = YearMonth.of(year, targetMonth)
+                if (rangeStart.year > startBound.year) {
+                    val yearsBetween = (rangeStart.year.toLong() - startYear).coerceAtLeast(0L)
+                    step = ((yearsBetween / interval) - 1L).coerceAtLeast(0L)
+                    if (hasLimit) {
+                        emittedCount = step
+                    }
+                }
+                while (emittedCount < limit) {
+                    val yearLong = runCatching { Math.addExact(startYear, Math.multiplyExact(step, interval)) }.getOrNull() ?: break
+                    if (yearLong > 999_999L) break
+                    val ym = runCatching { YearMonth.of(yearLong.toInt(), targetMonth) }.getOrNull() ?: break
                     val cand = if (targetDom <= ym.lengthOfMonth()) {
                         ym.atDay(targetDom)
                     } else {
@@ -317,15 +346,80 @@ object RecurrenceEngine {
                     }
                     if (cand.isAfter(effectiveEnd)) break
                     if (!cand.isBefore(startBound)) {
-                        emittedCount++
+                        if (hasLimit) emittedCount++
                         if (!cand.isBefore(rangeStart)) results.add(cand)
                     }
                     step++
-                    guard++
                 }
             }
         }
         return results.toList().sorted()
+    }
+
+    /**
+     * Computes the next valid trigger epoch millis strictly after [nowMillis] for any alert/event
+     * using calendar-date math in [timeZoneId] (DST-safe!) without any arbitrary 10-year cap.
+     * Respects [skipDateIsos] (tombstones and exception overrides) so deleted/overridden dates
+     * never produce phantom notifications.
+     */
+    fun computeNextOccurrenceDateAndTrigger(
+        rule: RecurrenceRule,
+        baseDate: LocalDate,
+        baseTime: LocalTime,
+        reminderOffsetMinutes: Int,
+        nowMillis: Long,
+        timeZoneId: String,
+        skipDateIsos: Set<String> = emptySet(),
+        maxOccurrences: Int? = null
+    ): Pair<LocalDate, Long>? {
+        val zone = runCatching { ZoneId.of(timeZoneId) }.getOrDefault(ZoneId.systemDefault())
+        val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+        val endBound = rule.endDateIso?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        val offsetMs = reminderOffsetMinutes.coerceAtLeast(0).toLong() * 60_000L
+        val interval = rule.interval.coerceAtLeast(1).toLong()
+        val unit = resolveEffectiveUnit(rule)
+
+        // Start searching slightly before today so large reminder offsets or timezone shifts aren't missed
+        val offsetDays = (reminderOffsetMinutes.coerceAtLeast(0) / 1440L) + 2L
+        var windowStart = if (baseDate.isAfter(today.minusDays(offsetDays))) baseDate else today.minusDays(offsetDays)
+
+        // Dynamically size the window based on interval so even "every 25 years" or "every 500 days" resolves immediately
+        val initialWindowDays = when (unit) {
+            RecurrenceUnit.DAY -> maxOf(366L, interval * 4L + 30L)
+            RecurrenceUnit.WEEK -> maxOf(366L, interval * 28L + 30L)
+            RecurrenceUnit.MONTH -> maxOf(732L, interval * 124L + 60L)
+            RecurrenceUnit.YEAR -> maxOf(1464L, interval * 732L + 60L)
+        }.coerceAtMost(365_000L) // clamp single scan window (~1000 years) to stay fast & bounded in memory
+
+        var windowDays = initialWindowDays
+        var iterations = 0
+        while (iterations < 16) {
+            if (endBound != null && windowStart.isAfter(endBound)) return null
+            val rawEnd = runCatching { windowStart.plusDays(windowDays) }.getOrNull() ?: return null
+            val windowEnd = if (endBound != null && endBound.isBefore(rawEnd)) endBound else rawEnd
+
+            val dates = generateDatesInRange(
+                rule = rule,
+                anchorDate = baseDate,
+                rangeStart = windowStart,
+                rangeEnd = windowEnd,
+                maxOccurrences = maxOccurrences
+            )
+            for (d in dates) {
+                if (d.toString() in skipDateIsos) continue
+                val eventMs = ZonedDateTime.of(d, baseTime, zone).toInstant().toEpochMilli()
+                val triggerMs = eventMs - offsetMs
+                if (triggerMs > nowMillis) return d to triggerMs
+            }
+
+            if (endBound != null && !windowEnd.isBefore(endBound)) return null
+            // Advance past scanned window (even if all dates inside were tombstoned/skipped)
+            windowStart = runCatching { windowEnd.plusDays(1) }.getOrNull() ?: return null
+            if (windowStart.year > 999_999) return null
+            windowDays = (windowDays * 2L).coerceAtMost(365_000L)
+            iterations++
+        }
+        return null
     }
 
     /**
@@ -339,26 +433,14 @@ object RecurrenceEngine {
         reminderOffsetMinutes: Int,
         nowMillis: Long,
         timeZoneId: String
-    ): Long? {
-        val zone = runCatching { ZoneId.of(timeZoneId) }.getOrDefault(ZoneId.systemDefault())
-        val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
-        val searchStart = if (baseDate.isAfter(today.minusDays(2))) baseDate else today.minusDays(2)
-        val searchEnd = searchStart.plusYears(10)
-        val offsetMs = reminderOffsetMinutes.coerceAtLeast(0).toLong() * 60_000L
-
-        val dates = generateDatesInRange(
-            rule = rule,
-            anchorDate = baseDate,
-            rangeStart = searchStart,
-            rangeEnd = searchEnd
-        )
-        for (d in dates) {
-            val eventMs = ZonedDateTime.of(d, baseTime, zone).toInstant().toEpochMilli()
-            val triggerMs = eventMs - offsetMs
-            if (triggerMs > nowMillis) return triggerMs
-        }
-        return null
-    }
+    ): Long? = computeNextOccurrenceDateAndTrigger(
+        rule = rule,
+        baseDate = baseDate,
+        baseTime = baseTime,
+        reminderOffsetMinutes = reminderOffsetMinutes,
+        nowMillis = nowMillis,
+        timeZoneId = timeZoneId
+    )?.second
 
     /**
      * Expands calendar events and Block Time entries into visible occurrences within

@@ -31,6 +31,7 @@ import com.example.platform.LocalBackupManager
 import com.example.platform.LocalCrypto
 import com.example.platform.PatternLockGrid
 import com.example.ui.components.MawaqeetCard
+import com.example.ui.components.mawaqeetBottomClearance
 import com.example.ui.theme.LocalMawaqeetTokens
 import kotlinx.coroutines.launch
 import java.io.File
@@ -45,7 +46,7 @@ internal fun PermissionsSubPage(onBack: () -> Unit) {
     } else true
     val overlayGranted = Settings.canDrawOverlays(context)
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { SubPageHeader("الأذونات", onBack) }
         item {
             Text("حالة الأذونات الحالية فقط دون سجل تاريخي، وتعمل بشكل مشترك مع إعدادات سكينة.", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
@@ -94,7 +95,7 @@ internal fun PrivacyLockSubPage(
 
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = 104.dp),
+        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item { SubPageHeader("قفل التطبيق والخصوصية", onBack) }
@@ -350,7 +351,7 @@ internal fun BackupSubPage(
         )
     }
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { SubPageHeader("النسخ الاحتياطي والاستعادة (محلي SAF)", onBack) }
         if (statusMsg != null) {
             item { MawaqeetCard(tintColor = tokens.goldContainer) { Text(statusMsg!!, style = MaterialTheme.typography.bodySmall) } }
@@ -479,7 +480,7 @@ fun TrashHubScreen(
     val trashedNotes = remember(notes) { notes.filter { it.trashDeletedAtMillis != null } }
     val trashedTasks = remember(tasks) { tasks.filter { it.trashDeletedAtMillis != null } }
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(top = 6.dp, bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(top = 6.dp, bottom = mawaqeetBottomClearance(extra = 12.dp)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { SubPageHeader("سلة المهملات والبيانات المحذوفة", onBack) }
         item {
             MawaqeetCard {
@@ -540,7 +541,7 @@ internal fun ResetSubPage(
         )
     }
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { SubPageHeader("إعادة الضبط (3 مستويات آمنة)", onBack) }
         item {
             MawaqeetCard {
@@ -573,7 +574,7 @@ internal fun AboutSubPage(settings: AppSettingsEntity, onBack: () -> Unit) {
     val dbFile = remember { context.getDatabasePath(MawaqeetDatabase.DB_NAME) }
     val dbSizeMb = remember(dbFile) { if (dbFile.exists()) dbFile.length() / (1024f * 1024f) else 0f }
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { SubPageHeader("حول مواقيت", onBack) }
         item {
             MawaqeetCard {

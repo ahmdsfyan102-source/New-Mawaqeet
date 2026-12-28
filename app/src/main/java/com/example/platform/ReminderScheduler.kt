@@ -8,12 +8,15 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.os.Build
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.PrayerConfigEntity
+import com.example.data.local.PrayerNotificationEntity
 import com.example.domain.prayer.PrayerCalculator
+import kotlin.math.abs
 
 data class AlarmPermissionStatus(
     val notificationsGranted: Boolean,
@@ -33,10 +36,44 @@ object NotificationChannels {
     const val TRAVEL = "ch_travel"
     const val TASKS = "ch_tasks"
     const val SAKINAH = "ch_sakinah"
+    const val NOTES = "ch_notes"
+
+    fun baseChannelForSection(section: String): String = when (section) {
+        "PRAYER" -> PRAYER
+        "MEDICATION" -> MEDICATION
+        "OCCASION" -> OCCASIONS
+        "FINANCIAL" -> FINANCIAL
+        "STUDY" -> STUDY
+        "TRAVEL" -> TRAVEL
+        "TASK" -> TASKS
+        "SAKINAH" -> SAKINAH
+        "NOTE" -> NOTES
+        else -> APPOINTMENTS
+    }
+
+    fun buildDynamicChannelId(
+        section: String,
+        soundKey: String,
+        soundUri: String?,
+        silentForActivity: Boolean
+    ): String {
+        val base = baseChannelForSection(section)
+        val normalizedKey = soundKey.trim().uppercase().ifBlank { "DEFAULT" }
+        if (silentForActivity || normalizedKey == BuiltInSounds.KEY_SILENT) {
+            return "${base}_silent"
+        }
+        val identity = if (!soundUri.isNullOrBlank()) "$normalizedKey|${soundUri.trim()}" else normalizedKey
+        val hash = abs(identity.hashCode()).toString(36)
+        val safeKey = normalizedKey.replace(Regex("[^A-Z0-9_]"), "_").take(20)
+        return "${base}_${safeKey}_$hash"
+    }
 }
 
 class ReminderScheduler(private val context: Context) {
     private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    private val registryPrefs by lazy {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
 
     fun checkPermissions(): AlarmPermissionStatus {
         val notifOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -61,13 +98,113 @@ class ReminderScheduler(private val context: Context) {
             NotificationChannel(NotificationChannels.STUDY, context.getString(R.string.notif_channel_study), NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel(NotificationChannels.TRAVEL, context.getString(R.string.notif_channel_travel), NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel(NotificationChannels.TASKS, context.getString(R.string.notif_channel_tasks), NotificationManager.IMPORTANCE_DEFAULT),
-            NotificationChannel(NotificationChannels.SAKINAH, context.getString(R.string.notif_channel_sakinah), NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel(NotificationChannels.SAKINAH, context.getString(R.string.notif_channel_sakinah), NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(NotificationChannels.NOTES, "تذكيرات الملاحظات", NotificationManager.IMPORTANCE_HIGH)
         )
         channels.forEach { nm.createNotificationChannel(it) }
     }
 
-    fun schedulePrayerReminders(settings: AppSettingsEntity, configs: List<PrayerConfigEntity>) {
-        if (!settings.locationSelected) return
+    /**
+     * Ensures a NotificationChannel configured specifically for the alert's selected sound
+     * exists and returns its ID. When [silentForActivity] is true (e.g. AlertActivity will
+     * directly play the audio), a silent channel is returned to prevent double playback.
+     */
+    fun ensureSoundChannel(
+        section: String,
+        soundKey: String,
+        soundUri: String?,
+        silentForActivity: Boolean = false
+    ): String {
+        val channelId = NotificationChannels.buildDynamicChannelId(section, soundKey, soundUri, silentForActivity)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return channelId
+
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (nm.getNotificationChannel(channelId) != null) return channelId
+
+        val isAdhan = section == "PRAYER"
+        val usageCategory = AudioUsageCategory.forSection(section)
+        val baseName = when (section) {
+            "PRAYER" -> context.getString(R.string.notif_channel_prayer)
+            "MEDICATION" -> context.getString(R.string.notif_channel_medication)
+            "OCCASION" -> context.getString(R.string.notif_channel_occasions)
+            "FINANCIAL" -> context.getString(R.string.notif_channel_financial)
+            "STUDY" -> context.getString(R.string.notif_channel_study)
+            "TRAVEL" -> context.getString(R.string.notif_channel_travel)
+            "TASK" -> context.getString(R.string.notif_channel_tasks)
+            "SAKINAH" -> context.getString(R.string.notif_channel_sakinah)
+            "NOTE" -> "تذكيرات الملاحظات"
+            else -> context.getString(R.string.notif_channel_appointments)
+        }
+        val importance = when (section) {
+            "ADHKAR" -> NotificationManager.IMPORTANCE_LOW
+            else -> NotificationManager.IMPORTANCE_HIGH
+        }
+
+        val soundLabel = when {
+            silentForActivity -> "تنبيه مرئي"
+            soundKey == BuiltInSounds.KEY_SILENT -> "صامت"
+            else -> BuiltInSounds.displayLabel(soundKey, isAdhan = isAdhan)
+        }
+
+        val channel = NotificationChannel(channelId, "$baseName — $soundLabel", importance)
+        if (silentForActivity || soundKey == BuiltInSounds.KEY_SILENT) {
+            channel.setSound(null, null)
+        } else {
+            val (resolvedUri, _) = BuiltInSounds.resolveAudioUri(
+                context = context,
+                soundKey = soundKey,
+                customUri = soundUri,
+                isAdhan = isAdhan
+            )
+            val attrs = AudioAttributes.Builder()
+                .setUsage(usageCategory.audioAttributesUsage)
+                .setContentType(if (isAdhan) AudioAttributes.CONTENT_TYPE_MUSIC else AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            channel.setSound(resolvedUri, attrs)
+        }
+        nm.createNotificationChannel(channel)
+        return channelId
+    }
+
+    fun getRegisteredRequestCodes(): Set<Int> =
+        registryPrefs.getStringSet(KEY_ACTIVE_CODES, emptySet()).orEmpty()
+            .mapNotNull { it.toIntOrNull() }
+            .toSet()
+
+    private fun registerRequestCode(requestCode: Int) {
+        val current = registryPrefs.getStringSet(KEY_ACTIVE_CODES, emptySet()).orEmpty().toMutableSet()
+        if (current.add(requestCode.toString())) {
+            registryPrefs.edit().putStringSet(KEY_ACTIVE_CODES, current).apply()
+        }
+    }
+
+    private fun unregisterRequestCode(requestCode: Int) {
+        val current = registryPrefs.getStringSet(KEY_ACTIVE_CODES, emptySet()).orEmpty().toMutableSet()
+        if (current.remove(requestCode.toString())) {
+            registryPrefs.edit().putStringSet(KEY_ACTIVE_CODES, current).apply()
+        }
+    }
+
+    /**
+     * Cancels any previously scheduled alarms and delivered notifications whose request codes
+     * are not present in [activeRequestCodes] (e.g. deleted events or truncated series).
+     */
+    fun pruneOrphanedAlarms(activeRequestCodes: Set<Int>) {
+        val registered = getRegisteredRequestCodes()
+        val orphaned = registered - activeRequestCodes
+        orphaned.forEach { code ->
+            cancelAlarmAndNotification(code)
+        }
+        registryPrefs.edit().putStringSet(KEY_ACTIVE_CODES, activeRequestCodes.map { it.toString() }.toSet()).apply()
+    }
+
+    fun schedulePrayerReminders(
+        settings: AppSettingsEntity,
+        configs: List<PrayerConfigEntity>,
+        prayerNotifications: List<PrayerNotificationEntity> = emptyList()
+    ): Set<Int> {
+        if (!settings.locationSelected) return emptySet()
+        val activeCodes = mutableSetOf<Int>()
         val now = System.currentTimeMillis()
         val schedule = PrayerCalculator.calculateDay(
             nowMillis = now,
@@ -80,6 +217,7 @@ class ReminderScheduler(private val context: Context) {
             configs = configs
         )
         val configMap = configs.associateBy { it.prayerKey }
+        val notifByPrayer = prayerNotifications.groupBy { it.prayerKey }
 
         schedule.prayers.forEachIndexed { idx, p ->
             val cfg = configMap[p.key.name] ?: return@forEachIndexed
@@ -88,62 +226,110 @@ class ReminderScheduler(private val context: Context) {
             cancelAlarm(baseReqCode + 1)
             cancelAlarm(baseReqCode + 2)
 
-            if (cfg.adhanEnabled && p.adjustedEpochMillis > now) {
-                setAlarm(
-                    requestCode = baseReqCode,
-                    triggerMillis = p.adjustedEpochMillis,
-                    section = "PRAYER",
-                    title = if (p.key.isSunrise) "وقت الشروق" else "حان وقت صلاة ${p.key.labelAr}",
-                    subtitle = "حسب إعدادات الحساب المحلية",
-                    alertMode = cfg.alertMode,
-                    shakeEnabled = cfg.shakeToDismiss,
-                    autoVibrate = cfg.autoVibrate,
-                    snoozeAllowed = settings.prayerSnoozeEnabled,
-                    soundKey = cfg.adhanSoundKey,
-                    soundUri = cfg.adhanSoundUri,
-                    volume = cfg.adhanVolume
-                )
-            }
-            if (cfg.preReminderEnabled) {
-                val preMillis = p.adjustedEpochMillis - cfg.preReminderMinutes * 60_000L
-                if (preMillis > now) {
-                    setAlarm(
-                        requestCode = baseReqCode + 1,
-                        triggerMillis = preMillis,
-                        section = "PRAYER",
-                        title = "اقترب وقت صلاة ${p.key.labelAr}",
-                        subtitle = "متبقٍ ${cfg.preReminderMinutes} دقيقة",
-                        alertMode = "POPUP",
-                        shakeEnabled = false,
-                        autoVibrate = cfg.autoVibrate,
-                        snoozeAllowed = settings.prayerSnoozeEnabled,
-                        soundKey = cfg.preReminderSoundKey,
-                        soundUri = cfg.preReminderSoundUri,
-                        volume = cfg.adhanVolume
-                    )
+            val customList = notifByPrayer[p.key.name].orEmpty()
+            if (customList.isNotEmpty()) {
+                customList.forEach { n ->
+                    val reqCode = 1500 + (n.id.toInt() and 0x7FFF)
+                    if (!n.isEnabled) {
+                        cancelAlarmAndNotification(reqCode)
+                        return@forEach
+                    }
+                    val offsetMs = n.offsetMinutes.coerceAtLeast(0) * 60_000L
+                    val triggerMillis = when (n.triggerType.uppercase()) {
+                        "BEFORE" -> p.adjustedEpochMillis - offsetMs
+                        "AFTER" -> p.adjustedEpochMillis + offsetMs
+                        else -> p.adjustedEpochMillis
+                    }
+                    if (triggerMillis > now) {
+                        val title = n.label.takeIf { it.isNotBlank() } ?: when (n.triggerType.uppercase()) {
+                            "BEFORE" -> "اقترب وقت صلاة ${p.key.labelAr}"
+                            "AFTER" -> "تذكير بعد أذان ${p.key.labelAr}"
+                            else -> if (p.key.isSunrise) "وقت الشروق" else "حان وقت صلاة ${p.key.labelAr}"
+                        }
+                        val subtitle = when (n.triggerType.uppercase()) {
+                            "BEFORE" -> "متبقٍ ${n.offsetMinutes} دقيقة"
+                            "AFTER" -> "مضى ${n.offsetMinutes} دقيقة على الأذان"
+                            else -> "حسب إعدادات الحساب المحلية"
+                        }
+                        setAlarm(
+                            requestCode = reqCode,
+                            triggerMillis = triggerMillis,
+                            section = "PRAYER",
+                            title = title,
+                            subtitle = subtitle,
+                            alertMode = n.alertMode,
+                            shakeEnabled = cfg.shakeToDismiss,
+                            autoVibrate = cfg.autoVibrate,
+                            snoozeAllowed = settings.prayerSnoozeEnabled,
+                            soundKey = n.soundKey,
+                            soundUri = n.soundUri,
+                            volume = n.volume,
+                            entityId = n.id
+                        )
+                        activeCodes += reqCode
+                    }
                 }
-            }
-            if (cfg.postReminderEnabled) {
-                // Calculated from prayer adhan time, NOT end of audio playback
-                val postMillis = p.adjustedEpochMillis + cfg.postReminderMinutes * 60_000L
-                if (postMillis > now) {
+            } else {
+                if (cfg.adhanEnabled && p.adjustedEpochMillis > now) {
                     setAlarm(
-                        requestCode = baseReqCode + 2,
-                        triggerMillis = postMillis,
+                        requestCode = baseReqCode,
+                        triggerMillis = p.adjustedEpochMillis,
                         section = "PRAYER",
-                        title = "تذكير بعد أذان ${p.key.labelAr}",
-                        subtitle = "مضى ${cfg.postReminderMinutes} دقيقة على الأذان",
-                        alertMode = "POPUP",
-                        shakeEnabled = false,
+                        title = if (p.key.isSunrise) "وقت الشروق" else "حان وقت صلاة ${p.key.labelAr}",
+                        subtitle = "حسب إعدادات الحساب المحلية",
+                        alertMode = cfg.alertMode,
+                        shakeEnabled = cfg.shakeToDismiss,
                         autoVibrate = cfg.autoVibrate,
                         snoozeAllowed = settings.prayerSnoozeEnabled,
-                        soundKey = cfg.postReminderSoundKey,
-                        soundUri = cfg.postReminderSoundUri,
+                        soundKey = cfg.adhanSoundKey,
+                        soundUri = cfg.adhanSoundUri,
                         volume = cfg.adhanVolume
                     )
+                    activeCodes += baseReqCode
+                }
+                if (cfg.preReminderEnabled) {
+                    val preMillis = p.adjustedEpochMillis - cfg.preReminderMinutes * 60_000L
+                    if (preMillis > now) {
+                        setAlarm(
+                            requestCode = baseReqCode + 1,
+                            triggerMillis = preMillis,
+                            section = "PRAYER",
+                            title = "اقترب وقت صلاة ${p.key.labelAr}",
+                            subtitle = "متبقٍ ${cfg.preReminderMinutes} دقيقة",
+                            alertMode = "POPUP",
+                            shakeEnabled = false,
+                            autoVibrate = cfg.autoVibrate,
+                            snoozeAllowed = settings.prayerSnoozeEnabled,
+                            soundKey = cfg.preReminderSoundKey,
+                            soundUri = cfg.preReminderSoundUri,
+                            volume = cfg.adhanVolume
+                        )
+                        activeCodes += (baseReqCode + 1)
+                    }
+                }
+                if (cfg.postReminderEnabled) {
+                    val postMillis = p.adjustedEpochMillis + cfg.postReminderMinutes * 60_000L
+                    if (postMillis > now) {
+                        setAlarm(
+                            requestCode = baseReqCode + 2,
+                            triggerMillis = postMillis,
+                            section = "PRAYER",
+                            title = "تذكير بعد أذان ${p.key.labelAr}",
+                            subtitle = "مضى ${cfg.postReminderMinutes} دقيقة على الأذان",
+                            alertMode = "POPUP",
+                            shakeEnabled = false,
+                            autoVibrate = cfg.autoVibrate,
+                            snoozeAllowed = settings.prayerSnoozeEnabled,
+                            soundKey = cfg.postReminderSoundKey,
+                            soundUri = cfg.postReminderSoundUri,
+                            volume = cfg.adhanVolume
+                        )
+                        activeCodes += (baseReqCode + 2)
+                    }
                 }
             }
         }
+        return activeCodes
     }
 
     fun scheduleSingleReminder(
@@ -159,9 +345,10 @@ class ReminderScheduler(private val context: Context) {
         soundKey: String = "SOFT_BELL",
         soundUri: String? = null,
         volume: Float = 0.85f,
-        entityId: Long = 0L
-    ) {
-        if (triggerMillis <= System.currentTimeMillis()) return
+        entityId: Long = 0L,
+        occurrenceDateIso: String? = null
+    ): Boolean {
+        if (triggerMillis <= System.currentTimeMillis()) return false
         setAlarm(
             requestCode = requestCode,
             triggerMillis = triggerMillis,
@@ -175,8 +362,17 @@ class ReminderScheduler(private val context: Context) {
             soundKey = soundKey,
             soundUri = soundUri,
             volume = volume,
-            entityId = entityId
+            entityId = entityId,
+            occurrenceDateIso = occurrenceDateIso
         )
+        return true
+    }
+
+    fun cancelNotification(requestCode: Int) {
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(requestCode)
+        }
     }
 
     fun cancelAlarm(requestCode: Int) {
@@ -191,6 +387,12 @@ class ReminderScheduler(private val context: Context) {
             alarmManager.cancel(pi)
             pi.cancel()
         }
+        unregisterRequestCode(requestCode)
+    }
+
+    fun cancelAlarmAndNotification(requestCode: Int) {
+        cancelAlarm(requestCode)
+        cancelNotification(requestCode)
     }
 
     private fun setAlarm(
@@ -206,7 +408,8 @@ class ReminderScheduler(private val context: Context) {
         soundKey: String,
         soundUri: String?,
         volume: Float,
-        entityId: Long = 0L
+        entityId: Long = 0L,
+        occurrenceDateIso: String? = null
     ) {
         val intent = Intent(context, ReminderReceiver::class.java).apply {
             putExtra("req_code", requestCode)
@@ -221,6 +424,7 @@ class ReminderScheduler(private val context: Context) {
             if (!soundUri.isNullOrBlank()) putExtra("sound_uri", soundUri)
             putExtra("volume", volume)
             putExtra("entity_id", entityId)
+            if (!occurrenceDateIso.isNullOrBlank()) putExtra("occurrence_date_iso", occurrenceDateIso)
         }
         val pi = PendingIntent.getBroadcast(
             context,
@@ -237,5 +441,11 @@ class ReminderScheduler(private val context: Context) {
         } else {
             alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
         }
+        registerRequestCode(requestCode)
+    }
+
+    companion object {
+        private const val PREFS_NAME = "mawaqeet_alarm_registry"
+        private const val KEY_ACTIVE_CODES = "active_request_codes"
     }
 }

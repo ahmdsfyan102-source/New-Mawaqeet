@@ -3,6 +3,8 @@ package com.example.ui.screens.calendar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,8 +21,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,8 +40,11 @@ import androidx.compose.ui.zIndex
 import com.example.data.local.CalendarEventEntity
 import com.example.domain.calendar.HijriCalendar
 import com.example.domain.calendar.TimeBlockLayoutEngine
+import com.example.domain.calendar.TimeBlockTimeMath
 import com.example.domain.format.FormatUtils
+import com.example.platform.HapticsHelper
 import com.example.ui.components.MawaqeetCard
+import com.example.ui.components.mawaqeetBottomClearance
 import com.example.ui.theme.ContrastUtils
 import com.example.ui.theme.LocalMawaqeetTokens
 import com.example.ui.theme.accentColorByKey
@@ -40,6 +53,90 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.util.TimeZone
+import kotlin.math.roundToInt
+
+/** Pure, unit-testable math for Time Block direct-manipulation gestures. */
+object BlockGestureMath {
+    const val SNAP_MINUTES = 15
+
+    fun snapMinutes(raw: Float, minVal: Int, maxVal: Int, step: Int = SNAP_MINUTES): Int {
+        val snapped = (raw / step).roundToInt() * step
+        return snapped.coerceIn(minVal, maxVal)
+    }
+
+    /** Bidirectional drag-to-create range, never zero-length or negative. */
+    fun resolveCreateRange(
+        anchorMin: Int,
+        pointerMin: Int,
+        minMinute: Int,
+        maxMinute: Int,
+        step: Int = SNAP_MINUTES
+    ): Pair<Int, Int> {
+        val low = minOf(anchorMin, pointerMin).coerceIn(minMinute, (maxMinute - step).coerceAtLeast(minMinute))
+        val high = maxOf(anchorMin, pointerMin).coerceAtLeast(low + step).coerceAtMost(maxMinute)
+        return low to high
+    }
+
+    /** Move preserves original duration and clamps within visible day bounds. */
+    fun resolveMove(
+        originalStartMin: Int,
+        durationMin: Int,
+        deltaMinutes: Float,
+        minMinute: Int,
+        maxMinute: Int,
+        step: Int = SNAP_MINUTES
+    ): Pair<Int, Int> {
+        val safeDur = durationMin.coerceAtLeast(step).coerceAtMost((maxMinute - minMinute).coerceAtLeast(step))
+        val maxStart = (maxMinute - safeDur).coerceAtLeast(minMinute)
+        val newStart = snapMinutes(originalStartMin + deltaMinutes, minMinute, maxStart, step)
+        return newStart to (newStart + safeDur).coerceAtMost(maxMinute)
+    }
+
+    /** Bottom-edge resize keeps start time fixed and prevents invalid durations. */
+    fun resolveBottomResize(
+        originalStartMin: Int,
+        originalEndMin: Int,
+        deltaMinutes: Float,
+        maxMinute: Int,
+        step: Int = SNAP_MINUTES
+    ): Int {
+        val minEnd = (originalStartMin + step).coerceAtMost(maxMinute)
+        return snapMinutes(originalEndMin + deltaMinutes, minEnd, maxMinute, step)
+    }
+
+    /** Cross-day column shift clamped to [0, dayCount - 1]. */
+    fun resolveTargetDayIndex(
+        originDayIndex: Int,
+        deltaXPx: Float,
+        columnWidthPx: Float,
+        dayCount: Int = 7
+    ): Int {
+        if (columnWidthPx <= 1f || dayCount <= 1) return originDayIndex.coerceIn(0, (dayCount - 1).coerceAtLeast(0))
+        val colShift = (deltaXPx / columnWidthPx).roundToInt()
+        return (originDayIndex + colShift).coerceIn(0, dayCount - 1)
+    }
+}
+
+/** Resolves a high-contrast background/foreground pair for colored Time Blocks in light & dark mode. */
+fun resolveTimeBlockColors(colorKey: String, isDark: Boolean): Pair<Color, Color> {
+    val raw = accentColorByKey(colorKey).resolve(isDark)
+    // In dark mode, soften overly bright pastel fills so blocks stay harmonious with dark chrome,
+    // while guaranteeing WCAG AA >= 4.5:1 contrast with the selected foreground.
+    var bg = if (isDark && ContrastUtils.relativeLuminance(raw) > 0.42) {
+        lerp(raw, Color(0xFF241B17), 0.38f)
+    } else raw
+    var fg = ContrastUtils.onColor(bg)
+    if (ContrastUtils.contrastRatio(fg, bg) < 4.5) {
+        val darkFillTarget = Color(0xFF1F1613)
+        var step = 0.12f
+        while (step <= 1f && ContrastUtils.contrastRatio(fg, bg) < 4.6) {
+            bg = lerp(bg, darkFillTarget, step)
+            fg = ContrastUtils.onColor(bg)
+            step += 0.10f
+        }
+    }
+    return bg to fg
+}
 
 /**
  * Pure calendar-grid date helpers for Block Time Weekly, Monthly, and Yearly views.
@@ -69,8 +166,8 @@ object BlockTimeDateHelpers {
     }
 
     fun eventsForDate(events: List<CalendarEventEntity>, date: LocalDate, zoneId: ZoneId): List<CalendarEventEntity> {
-        val dayStart = date.atStartOfDay(zoneId).toInstant().toEpochMilli()
-        val dayEnd = date.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val dayStart = TimeBlockTimeMath.dayStartMillis(date, zoneId)
+        val dayEnd = TimeBlockTimeMath.nextDayStartMillis(date, zoneId)
         return events
             .filter { it.endEpochMillis > dayStart && it.startEpochMillis < dayEnd }
             .sortedBy { it.startEpochMillis }
@@ -81,12 +178,12 @@ object BlockTimeDateHelpers {
 }
 
 /**
- * Redesigned Google-Calendar-inspired Block Time Weekly View:
- * - Real 7 day columns with aligned date headers & Today highlight
- * - Clear vertical hour axis
- * - Blocks positioned proportionally by start time and duration
- * - Overlapping blocks laid out side-by-side without hiding each other
- * - Tap a block to view/edit; tap an empty day/hour cell to create a new block at that slot
+ * Redesigned Block Time Weekly View with restored direct-manipulation gestures:
+ * - Vertical-only day column separators (no horizontal hour grid lines or rectangular slot borders)
+ * - Long-press & drag vertically on empty space to create a block (live start/end/duration preview)
+ * - Long-press & drag an existing block to move it vertically across hours AND horizontally between days
+ * - Bottom-edge resize handle on every block to adjust duration while keeping start time fixed
+ * - Side-by-side overlap layout using DST-aware TimeBlockLayoutEngine
  */
 @Composable
 fun BlockTimeWeeklyView(
@@ -99,12 +196,16 @@ fun BlockTimeWeeklyView(
     tz: TimeZone,
     use24Hour: Boolean,
     isDark: Boolean,
+    hapticsEnabled: Boolean = true,
     onSelectDay: (Long) -> Unit,
     onClickEvent: (CalendarEventEntity) -> Unit,
     onCreateAtSlot: (startMillis: Long, endMillis: Long) -> Unit,
+    onUpdateEventTimes: (CalendarEventEntity, Long, Long) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val tokens = LocalMawaqeetTokens.current
+    val density = LocalDensity.current
     val zoneId = remember(tz.id) { ZoneId.of(tz.id) }
     val today = remember(tz.id) { LocalDate.now(zoneId) }
     val anchorDate = remember(anchorMillis, tz.id) { BlockTimeDateHelpers.localDateFromMillis(anchorMillis, tz) }
@@ -114,17 +215,47 @@ fun BlockTimeWeeklyView(
     val safeStart = startHour.coerceIn(0, 22)
     val safeEnd = endHour.coerceIn(safeStart + 1, 24)
     val visibleHours = safeEnd - safeStart
-    val hourHeight = 52.dp
-    val timeAxisWidth = 46.dp
-    val minColWidth = 86.dp
+    val minMinute = safeStart * 60
+    val maxMinute = safeEnd * 60
+    val hourHeight = 56.dp
+    val hourHeightPx = with(density) { hourHeight.toPx() }
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val timeAxisWidth = 48.dp
+    val minColWidth = 88.dp
 
     val horizontalScroll = rememberScrollState()
     val verticalScroll = rememberScrollState()
 
+    // Active direct-manipulation states (suspend scrolling only while actively dragging)
+    var createDayIndex by remember { mutableStateOf<Int?>(null) }
+    var createAnchorMin by remember { mutableIntStateOf(0) }
+    var createCurrentMin by remember { mutableIntStateOf(0) }
+
+    var activeBlockKey by remember { mutableStateOf<String?>(null) }
+    var activeBlockOriginDay by remember { mutableIntStateOf(0) }
+    var activeBlockTargetDay by remember { mutableIntStateOf(0) }
+    var activeBlockStartMin by remember { mutableIntStateOf(0) }
+    var activeBlockEndMin by remember { mutableIntStateOf(0) }
+    var activeDragX by remember { mutableFloatStateOf(0f) }
+    var activeDragY by remember { mutableFloatStateOf(0f) }
+
+    val gestureActive = createDayIndex != null || activeBlockKey != null
+
     Column(modifier = modifier.testTag("blocktime_weekly_view")) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        Text(
+            text = "اضغط مطولاً واسحب على الفراغ للإنشاء • اسحب الكتلة لنقلها بين الأوقات والأيام • اسحب الحافة السفلية لتغيير المدة",
+            style = MaterialTheme.typography.labelSmall,
+            color = tokens.secondaryText,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(bottom = 4.dp)
+        )
+
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
             val availableForDays = (maxWidth - timeAxisWidth).coerceAtLeast(minColWidth * 3)
             val colWidth = maxOf(minColWidth, availableForDays / 7f)
+            val colWidthPx = with(density) { colWidth.toPx() }
+            val dividerColor = tokens.cardBorderColor
 
             Column(modifier = Modifier.fillMaxSize()) {
                 // Sticky day column headers synced horizontally with timeline
@@ -132,16 +263,16 @@ fun BlockTimeWeeklyView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.surface)
-                        .border(1.dp, tokens.cardBorderColor, RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+                        .border(1.dp, dividerColor, RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Spacer(modifier = Modifier.width(timeAxisWidth))
-                    Row(modifier = Modifier.horizontalScroll(horizontalScroll)) {
+                    Row(modifier = Modifier.horizontalScroll(horizontalScroll, enabled = !gestureActive)) {
                         weekDates.forEach { date ->
                             val isToday = date == today
                             val isSelected = date == selectedDate
-                            val dayMs = date.atStartOfDay(zoneId).toInstant().toEpochMilli()
+                            val dayMs = TimeBlockTimeMath.dayStartMillis(date, zoneId)
                             Column(
                                 modifier = Modifier
                                     .width(colWidth)
@@ -183,16 +314,27 @@ fun BlockTimeWeeklyView(
                     }
                 }
 
-                // Scrollable time grid
+                // Scrollable time grid (vertical-only column dividers; NO horizontal hour lines)
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .verticalScroll(verticalScroll)
-                        .padding(bottom = 96.dp)
+                        .verticalScroll(verticalScroll, enabled = !gestureActive)
+                        .padding(bottom = mawaqeetBottomClearance(extra = 12.dp))
                 ) {
-                    // Fixed Time Axis
-                    Column(modifier = Modifier.width(timeAxisWidth)) {
+                    // Fixed Time Axis (separated vertically from day columns)
+                    Column(
+                        modifier = Modifier
+                            .width(timeAxisWidth)
+                            .drawBehind {
+                                drawLine(
+                                    color = dividerColor,
+                                    start = Offset(0f, 0f),
+                                    end = Offset(0f, size.height),
+                                    strokeWidth = 1.dp.toPx()
+                                )
+                            }
+                    ) {
                         for (h in safeStart until safeEnd) {
                             Box(
                                 modifier = Modifier
@@ -211,15 +353,15 @@ fun BlockTimeWeeklyView(
                         }
                     }
 
-                    // 7 Horizontally scrollable day columns
-                    Row(modifier = Modifier.horizontalScroll(horizontalScroll)) {
-                        weekDates.forEach { date ->
-                            val dayStartMs = date.atStartOfDay(zoneId).toInstant().toEpochMilli()
-                            val dayEvents = remember(events, dayStartMs) {
+                    // 7 Horizontally scrollable day columns with vertical-only dividers
+                    Row(modifier = Modifier.horizontalScroll(horizontalScroll, enabled = !gestureActive)) {
+                        weekDates.forEachIndexed { dayIndex, date ->
+                            val dayStartMs = TimeBlockTimeMath.dayStartMillis(date, zoneId)
+                            val dayEvents = remember(events, dayStartMs, zoneId) {
                                 BlockTimeDateHelpers.eventsForDate(events, date, zoneId)
                             }
-                            val positioned = remember(dayEvents, dayStartMs) {
-                                TimeBlockLayoutEngine.layoutDay(dayEvents, dayStartMs)
+                            val positioned = remember(dayEvents, dayStartMs, zoneId) {
+                                TimeBlockLayoutEngine.layoutDay(dayEvents, dayStartMs, zoneId)
                             }
                             val isToday = date == today
 
@@ -227,20 +369,69 @@ fun BlockTimeWeeklyView(
                                 modifier = Modifier
                                     .width(colWidth)
                                     .height(hourHeight * visibleHours)
-                                    .background(if (isToday) tokens.gold.copy(alpha = 0.04f) else Color.Transparent)
-                                    .border(width = 0.5.dp, color = tokens.cardBorderColor)
+                                    .background(if (isToday) tokens.gold.copy(alpha = 0.05f) else Color.Transparent)
+                                    .drawBehind {
+                                        // Vertical-only column edge divider (NO horizontal lines)
+                                        drawLine(
+                                            color = dividerColor.copy(alpha = 0.72f),
+                                            start = Offset(size.width, 0f),
+                                            end = Offset(size.width, size.height),
+                                            strokeWidth = 0.75.dp.toPx()
+                                        )
+                                        drawLine(
+                                            color = dividerColor.copy(alpha = 0.72f),
+                                            start = Offset(0f, 0f),
+                                            end = Offset(0f, size.height),
+                                            strokeWidth = 0.75.dp.toPx()
+                                        )
+                                    }
+                                    .pointerInput(dayIndex, dayStartMs, safeStart, safeEnd, hourHeightPx, zoneId) {
+                                        detectDragGesturesAfterLongPress(
+                                            onDragStart = { offset ->
+                                                HapticsHelper.lightTap(context, hapticsEnabled)
+                                                val rawMin = minMinute + (offset.y / hourHeightPx) * 60f
+                                                val snappedStart = BlockGestureMath.snapMinutes(
+                                                    rawMin, minMinute, (maxMinute - BlockGestureMath.SNAP_MINUTES).coerceAtLeast(minMinute)
+                                                )
+                                                createDayIndex = dayIndex
+                                                createAnchorMin = snappedStart
+                                                createCurrentMin = (snappedStart + 60).coerceAtMost(maxMinute)
+                                            },
+                                            onDragCancel = {
+                                                createDayIndex = null
+                                            },
+                                            onDragEnd = {
+                                                val activeIdx = createDayIndex
+                                                val aMin = createAnchorMin
+                                                val cMin = createCurrentMin
+                                                createDayIndex = null
+                                                if (activeIdx == dayIndex) {
+                                                    val (low, high) = BlockGestureMath.resolveCreateRange(aMin, cMin, minMinute, maxMinute)
+                                                    val sMs = TimeBlockTimeMath.resolveMinuteOfDayMillis(date, low, zoneId)
+                                                    val eMs = TimeBlockTimeMath.resolveMinuteOfDayMillis(date, high, zoneId)
+                                                    onSelectDay(dayStartMs)
+                                                    onCreateAtSlot(sMs, eMs)
+                                                }
+                                            },
+                                            onDrag = { change, _ ->
+                                                change.consume()
+                                                val pointerMin = minMinute + (change.position.y / hourHeightPx) * 60f
+                                                createCurrentMin = BlockGestureMath.snapMinutes(pointerMin, minMinute, maxMinute)
+                                            }
+                                        )
+                                    }
+                                    .testTag("weekly_col_$dayIndex")
                             ) {
-                                // Clickable empty hour slots
+                                // Invisible hour hit targets for quick tap-to-create (no visible horizontal borders)
                                 Column(modifier = Modifier.fillMaxSize()) {
                                     for (h in safeStart until safeEnd) {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .height(hourHeight)
-                                                .border(0.5.dp, tokens.cardBorderColor.copy(alpha = 0.55f))
                                                 .clickable {
-                                                    val sMs = date.atTime(h, 0).atZone(zoneId).toInstant().toEpochMilli()
-                                                    val eMs = sMs + 3_600_000L
+                                                    val sMs = TimeBlockTimeMath.resolveLocalDateTimeMillis(date, h, 0, zoneId)
+                                                    val eMs = TimeBlockTimeMath.resolveLocalDateTimeMillis(date, (h + 1).coerceAtMost(23), if (h >= 23) 59 else 0, zoneId)
                                                     onSelectDay(dayStartMs)
                                                     onCreateAtSlot(sMs, eMs)
                                                 }
@@ -248,34 +439,139 @@ fun BlockTimeWeeklyView(
                                     }
                                 }
 
+                                // Live drag-to-create preview block with start, end, and duration
+                                if (createDayIndex == dayIndex) {
+                                    val (low, high) = BlockGestureMath.resolveCreateRange(createAnchorMin, createCurrentMin, minMinute, maxMinute)
+                                    val topDp = hourHeight * ((low - minMinute) / 60f)
+                                    val heightDp = (hourHeight * ((high - low) / 60f)).coerceAtLeast(30.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .zIndex(12f)
+                                            .offset(x = 2.dp, y = topDp)
+                                            .width((colWidth - 4.dp).coerceAtLeast(28.dp))
+                                            .height(heightDp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(tokens.gold.copy(alpha = 0.30f))
+                                            .border(1.5.dp, tokens.gold, RoundedCornerShape(8.dp))
+                                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                                            .testTag("weekly_create_preview")
+                                    ) {
+                                        Column {
+                                            Text(
+                                                text = "${FormatUtils.formatHourMinute(low / 60, low % 60, use24Hour)}–${FormatUtils.formatHourMinute(high / 60, high % 60, use24Hour)}",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                                fontWeight = FontWeight.Bold,
+                                                color = tokens.goldText,
+                                                maxLines = 1
+                                            )
+                                            if (heightDp >= 38.dp) {
+                                                Text(
+                                                    text = TimeBlockTimeMath.formatDurationAr(high - low),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
+                                                    color = tokens.goldText,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
                                 // Positioned blocks inside day column
-                                val minMinute = safeStart * 60
                                 positioned.forEach { block ->
-                                    val sMin = (block.startMinutesOfDay - minMinute).coerceAtLeast(0)
-                                    val eMin = (block.endMinutesOfDay - minMinute).coerceAtMost(visibleHours * 60)
+                                    val bKey = "${block.event.id}_${block.event.startEpochMillis}"
+                                    val isManipulated = activeBlockKey == bKey
+                                    val previewStart = if (isManipulated) activeBlockStartMin else block.startMinutesOfDay
+                                    val previewEnd = if (isManipulated) activeBlockEndMin else block.endMinutesOfDay
+
+                                    val sMin = (previewStart - minMinute).coerceAtLeast(0)
+                                    val eMin = (previewEnd - minMinute).coerceAtMost(visibleHours * 60)
                                     if (eMin <= 0 || sMin >= visibleHours * 60) return@forEach
 
+                                    val dayShiftCols = if (isManipulated) (activeBlockTargetDay - activeBlockOriginDay) else 0
                                     val laneWidth = (colWidth - 2.dp) / block.totalColumns.coerceAtLeast(1)
                                     val topDp = hourHeight * (sMin / 60f)
-                                    val heightDp = (hourHeight * ((eMin - sMin) / 60f)).coerceAtLeast(24.dp)
-                                    val bg = accentColorByKey(block.event.effectiveColorKey).resolve(isDark)
-                                    val fg = ContrastUtils.onColor(bg)
+                                    val heightDp = (hourHeight * ((eMin - sMin) / 60f)).coerceAtLeast(34.dp)
+                                    val (bg, fg) = resolveTimeBlockColors(block.event.effectiveColorKey, isDark)
                                     val isRecurring = block.event.recurrenceType != "NONE" || !block.event.recurrenceSeriesId.isNullOrBlank()
+                                    val origDurationMin = (block.endMinutesOfDay - block.startMinutesOfDay).coerceAtLeast(BlockGestureMath.SNAP_MINUTES)
+                                    val liveDurationMin = (previewEnd - previewStart).coerceAtLeast(BlockGestureMath.SNAP_MINUTES)
 
                                     Box(
                                         modifier = Modifier
-                                            .zIndex(2f)
-                                            .offset(x = laneWidth * block.columnIndex + 1.dp, y = topDp)
-                                            .width((laneWidth - 2.dp).coerceAtLeast(24.dp))
+                                            .zIndex(if (isManipulated) 14f else 2f)
+                                            .offset(
+                                                x = laneWidth * block.columnIndex + 1.dp + colWidth * dayShiftCols,
+                                                y = topDp
+                                            )
+                                            .width((laneWidth - 2.dp).coerceAtLeast(28.dp))
                                             .height(heightDp)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(bg)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(if (isManipulated) bg.copy(alpha = 0.90f) else bg)
+                                            .border(
+                                                width = if (isManipulated) 2.dp else 0.dp,
+                                                color = if (isManipulated) tokens.gold else Color.Transparent,
+                                                shape = RoundedCornerShape(7.dp)
+                                            )
                                             .clickable { onClickEvent(block.event) }
-                                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                                            .pointerInput(bKey, dayIndex, colWidthPx, hourHeightPx, safeStart, safeEnd, zoneId) {
+                                                detectDragGesturesAfterLongPress(
+                                                    onDragStart = {
+                                                        HapticsHelper.lightTap(context, hapticsEnabled)
+                                                        activeBlockKey = bKey
+                                                        activeBlockOriginDay = dayIndex
+                                                        activeBlockTargetDay = dayIndex
+                                                        activeBlockStartMin = block.startMinutesOfDay
+                                                        activeBlockEndMin = block.endMinutesOfDay
+                                                        activeDragX = 0f
+                                                        activeDragY = 0f
+                                                    },
+                                                    onDragCancel = {
+                                                        activeBlockKey = null
+                                                        activeDragX = 0f
+                                                        activeDragY = 0f
+                                                    },
+                                                    onDragEnd = {
+                                                        val tDayIdx = activeBlockTargetDay
+                                                        val nStart = activeBlockStartMin
+                                                        val nEnd = activeBlockEndMin
+                                                        activeBlockKey = null
+                                                        activeDragX = 0f
+                                                        activeDragY = 0f
+                                                        if (tDayIdx != dayIndex || nStart != block.startMinutesOfDay || nEnd != block.endMinutesOfDay) {
+                                                            val targetDate = weekDates[tDayIdx.coerceIn(0, 6)]
+                                                            val newStartMs = TimeBlockTimeMath.resolveMinuteOfDayMillis(targetDate, nStart, zoneId)
+                                                            val newEndMs = TimeBlockTimeMath.resolveMinuteOfDayMillis(targetDate, nEnd, zoneId)
+                                                            onUpdateEventTimes(block.event, newStartMs, newEndMs)
+                                                        }
+                                                    },
+                                                    onDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        // Map physical drag delta into layout direction so dragging visually moves the block under the finger
+                                                        activeDragX += if (isRtl) -dragAmount.x else dragAmount.x
+                                                        activeDragY += dragAmount.y
+                                                        val deltaMin = (activeDragY / hourHeightPx) * 60f
+                                                        val (ns, ne) = BlockGestureMath.resolveMove(
+                                                            block.startMinutesOfDay, origDurationMin, deltaMin, minMinute, maxMinute
+                                                        )
+                                                        activeBlockStartMin = ns
+                                                        activeBlockEndMin = ne
+                                                        activeBlockTargetDay = BlockGestureMath.resolveTargetDayIndex(
+                                                            dayIndex, activeDragX, colWidthPx, weekDates.size
+                                                        )
+                                                    }
+                                                )
+                                            }
                                             .testTag("weekly_block_${block.event.id}")
                                     ) {
-                                        Column {
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 10.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
                                                 if (isRecurring) {
                                                     Icon(
                                                         Icons.Rounded.Repeat,
@@ -293,14 +589,77 @@ fun BlockTimeWeeklyView(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
-                                            if (heightDp >= 36.dp) {
+                                            if (heightDp >= 38.dp) {
+                                                val timeLabel = if (isManipulated) {
+                                                    "${FormatUtils.formatHourMinute(previewStart / 60, previewStart % 60, use24Hour)}–${FormatUtils.formatHourMinute(previewEnd / 60, previewEnd % 60, use24Hour)} (${TimeBlockTimeMath.formatDurationAr(liveDurationMin)})"
+                                                } else {
+                                                    FormatUtils.formatTime(block.event.startEpochMillis, tz.id, use24Hour)
+                                                }
                                                 Text(
-                                                    text = FormatUtils.formatTime(block.event.startEpochMillis, tz.id, use24Hour),
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                                    color = fg.copy(alpha = 0.88f),
-                                                    maxLines = 1
+                                                    text = timeLabel,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
+                                                    color = fg.copy(alpha = 0.9f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
+                                        }
+
+                                        // Accessible bottom-edge resize handle (fixed start time, live duration & snapping)
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .fillMaxWidth()
+                                                .height(14.dp)
+                                                .pointerInput(bKey, dayIndex, hourHeightPx, safeEnd, zoneId) {
+                                                    detectVerticalDragGestures(
+                                                        onDragStart = {
+                                                            HapticsHelper.lightTap(context, hapticsEnabled)
+                                                            activeBlockKey = bKey
+                                                            activeBlockOriginDay = dayIndex
+                                                            activeBlockTargetDay = dayIndex
+                                                            activeBlockStartMin = block.startMinutesOfDay
+                                                            activeBlockEndMin = block.endMinutesOfDay
+                                                            activeDragY = 0f
+                                                        },
+                                                        onDragCancel = {
+                                                            activeBlockKey = null
+                                                            activeDragY = 0f
+                                                        },
+                                                        onDragEnd = {
+                                                            val nStart = activeBlockStartMin
+                                                            val nEnd = activeBlockEndMin
+                                                            activeBlockKey = null
+                                                            activeDragY = 0f
+                                                            if (nEnd != block.endMinutesOfDay) {
+                                                                val newStartMs = TimeBlockTimeMath.resolveMinuteOfDayMillis(date, nStart, zoneId)
+                                                                val newEndMs = TimeBlockTimeMath.resolveMinuteOfDayMillis(date, nEnd, zoneId)
+                                                                onUpdateEventTimes(block.event, newStartMs, newEndMs)
+                                                            }
+                                                        },
+                                                        onVerticalDrag = { change, dragAmount ->
+                                                            change.consume()
+                                                            activeDragY += dragAmount
+                                                            val deltaMin = (activeDragY / hourHeightPx) * 60f
+                                                            activeBlockEndMin = BlockGestureMath.resolveBottomResize(
+                                                                block.startMinutesOfDay,
+                                                                block.endMinutesOfDay,
+                                                                deltaMin,
+                                                                maxMinute
+                                                            )
+                                                        }
+                                                    )
+                                                }
+                                                .testTag("weekly_block_resize_${block.event.id}"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(22.dp)
+                                                    .height(3.dp)
+                                                    .clip(CircleShape)
+                                                    .background(fg.copy(alpha = 0.65f))
+                                            )
                                         }
                                     }
                                 }
@@ -436,7 +795,7 @@ fun BlockTimeMonthlyView(
                 .fillMaxWidth()
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 96.dp)
+                .padding(bottom = mawaqeetBottomClearance(extra = 12.dp))
                 .clip(RoundedCornerShape(tokens.corners.medium))
                 .border(1.dp, tokens.cardBorderColor, RoundedCornerShape(tokens.corners.medium))
         ) {
@@ -450,8 +809,8 @@ fun BlockTimeMonthlyView(
                         val inCurrentMonth = date.month == yearMonth.month
                         val isToday = date == today
                         val isSelected = date == selectedDate
-                        val dayMs = date.atStartOfDay(zoneId).toInstant().toEpochMilli()
-                        val dayEvs = remember(events, dayMs) { BlockTimeDateHelpers.eventsForDate(events, date, zoneId) }
+                        val dayMs = TimeBlockTimeMath.dayStartMillis(date, zoneId)
+                        val dayEvs = remember(events, dayMs, zoneId) { BlockTimeDateHelpers.eventsForDate(events, date, zoneId) }
                         val maxVisibleChips = 2
                         val overflowCount = (dayEvs.size - maxVisibleChips).coerceAtLeast(0)
 
@@ -496,8 +855,7 @@ fun BlockTimeMonthlyView(
                             }
 
                             dayEvs.take(maxVisibleChips).forEach { ev ->
-                                val bg = accentColorByKey(ev.effectiveColorKey).resolve(isDark)
-                                val fg = ContrastUtils.onColor(bg)
+                                val (bg, fg) = resolveTimeBlockColors(ev.effectiveColorKey, isDark)
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -582,7 +940,7 @@ fun BlockTimeYearlyView(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 100.dp),
+            contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             items(monthIndices.chunked(columns)) { rowMonths ->
@@ -659,7 +1017,7 @@ fun BlockTimeYearlyView(
                                                         .background(
                                                             when {
                                                                 isToday -> tokens.gold
-                                                                blockColors != null -> accentColorByKey(blockColors.first()).resolve(isDark).copy(alpha = 0.25f)
+                                                                blockColors != null -> resolveTimeBlockColors(blockColors.first(), isDark).first.copy(alpha = 0.28f)
                                                                 else -> Color.Transparent
                                                             }
                                                         ),

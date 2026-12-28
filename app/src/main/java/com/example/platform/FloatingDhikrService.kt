@@ -39,6 +39,7 @@ class FloatingDhikrService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var player: AudioPreviewPlayer? = null
     private var dhikrIndex = 0
+    private val shuffleCycle = DhikrShuffleCycle()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = NotificationCompat.Builder(this, NotificationChannels.ADHKAR)
@@ -67,7 +68,7 @@ class FloatingDhikrService : Service() {
                 val list = repo.getEnabledFloatingDhikrsOnce()
                 if (list.isNotEmpty()) {
                     val item = when (s.overlayOrderMode) {
-                        "RANDOM" -> list.random()
+                        "RANDOM" -> shuffleCycle.next(list)
                         else -> list[dhikrIndex++ % list.size]
                     }
                     showOverlayText(text = item.text, settings = s)
@@ -163,7 +164,8 @@ class FloatingDhikrService : Service() {
                         soundKey = settings.overlaySoundKey,
                         volume = settings.overlaySoundVolume,
                         customUri = settings.overlaySoundUri,
-                        isAdhan = false
+                        isAdhan = false,
+                        usageCategory = AudioUsageCategory.NOTIFICATION
                     )
                 }
             }
@@ -203,4 +205,50 @@ class FloatingDhikrService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+}
+
+/**
+ * Pure non-repeating Fisher-Yates shuffle cycle so every enabled Dhikr appears once
+ * before any item repeats, while safely adapting when items are added or removed.
+ */
+class DhikrShuffleCycle(private val random: kotlin.random.Random = kotlin.random.Random.Default) {
+    private val queue = ArrayDeque<Long>()
+    private var lastShownId: Long? = null
+
+    fun <T> next(items: List<T>, idSelector: (T) -> Long): T {
+        require(items.isNotEmpty()) { "items must not be empty" }
+        if (items.size == 1) {
+            val single = items.first()
+            lastShownId = idSelector(single)
+            return single
+        }
+        val byId = items.associateBy(idSelector)
+        // Drop any IDs that are no longer enabled/present
+        val iter = queue.iterator()
+        while (iter.hasNext()) {
+            if (iter.next() !in byId) iter.remove()
+        }
+        if (queue.isEmpty()) {
+            val shuffled = byId.keys.toMutableList()
+            for (i in shuffled.lastIndex downTo 1) {
+                val j = random.nextInt(i + 1)
+                val tmp = shuffled[i]
+                shuffled[i] = shuffled[j]
+                shuffled[j] = tmp
+            }
+            // Avoid immediately repeating the previous cycle's final item
+            if (shuffled.size > 1 && shuffled.first() == lastShownId) {
+                val tmp = shuffled[0]
+                shuffled[0] = shuffled[1]
+                shuffled[1] = tmp
+            }
+            queue.addAll(shuffled)
+        }
+        val chosenId = queue.removeFirst()
+        lastShownId = chosenId
+        return byId.getValue(chosenId)
+    }
+
+    fun next(items: List<com.example.data.local.DhikrItemEntity>): com.example.data.local.DhikrItemEntity =
+        next(items) { it.id }
 }

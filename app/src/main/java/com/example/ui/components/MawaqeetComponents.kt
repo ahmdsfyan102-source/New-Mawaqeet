@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -65,12 +66,15 @@ fun MawaqeetScreenBackground(
     content: @Composable BoxScope.() -> Unit
 ) {
     val tokens = LocalMawaqeetTokens.current
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(tokens.screenGradient(variant)),
-        content = content
-    )
+    val contentColor = MaterialTheme.colorScheme.onBackground
+    CompositionLocalProvider(LocalContentColor provides contentColor) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(tokens.screenGradient(variant)),
+            content = content
+        )
+    }
 }
 
 @Composable
@@ -124,10 +128,22 @@ fun MawaqeetCard(
         .border(BorderStroke(if (tokens.highContrast) 1.5.dp else 1.dp, bColor), shape)
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
 
-    Column(
-        modifier = baseMod.padding(padding),
-        content = content
-    )
+    val effectiveCardBg = if (bgColor.alpha < 1f) {
+        ContrastUtils.blendOver(bgColor, MaterialTheme.colorScheme.background)
+    } else {
+        bgColor
+    }
+    val contentColor = if (tintColor != null) {
+        ContrastUtils.onColor(effectiveCardBg)
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    CompositionLocalProvider(LocalContentColor provides contentColor) {
+        Column(
+            modifier = baseMod.padding(padding),
+            content = content
+        )
+    }
 }
 
 @Composable

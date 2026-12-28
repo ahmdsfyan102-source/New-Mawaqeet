@@ -29,6 +29,7 @@ class LocationUpdateWorker(
         val longitude = inputData.getDouble(KEY_LONGITUDE, Double.NaN)
         val locationTime = inputData.getLong(KEY_LOCATION_TIME, 0L)
         val accuracy = inputData.getFloat(KEY_ACCURACY, -1f)
+        val foregroundRefresh = inputData.getBoolean(KEY_FOREGROUND_REFRESH, false)
 
         if (!latitude.isFinite() || latitude !in -90.0..90.0 ||
             !longitude.isFinite() || locationTime <= 0L
@@ -44,8 +45,7 @@ class LocationUpdateWorker(
         }
 
         return try {
-            // The processor opens the local catalogue after it receives GPS coordinates.
-            LocationUpdateProcessor.process(applicationContext, location)
+            LocationUpdateProcessor.process(applicationContext, location, foregroundRefresh)
             Result.success()
         } catch (error: Exception) {
             Log.e(TAG, "Smart city update work failed; WorkManager will retry.", error)
@@ -60,15 +60,17 @@ class LocationUpdateWorker(
         private const val KEY_LONGITUDE = "longitude"
         private const val KEY_LOCATION_TIME = "location_time"
         private const val KEY_ACCURACY = "accuracy"
+        private const val KEY_FOREGROUND_REFRESH = "foreground_refresh"
 
-        fun enqueue(context: Context, location: Location) {
+        fun enqueue(context: Context, location: Location, foregroundRefresh: Boolean = false) {
             val request = OneTimeWorkRequestBuilder<LocationUpdateWorker>()
                 .setInputData(
                     workDataOf(
                         KEY_LATITUDE to location.latitude,
                         KEY_LONGITUDE to location.longitude,
                         KEY_LOCATION_TIME to location.time,
-                        KEY_ACCURACY to if (location.hasAccuracy()) location.accuracy else -1f
+                        KEY_ACCURACY to if (location.hasAccuracy()) location.accuracy else -1f,
+                        KEY_FOREGROUND_REFRESH to foregroundRefresh
                     )
                 )
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15L, TimeUnit.SECONDS)

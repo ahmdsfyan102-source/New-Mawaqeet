@@ -39,6 +39,7 @@ class MawaqeetExtendedRepository(
     val tripTravelersFlow: Flow<List<TripTravelerEntity>> = travelDao.observeAllTravelers()
     val tripAttachmentsFlow: Flow<List<TripAttachmentEntity>> = travelDao.observeAllAttachments()
     val tripRemindersFlow: Flow<List<TripReminderEntity>> = travelDao.observeAllReminders()
+    val tripPrepTasksFlow: Flow<List<TripPrepTaskEntity>> = travelDao.observeAllPrepTasks()
 
     val noteFoldersFlow: Flow<List<NoteFolderEntity>> = notesExtDao.observeFolders()
     val noteFolderRefsFlow: Flow<List<NoteFolderCrossRef>> = notesExtDao.observeFolderRefs()
@@ -300,6 +301,8 @@ class MawaqeetExtendedRepository(
                 trip.calendarEventId?.let { cid ->
                     calDao.getAllEventsOnce().firstOrNull { it.id == cid }?.let { calDao.deleteEvent(it) }
                 }
+                travelDao.deleteRemindersForTrip(trip.id)
+                travelDao.deletePrepTasksForTrip(trip.id)
                 travelDao.deleteTrip(trip)
             }
             if (deleteLinkedTasks) {
@@ -334,6 +337,10 @@ class MawaqeetExtendedRepository(
     suspend fun deleteTripAttachment(a: TripAttachmentEntity) = travelDao.deleteAttachment(a)
     suspend fun upsertTripReminder(r: TripReminderEntity) = travelDao.upsertReminder(r)
     suspend fun deleteTripReminder(r: TripReminderEntity) = travelDao.deleteReminder(r)
+    suspend fun getRemindersForTripOnce(tripId: Long): List<TripReminderEntity> = travelDao.getRemindersForTripOnce(tripId)
+    suspend fun upsertTripPrepTask(t: TripPrepTaskEntity): Long = travelDao.upsertPrepTask(t)
+    suspend fun deleteTripPrepTask(t: TripPrepTaskEntity) = travelDao.deletePrepTask(t)
+    suspend fun getPrepTasksForTripOnce(tripId: Long): List<TripPrepTaskEntity> = travelDao.getPrepTasksForTripOnce(tripId)
 
     // ==================== NOTES EXTENSIONS ====================
     suspend fun upsertNoteFolder(f: NoteFolderEntity) = notesExtDao.upsertFolder(f)
@@ -459,7 +466,8 @@ class MawaqeetExtendedRepository(
                 "occasions", "occasion_attachments", "medication_people", "medications", "medication_doses",
                 "financial_obligations", "financial_installments", "financial_payments",
                 "study_events", "study_subjects", "study_items", "study_subject_cross_ref", "study_stat_history",
-                "trips", "trip_stops", "trip_bookings", "trip_travelers", "trip_attachments", "trip_reminders",
+                "trips", "trip_stops", "trip_bookings", "trip_travelers", "trip_attachments", "trip_reminders", "trip_prep_tasks",
+                "prayer_notifications", "medication_reminders",
                 "sakinah_app_lists", "sakinah_presets", "sakinah_schedules", "sakinah_active_sessions",
                 "sakinah_geofences", "sakinah_geofence_logs", "sakinah_daily_limits",
                 "tasbeeh_items", "dhikr_items", "ballighoo_items", "notification_groups"

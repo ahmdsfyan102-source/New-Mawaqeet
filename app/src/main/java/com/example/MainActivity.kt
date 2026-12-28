@@ -112,18 +112,22 @@ private fun MawaqeetRootApp(
     val settings by vm.settings.collectAsStateWithLifecycle()
     val nowMillis by vm.nowMillis.collectAsStateWithLifecycle()
     val prayerConfigs by vm.prayerConfigs.collectAsStateWithLifecycle()
+    val prayerNotifications by vm.prayerNotifications.collectAsStateWithLifecycle()
     val sunnahProgress by vm.sunnahProgress.collectAsStateWithLifecycle()
     val allDhikrs by vm.allDhikrs.collectAsStateWithLifecycle()
     val tasbeehList by vm.tasbeehList.collectAsStateWithLifecycle()
     val categories by vm.timeBlockCategories.collectAsStateWithLifecycle()
     val events by vm.calendarEvents.collectAsStateWithLifecycle()
+    val eventsForExpansion by vm.calendarEventsForExpansion.collectAsStateWithLifecycle()
     val tasks by vm.tasks.collectAsStateWithLifecycle()
     val notes by vm.notes.collectAsStateWithLifecycle()
     val occasions by vm.occasions.collectAsStateWithLifecycle()
     val medPeople by vm.medicationPeople.collectAsStateWithLifecycle()
     val medications by vm.medications.collectAsStateWithLifecycle()
+    val medicationReminders by vm.medicationReminders.collectAsStateWithLifecycle()
     val doseLogs by vm.doseLogs.collectAsStateWithLifecycle()
     val obligations by vm.obligations.collectAsStateWithLifecycle()
+    val allInstallments by vm.allInstallments.collectAsStateWithLifecycle()
     val distinctParties by vm.distinctParties.collectAsStateWithLifecycle()
 
     // Extended v2 flows
@@ -138,6 +142,7 @@ private fun MawaqeetRootApp(
     val tripTravelers by vm.tripTravelers.collectAsStateWithLifecycle()
     val tripAttachments by vm.tripAttachments.collectAsStateWithLifecycle()
     val tripReminders by vm.tripReminders.collectAsStateWithLifecycle()
+    val tripPrepTasks by vm.tripPrepTasks.collectAsStateWithLifecycle()
     val noteFolders by vm.noteFolders.collectAsStateWithLifecycle()
     val noteFolderRefs by vm.noteFolderRefs.collectAsStateWithLifecycle()
     val noteLabels by vm.noteLabels.collectAsStateWithLifecycle()
@@ -368,11 +373,16 @@ private fun MawaqeetRootApp(
                             settings = settings,
                             prayerConfigs = prayerConfigs,
                             nowMillis = nowMillis,
+                            prayerNotifications = prayerNotifications,
                             customSounds = customSounds,
                             onSaveConfig = vm::savePrayerConfig,
                             onTogglePrayerSnooze = { enabled -> vm.updateSettings { it.copy(prayerSnoozeEnabled = enabled) } },
+                            onUpsertPrayerNotification = vm::upsertPrayerNotification,
+                            onDeletePrayerNotification = vm::deletePrayerNotification,
                             onAddCustomSound = vm::upsertCustomSound,
-                            onRemoveCustomSound = vm::deleteCustomSound
+                            onRemoveCustomSound = vm::deleteCustomSound,
+                            onRenameCustomSound = vm::renameCustomSound,
+                            onCheckSoundUsages = vm::findSoundUsages
                         )
                     }
                     composable("sunnah_rawatib") {
@@ -446,7 +456,7 @@ private fun MawaqeetRootApp(
                     composable("calendar") {
                         CalendarScreen(
                             settings = settings,
-                            events = events,
+                            events = eventsForExpansion,
                             categories = categories,
                             tasks = tasks.filter { it.trashDeletedAtMillis == null },
                             customSounds = customSounds,
@@ -481,7 +491,9 @@ private fun MawaqeetRootApp(
                             onUpsertFolder = vm::upsertTaskFolder,
                             onUpsertProject = vm::upsertTaskProject,
                             onAddCustomSound = vm::upsertCustomSound,
-                            onRemoveCustomSound = vm::deleteCustomSound
+                            onRemoveCustomSound = vm::deleteCustomSound,
+                            onRenameCustomSound = vm::renameCustomSound,
+                            onCheckSoundUsages = vm::findSoundUsages
                         )
                     }
                     composable("notes") {
@@ -493,6 +505,7 @@ private fun MawaqeetRootApp(
                             labels = noteLabels,
                             labelRefs = noteLabelRefs,
                             attachments = noteAttachments,
+                            customSounds = customSounds,
                             onUpdateSettings = vm::updateSettings,
                             onUpsertNote = vm::upsertNote,
                             onDeleteNotePermanent = vm::deleteNotePermanent,
@@ -505,7 +518,11 @@ private fun MawaqeetRootApp(
                             onDeleteLabel = vm::deleteNoteLabel,
                             onToggleNoteLabel = vm::toggleNoteLabel,
                             onUpsertAttachment = vm::upsertNoteAttachment,
-                            onDeleteAttachment = vm::deleteNoteAttachment
+                            onDeleteAttachment = vm::deleteNoteAttachment,
+                            onAddCustomSound = vm::upsertCustomSound,
+                            onRemoveCustomSound = vm::deleteCustomSound,
+                            onRenameCustomSound = vm::renameCustomSound,
+                            onCheckSoundUsages = vm::findSoundUsages
                         )
                     }
                     composable("sakinah") {
@@ -593,7 +610,9 @@ private fun MawaqeetRootApp(
                             onRecurringEdit = vm::applyRecurringEdit,
                             onRecurringDelete = vm::applyRecurringDelete,
                             onAddCustomSound = vm::upsertCustomSound,
-                            onRemoveCustomSound = vm::deleteCustomSound
+                            onRemoveCustomSound = vm::deleteCustomSound,
+                            onRenameCustomSound = vm::renameCustomSound,
+                            onCheckSoundUsages = vm::findSoundUsages
                         )
                     }
                     composable("occasions") {
@@ -616,19 +635,29 @@ private fun MawaqeetRootApp(
                             medications = medications,
                             people = medPeople,
                             doseLogs = doseLogs,
+                            medicationReminders = medicationReminders,
                             customSounds = customSounds,
+                            primaryCalendarSystem = settings.primaryCalendarSystem,
+                            hijriOffsetDays = settings.hijriOffset,
+                            weekStartDay = settings.weekStartDay,
+                            use24Hour = settings.use24Hour,
                             onUpsertPerson = vm::upsertPerson,
                             onUpsertMed = vm::upsertMedication,
                             onDeleteMed = vm::deleteMedication,
+                            onUpsertMedicationReminder = vm::upsertMedicationReminder,
+                            onDeleteMedicationReminder = vm::deleteMedicationReminder,
                             onRecordDose = vm::recordDoseAction,
                             onAddCustomSound = vm::upsertCustomSound,
-                            onRemoveCustomSound = vm::deleteCustomSound
+                            onRemoveCustomSound = vm::deleteCustomSound,
+                            onRenameCustomSound = vm::renameCustomSound,
+                            onCheckSoundUsages = vm::findSoundUsages
                         )
                     }
                     composable("financial") {
                         FinancialScreen(
                             settings = settings,
                             obligations = obligations,
+                            allInstallments = allInstallments,
                             distinctParties = distinctParties,
                             nowMillis = nowMillis,
                             customSounds = customSounds,
@@ -636,8 +665,13 @@ private fun MawaqeetRootApp(
                             onSaveObligation = vm::saveObligation,
                             onRecordPayment = vm::recordPayment,
                             onDeleteObligation = vm::deleteObligation,
+                            onUpsertInstallment = vm::upsertInstallment,
+                            onDeleteInstallment = vm::deleteInstallment,
+                            onMarkInstallmentPaid = vm::markInstallmentPaid,
                             onAddCustomSound = vm::upsertCustomSound,
-                            onRemoveCustomSound = vm::deleteCustomSound
+                            onRemoveCustomSound = vm::deleteCustomSound,
+                            onRenameCustomSound = vm::renameCustomSound,
+                            onCheckSoundUsages = vm::findSoundUsages
                         )
                     }
                     composable("study") {
@@ -670,6 +704,7 @@ private fun MawaqeetRootApp(
                             travelers = tripTravelers,
                             attachments = tripAttachments,
                             reminders = tripReminders,
+                            tripPrepTasks = tripPrepTasks,
                             tasks = tasks,
                             nowMillis = nowMillis,
                             customSounds = customSounds,
@@ -687,9 +722,13 @@ private fun MawaqeetRootApp(
                             onDeleteAttachment = vm::deleteTripAttachment,
                             onUpsertReminder = vm::upsertTripReminder,
                             onDeleteReminder = vm::deleteTripReminder,
+                            onUpsertPrepTask = vm::upsertTripPrepTask,
+                            onDeletePrepTask = vm::deleteTripPrepTask,
                             onUpsertTask = vm::upsertTask,
                             onAddCustomSound = vm::upsertCustomSound,
-                            onRemoveCustomSound = vm::deleteCustomSound
+                            onRemoveCustomSound = vm::deleteCustomSound,
+                            onRenameCustomSound = vm::renameCustomSound,
+                            onCheckSoundUsages = vm::findSoundUsages
                         )
                     }
                 }

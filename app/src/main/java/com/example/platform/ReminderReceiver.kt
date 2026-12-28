@@ -31,6 +31,7 @@ class ReminderReceiver : BroadcastReceiver() {
         val soundUri = intent.getStringExtra("sound_uri")
         val volume = intent.getFloatExtra("volume", 0.85f)
         val entityId = intent.getLongExtra("entity_id", 0L)
+        val occurrenceDateIso = intent.getStringExtra("occurrence_date_iso")
 
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
@@ -47,26 +48,70 @@ class ReminderReceiver : BroadcastReceiver() {
                     "TRAVEL" -> "TRAVEL"
                     "TASK" -> "TASKS"
                     "SAKINAH" -> "SAKINAH"
+                    "NOTE" -> "NOTES"
                     else -> "APPOINTMENTS"
                 }
                 val group = groups.firstOrNull { it.groupKey == groupKey }
 
+                // 1. Validate that the underlying record still exists and is NOT deleted, disabled, or tombstoned.
+                var entityValid = true
+                if (app != null && settings != null && entityId > 0L) {
+                    val db = app.container.database
+                    entityValid = when (section) {
+                        "APPOINTMENT" -> {
+                            val allEvents = db.calendarDao().getAllEventsIncludingTombstonesOnce()
+                            val event = allEvents.firstOrNull { it.id == entityId }
+                            if (event == null || !event.reminderEnabled || event.isDeletedOccurrence) {
+                                false
+                            } else if (!event.isExceptionOverride && !occurrenceDateIso.isNullOrBlank()) {
+                                val skipped = ReminderReconciler.collectSkippedDateIsos(event, allEvents)
+                                occurrenceDateIso !in skipped
+                            } else true
+                        }
+                        "FINANCIAL" -> {
+                            val ob = db.lifeModulesDao().getObligationOnce(entityId)
+                            ob != null && !ob.isSettled
+                        }
+                        "MEDICATION" -> db.lifeModulesDao().getMedicationOnce(entityId) != null
+                        "OCCASION" -> db.lifeModulesDao().getOccasionsOnce().any { it.id == entityId }
+                        "STUDY" -> {
+                            val item = db.studyDao().getItemsOnce().firstOrNull { it.id == entityId }
+                            item != null && item.status != "COMPLETED" && item.status != "CANCELLED"
+                        }
+                        "TASK" -> {
+                            val task = db.calendarDao().observeTasks().first().firstOrNull { it.id == entityId }
+                            task != null && task.reminderEnabled && !task.isCompleted && task.trashDeletedAtMillis == null
+                        }
+                        "NOTE" -> {
+                            val note = db.calendarDao().observeNotes().first().firstOrNull { it.id == entityId }
+                            note != null && note.reminderEnabled && !note.isArchived && note.trashDeletedAtMillis == null
+                        }
+                        else -> true
+                    }
+                    if (!entityValid) {
+                        app.container.reminderScheduler.cancelAlarmAndNotification(reqCode)
+                    }
+                }
+
+                // 2. Refresh countdown/widgets for prayer alerts regardless of suppression.
                 if (section == "PRAYER" && app != null && settings != null) {
                     val prayerConfigs = runCatching { app.container.repository.getAllPrayerConfigsOnce() }.getOrDefault(emptyList())
                     runCatching { PrayerCountdownNotifier.update(context, settings, prayerConfigs) }
                     runCatching { MawaqeetPrayerWidget.requestRefresh(context) }
                 }
 
-                if (settings != null) {
-                    if (!settings.globalNotifsEnabled) return@launch
-                    if (group != null && !group.inheritGlobal && !group.enabledOverride) return@launch
-                    // Respect quiet hours unless section is exempt
-                    if (settings.quietHoursEnabled) {
-                        val exempt = settings.quietHoursExemptCsv.split(',').map { it.trim() }.toSet()
-                        if (groupKey !in exempt && isInQuietHours(settings.quietHoursStart, settings.quietHoursEnd, settings.timeZoneId)) {
-                            return@launch
-                        }
-                    }
+                // 3. ALWAYS reschedule next recurring occurrence BEFORE suppression checks so quiet hours
+                //    or temporary notification disabling NEVER terminate a recurrence chain!
+                if (app != null && settings != null && entityId > 0L) {
+                    rescheduleNextOccurrenceIfNeeded(app, settings, section, entityId)
+                }
+
+                // Abort display cleanly if the entity/occurrence was deleted or invalidated.
+                if (!entityValid) return@launch
+
+                // 4. Honor user notification toggles & quiet hours for DISPLAY only.
+                if (settings != null && shouldSuppressDisplay(settings, group, groupKey)) {
+                    return@launch
                 }
 
                 val displayTitle = if (settings?.hideSensitiveNotifContent == true && groupKey != "PRAYER") {
@@ -98,19 +143,22 @@ class ReminderReceiver : BroadcastReceiver() {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
 
-                val channelId = when (section) {
-                    "PRAYER" -> NotificationChannels.PRAYER
-                    "MEDICATION" -> NotificationChannels.MEDICATION
-                    "OCCASION" -> NotificationChannels.OCCASIONS
-                    "FINANCIAL" -> NotificationChannels.FINANCIAL
-                    "STUDY" -> NotificationChannels.STUDY
-                    "TRAVEL" -> NotificationChannels.TRAVEL
-                    "TASK" -> NotificationChannels.TASKS
-                    "SAKINAH" -> NotificationChannels.SAKINAH
-                    else -> NotificationChannels.APPOINTMENTS
+                val isStandardMode = alertMode.equals("STANDARD", ignoreCase = true)
+                val canLaunchDirect = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || Settings.canDrawOverlays(context)
+                val willLaunchAlertActivity = !isStandardMode && alertMode == "FULLSCREEN" && canLaunchDirect
+
+                val channelId = if (app != null) {
+                    app.container.reminderScheduler.ensureNotificationChannels()
+                    app.container.reminderScheduler.ensureSoundChannel(
+                        section = section,
+                        soundKey = soundKey,
+                        soundUri = soundUri,
+                        silentForActivity = willLaunchAlertActivity
+                    )
+                } else {
+                    NotificationChannels.baseChannelForSection(section)
                 }
 
-                app?.container?.reminderScheduler?.ensureNotificationChannels()
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 val builder = NotificationCompat.Builder(context, channelId)
                     .setSmallIcon(R.mipmap.ic_launcher)
@@ -121,7 +169,7 @@ class ReminderReceiver : BroadcastReceiver() {
                     .setAutoCancel(true)
                     .setContentIntent(fullScreenPi)
 
-                if (alertMode == "FULLSCREEN") {
+                if (!isStandardMode && alertMode == "FULLSCREEN") {
                     builder.setFullScreenIntent(fullScreenPi, true)
                 }
                 if (settings?.hideSensitiveNotifContent == true) {
@@ -130,40 +178,8 @@ class ReminderReceiver : BroadcastReceiver() {
 
                 runCatching { nm.notify(reqCode, builder.build()) }
 
-                // Only start AlertActivity directly when overlay permission is granted;
-                // on Android 10+ background activity launches are otherwise silently blocked.
-                val canLaunchDirect = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || Settings.canDrawOverlays(context)
-                if (alertMode == "FULLSCREEN" && canLaunchDirect) {
+                if (willLaunchAlertActivity) {
                     runCatching { context.startActivity(alertIntent) }
-                }
-
-                // Re-schedule next occurrence for recurring alerts without waiting for app launch
-                if (app != null && settings != null && entityId > 0L) {
-                    val scheduler = app.container.reminderScheduler
-                    val db = app.container.database
-                    val nextNow = System.currentTimeMillis() + 2_000L
-                    runCatching {
-                        when (section) {
-                            "APPOINTMENT" -> db.calendarDao().getEventByIdOnce(entityId)?.let {
-                                ReminderReconciler.scheduleEvent(scheduler, it, settings.timeZoneId, nextNow)
-                            }
-                            "OCCASION" -> db.lifeModulesDao().getOccasionsOnce().firstOrNull { it.id == entityId }?.let {
-                                ReminderReconciler.scheduleOccasion(scheduler, it, settings.timeZoneId, nextNow)
-                            }
-                            "FINANCIAL" -> db.lifeModulesDao().getObligationOnce(entityId)?.let {
-                                ReminderReconciler.scheduleFinancial(scheduler, it, settings.timeZoneId, nextNow)
-                            }
-                            "MEDICATION" -> db.lifeModulesDao().getMedicationOnce(entityId)?.let {
-                                ReminderReconciler.scheduleMedication(scheduler, it, settings.timeZoneId, nextNow)
-                            }
-                            "STUDY" -> db.studyDao().getItemsOnce().firstOrNull { it.id == entityId }?.let {
-                                ReminderReconciler.scheduleStudyItem(scheduler, it, settings.timeZoneId, nextNow)
-                            }
-                            "TASK" -> db.calendarDao().observeTasks().first().firstOrNull { it.id == entityId }?.let {
-                                ReminderReconciler.scheduleTask(scheduler, it, settings.timeZoneId, nextNow)
-                            }
-                        }
-                    }
                 }
             } finally {
                 pendingResult.finish()
@@ -171,24 +187,84 @@ class ReminderReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun isInQuietHours(startStr: String, endStr: String, timeZoneId: String): Boolean {
-        val start = parseMinutes(startStr) ?: return false
-        val end = parseMinutes(endStr) ?: return false
-        val zone = runCatching { ZoneId.of(timeZoneId) }.getOrDefault(ZoneId.systemDefault())
-        val now = Instant.now().atZone(zone)
-        val cur = now.hour * 60 + now.minute
-        return if (start <= end) {
-            cur in start until end
-        } else {
-            cur >= start || cur < end
+    private suspend fun rescheduleNextOccurrenceIfNeeded(
+        app: MawaqeetApp,
+        settings: com.example.data.local.AppSettingsEntity,
+        section: String,
+        entityId: Long
+    ) {
+        val scheduler = app.container.reminderScheduler
+        val db = app.container.database
+        val nextNow = System.currentTimeMillis() + 2_000L
+        runCatching {
+            when (section) {
+                "APPOINTMENT" -> {
+                    val allEvents = db.calendarDao().getAllEventsIncludingTombstonesOnce()
+                    allEvents.firstOrNull { it.id == entityId }?.let {
+                        ReminderReconciler.scheduleEvent(scheduler, it, settings.timeZoneId, nextNow, allEvents)
+                    }
+                }
+                "OCCASION" -> db.lifeModulesDao().getOccasionsOnce().firstOrNull { it.id == entityId }?.let {
+                    ReminderReconciler.scheduleOccasion(scheduler, it, settings.timeZoneId, nextNow)
+                }
+                "FINANCIAL" -> db.lifeModulesDao().getObligationOnce(entityId)?.let {
+                    ReminderReconciler.scheduleFinancial(scheduler, it, settings.timeZoneId, nextNow)
+                }
+                "MEDICATION" -> db.lifeModulesDao().getMedicationOnce(entityId)?.let {
+                    ReminderReconciler.scheduleMedication(scheduler, it, settings.timeZoneId, nextNow)
+                }
+                "STUDY" -> db.studyDao().getItemsOnce().firstOrNull { it.id == entityId }?.let {
+                    ReminderReconciler.scheduleStudyItem(scheduler, it, settings.timeZoneId, nextNow)
+                }
+                "TASK" -> db.calendarDao().observeTasks().first().firstOrNull { it.id == entityId }?.let {
+                    ReminderReconciler.scheduleTask(scheduler, it, settings.timeZoneId, nextNow)
+                }
+            }
         }
     }
 
-    private fun parseMinutes(hhmm: String): Int? {
-        val p = hhmm.trim().split(':')
-        if (p.size < 2) return null
-        val h = p[0].toIntOrNull() ?: return null
-        val m = p[1].toIntOrNull() ?: return null
-        return if (h in 0..23 && m in 0..59) h * 60 + m else null
+    companion object {
+        fun shouldSuppressDisplay(
+            settings: com.example.data.local.AppSettingsEntity,
+            group: com.example.data.local.NotificationGroupEntity?,
+            groupKey: String,
+            nowInstant: Instant = Instant.now()
+        ): Boolean {
+            if (!settings.globalNotifsEnabled) return true
+            if (group != null && !group.inheritGlobal && !group.enabledOverride) return true
+            if (settings.quietHoursEnabled) {
+                val exempt = settings.quietHoursExemptCsv.split(',').map { it.trim() }.toSet()
+                if (groupKey !in exempt && isInQuietHours(settings.quietHoursStart, settings.quietHoursEnd, settings.timeZoneId, nowInstant)) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        fun isInQuietHours(
+            startStr: String,
+            endStr: String,
+            timeZoneId: String,
+            nowInstant: Instant = Instant.now()
+        ): Boolean {
+            val start = parseMinutes(startStr) ?: return false
+            val end = parseMinutes(endStr) ?: return false
+            val zone = runCatching { ZoneId.of(timeZoneId) }.getOrDefault(ZoneId.systemDefault())
+            val now = nowInstant.atZone(zone)
+            val cur = now.hour * 60 + now.minute
+            return if (start <= end) {
+                cur in start until end
+            } else {
+                cur >= start || cur < end
+            }
+        }
+
+        private fun parseMinutes(hhmm: String): Int? {
+            val p = hhmm.trim().split(':')
+            if (p.size < 2) return null
+            val h = p[0].toIntOrNull() ?: return null
+            val m = p[1].toIntOrNull() ?: return null
+            return if (h in 0..23 && m in 0..59) h * 60 + m else null
+        }
     }
 }

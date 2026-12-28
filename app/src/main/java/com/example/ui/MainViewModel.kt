@@ -13,6 +13,7 @@ import com.example.domain.home.UpcomingCarouselItem
 import com.example.platform.FloatingDhikrService
 import com.example.platform.LocalMediaStorage
 import com.example.platform.MawaqeetPrayerWidget
+import com.example.platform.LocationAcquisitionResult
 import com.example.platform.LocationTrackingManager
 import com.example.platform.PrayerCountdownNotifier
 import com.example.platform.ReminderReconciler
@@ -56,6 +57,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val prayerConfigs: StateFlow<List<PrayerConfigEntity>> = repository.prayerConfigsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val prayerNotifications: StateFlow<List<PrayerNotificationEntity>> = repository.prayerNotificationsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val sunnahProgress: StateFlow<SunnahRawatibProgressEntity> = repository.sunnahProgressFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SunnahRawatibProgressEntity())
 
@@ -71,6 +75,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val calendarEvents: StateFlow<List<CalendarEventEntity>> = repository.calendarEventsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val calendarEventsForExpansion: StateFlow<List<CalendarEventEntity>> = repository.calendarEventsForExpansionFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val tasks: StateFlow<List<TaskEntity>> = repository.tasksFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -84,6 +91,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val medications: StateFlow<List<MedicationEntity>> = repository.medicationsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val medicationReminders: StateFlow<List<MedicationReminderEntity>> = repository.medicationRemindersFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val doseLogs: StateFlow<List<MedicationDoseLogEntity>> = repository.doseLogsFlow
@@ -122,6 +132,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val tripAttachments: StateFlow<List<TripAttachmentEntity>> = extRepository.tripAttachmentsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val tripReminders: StateFlow<List<TripReminderEntity>> = extRepository.tripRemindersFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val tripPrepTasks: StateFlow<List<TripPrepTaskEntity>> = extRepository.tripPrepTasksFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Extended Notes
@@ -268,6 +280,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private var lastForegroundLocationRefreshMillis = 0L
+    private var lastForegroundRefreshAttemptMillis = 0L
+    private var foregroundRefreshInFlight = false
 
     fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) {
         // Apply immediately in memory for zero-frame visual updates (theme, bg, radius, font, switches)
@@ -289,10 +303,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             if (locationControlsChanged &&
                 updatedSettings.gpsEnabled &&
-                updatedSettings.autoCityUpdateEnabled &&
                 !updatedSettings.locationPinned
             ) {
                 refreshLocationIfNeeded(force = true)
+            }
+
+            val notificationControlsChanged =
+                (!previousSettings.globalNotifsEnabled && updatedSettings.globalNotifsEnabled) ||
+                previousSettings.quietHoursEnabled != updatedSettings.quietHoursEnabled ||
+                previousSettings.quietHoursStart != updatedSettings.quietHoursStart ||
+                previousSettings.quietHoursEnd != updatedSettings.quietHoursEnd ||
+                previousSettings.timeZoneId != updatedSettings.timeZoneId
+
+            if (notificationControlsChanged) {
+                ReminderReconciler.reconcileAll(app.applicationContext)
             }
             reschedulePrayers()
             MawaqeetPrayerWidget.requestRefresh(app)
@@ -300,26 +324,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Called when the app becomes visible. It refreshes location once, then relies on the OS-
-     * throttled background subscription for meaningful movement events.
+     * Called when the app becomes visible. Only stamps [lastForegroundLocationRefreshMillis]
+     * after a real location fix is acquired, and does not require background auto-update
+     * permission or toggle for foreground refreshes.
      */
     fun refreshLocationIfNeeded(force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!force && now - lastForegroundLocationRefreshMillis < 15L * 60L * 1_000L) return
-        lastForegroundLocationRefreshMillis = now
+        if (!force && (foregroundRefreshInFlight || now - lastForegroundRefreshAttemptMillis < 10_000L)) return
 
         viewModelScope.launch {
             try {
                 repository.ensureInitialized()
                 val current = repository.getSettingsOnce()
                 LocationTrackingManager.reconcile(app.applicationContext, current)
-                if (!current.gpsEnabled || !current.autoCityUpdateEnabled || current.locationPinned ||
+                if (!current.gpsEnabled || current.locationPinned ||
                     !LocationTrackingManager.hasForegroundPermission(app.applicationContext)
                 ) return@launch
 
-                // Request GPS immediately; city matching runs after the local catalogue is ready.
-                LocationTrackingManager.requestForegroundRefresh(app.applicationContext)
+                foregroundRefreshInFlight = true
+                lastForegroundRefreshAttemptMillis = System.currentTimeMillis()
+                LocationTrackingManager.requestForegroundRefresh(app.applicationContext) { result, _ ->
+                    foregroundRefreshInFlight = false
+                    if (result is LocationAcquisitionResult.Success) {
+                        lastForegroundLocationRefreshMillis = System.currentTimeMillis()
+                    }
+                }
             } catch (error: Exception) {
+                foregroundRefreshInFlight = false
                 Log.w("MawaqeetLocation", "Foreground location refresh was skipped.", error)
             }
         }
@@ -353,11 +385,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun upsertPrayerNotification(notification: PrayerNotificationEntity) {
+        viewModelScope.launch {
+            repository.upsertPrayerNotification(notification)
+            reschedulePrayers()
+        }
+    }
+
+    fun deletePrayerNotification(notification: PrayerNotificationEntity) {
+        viewModelScope.launch {
+            val reqCode = 1500 + (notification.id.toInt() and 0x7FFF)
+            scheduler.cancelAlarmAndNotification(reqCode)
+            repository.deletePrayerNotification(notification)
+            reschedulePrayers()
+        }
+    }
+
     private fun reschedulePrayers() {
         viewModelScope.launch {
             val s = repository.getSettingsOnce()
             val cfgs = repository.getAllPrayerConfigsOnce()
-            scheduler.schedulePrayerReminders(s, cfgs)
+            val customNotifs = app.container.database.settingsDao().getAllPrayerNotificationsOnce()
+            scheduler.schedulePrayerReminders(s, cfgs, customNotifs)
             PrayerCountdownNotifier.update(app.applicationContext, s, cfgs)
         }
     }
@@ -474,30 +523,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.changeCategoryAndAllBlocksColor(categoryId, colorKey) }
     fun upsertCustomSound(sound: CustomSoundEntity) = viewModelScope.launch { repository.upsertCustomSound(sound) }
     fun deleteCustomSound(sound: CustomSoundEntity) = viewModelScope.launch { repository.deleteCustomSound(sound) }
+    fun renameCustomSound(sound: CustomSoundEntity, newName: String) = viewModelScope.launch {
+        repository.renameCustomSound(sound.id, newName)
+    }
+    suspend fun findSoundUsages(uriString: String): List<String> = withContext(Dispatchers.IO) {
+        repository.findSoundUsages(uriString)
+    }
 
     fun applyRecurringEdit(original: CalendarEventEntity, updated: CalendarEventEntity, scope: RecurrenceScope) =
         viewModelScope.launch {
-            repository.applyRecurringEdit(original, updated, scope, settings.value.timeZoneId)
+            val deletedIds = repository.applyRecurringEdit(original, updated, scope, settings.value.timeZoneId)
+            ReminderReconciler.cancelEventIds(scheduler, deletedIds)
             ReminderReconciler.reconcileAll(app.applicationContext)
         }
 
     fun applyRecurringDelete(occurrence: CalendarEventEntity, scope: RecurrenceScope) =
         viewModelScope.launch {
-            repository.applyRecurringDelete(occurrence, scope, settings.value.timeZoneId)
+            val deletedIds = repository.applyRecurringDelete(occurrence, scope, settings.value.timeZoneId)
+            ReminderReconciler.cancelEventIds(scheduler, deletedIds + occurrence.id)
             ReminderReconciler.reconcileAll(app.applicationContext)
         }
 
     fun upsertEvent(event: CalendarEventEntity) = viewModelScope.launch {
         val id = repository.upsertEvent(event)
         val saved = event.copy(id = if (event.id == 0L) id else event.id)
-        ReminderReconciler.scheduleEvent(scheduler, saved, settings.value.timeZoneId)
+        val allEvents = repository.calendarEventsForExpansionFlow.first()
+        ReminderReconciler.scheduleEvent(scheduler, saved, settings.value.timeZoneId, allEvents = allEvents)
     }
     fun deleteEvent(event: CalendarEventEntity) = viewModelScope.launch {
         repository.deleteEvent(event)
         ReminderReconciler.cancelEvent(scheduler, event.id)
+        ReminderReconciler.reconcileAll(app.applicationContext)
     }
     fun deleteFutureOccurrences(seriesId: String, fromMillis: Long) = viewModelScope.launch {
-        repository.deleteFutureOccurrences(seriesId, fromMillis)
+        val deletedIds = repository.deleteFutureOccurrences(seriesId, fromMillis)
+        ReminderReconciler.cancelEventIds(scheduler, deletedIds)
         ReminderReconciler.reconcileAll(app.applicationContext)
     }
     fun updateWholeSeries(event: CalendarEventEntity) = viewModelScope.launch {
@@ -535,7 +595,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun deleteMedication(med: MedicationEntity) = viewModelScope.launch {
         ReminderReconciler.cancelMedication(scheduler, med.id)
+        medicationReminders.value.filter { it.medicationId == med.id }.forEach {
+            ReminderReconciler.cancelMedicationReminder(scheduler, it.id)
+        }
         repository.deleteMedication(med)
+    }
+    fun upsertMedicationReminder(reminder: MedicationReminderEntity) = viewModelScope.launch {
+        val id = repository.upsertMedicationReminder(reminder)
+        val saved = reminder.copy(id = if (reminder.id == 0L) id else reminder.id)
+        medications.value.firstOrNull { it.id == saved.medicationId }?.let { med ->
+            ReminderReconciler.cancelMedication(scheduler, med.id)
+            ReminderReconciler.scheduleMedicationReminder(scheduler, saved, med, settings.value.timeZoneId)
+        }
+    }
+    fun deleteMedicationReminder(reminder: MedicationReminderEntity) = viewModelScope.launch {
+        ReminderReconciler.cancelMedicationReminder(scheduler, reminder.id)
+        repository.deleteMedicationReminder(reminder)
     }
     fun recordDoseAction(log: MedicationDoseLogEntity, status: String) =
         viewModelScope.launch { repository.recordDoseAction(log, status) }
@@ -544,6 +619,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val id = repository.saveObligationWithInstallments(ob, installments)
             ReminderReconciler.scheduleFinancial(scheduler, ob.copy(id = if (ob.id == 0L) id else ob.id), settings.value.timeZoneId)
         }
+    fun upsertInstallment(installment: FinancialInstallmentEntity) = viewModelScope.launch {
+        repository.upsertInstallment(installment)
+    }
+    fun deleteInstallment(installment: FinancialInstallmentEntity) = viewModelScope.launch {
+        repository.deleteInstallment(installment)
+    }
+    fun markInstallmentPaid(installment: FinancialInstallmentEntity, paid: Boolean) = viewModelScope.launch {
+        repository.markInstallmentPaid(installment, paid)
+    }
     fun recordPayment(obligationId: Long, amount: Double, method: String, notes: String) =
         viewModelScope.launch { repository.recordPartialPayment(obligationId, amount, method, notes) }
     fun deleteObligation(ob: FinancialObligationEntity) = viewModelScope.launch {
@@ -574,12 +658,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun deleteTrip(t: TripEntity, deleteLinkedTasks: Boolean, softTrash: Boolean = true) = viewModelScope.launch {
         tripReminders.value.filter { it.tripId == t.id }.forEach { ReminderReconciler.cancelTripReminder(scheduler, it.id) }
+        tripPrepTasks.value.filter { it.tripId == t.id }.forEach { ReminderReconciler.cancelTripPrepTaskReminder(scheduler, it.id) }
         extRepository.deleteTrip(t, deleteLinkedTasks, softTrash)
     }
     fun restoreTrip(t: TripEntity, restoreLinkedTasks: Boolean) = viewModelScope.launch {
         extRepository.restoreTrip(t, restoreLinkedTasks)
         tripReminders.value.filter { it.tripId == t.id }.forEach {
             ReminderReconciler.scheduleTripReminder(scheduler, it, t.copy(trashDeletedAtMillis = null))
+        }
+        tripPrepTasks.value.filter { it.tripId == t.id }.forEach {
+            ReminderReconciler.scheduleTripPrepTaskReminder(scheduler, it, t.copy(trashDeletedAtMillis = null))
         }
     }
     fun upsertTripStop(s: TripStopEntity) = viewModelScope.launch { extRepository.upsertTripStop(s) }
@@ -604,11 +692,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ReminderReconciler.cancelTripReminder(scheduler, r.id)
         extRepository.deleteTripReminder(r)
     }
+    fun upsertTripPrepTask(pt: TripPrepTaskEntity) = viewModelScope.launch {
+        val id = extRepository.upsertTripPrepTask(pt)
+        val saved = pt.copy(id = if (pt.id == 0L) id else pt.id)
+        trips.value.firstOrNull { it.id == saved.tripId }?.let {
+            ReminderReconciler.scheduleTripPrepTaskReminder(scheduler, saved, it)
+        }
+    }
+    fun deleteTripPrepTask(pt: TripPrepTaskEntity) = viewModelScope.launch {
+        ReminderReconciler.cancelTripPrepTaskReminder(scheduler, pt.id)
+        extRepository.deleteTripPrepTask(pt)
+    }
 
     // Notes
-    fun upsertNote(note: NoteEntity) = viewModelScope.launch { repository.upsertNote(note) }
-    fun deleteNotePermanent(note: NoteEntity) = viewModelScope.launch { repository.deleteNote(note) }
-    fun trashNotes(ids: List<Long>) = viewModelScope.launch { extRepository.trashNotes(ids) }
+    fun upsertNote(note: NoteEntity) = viewModelScope.launch {
+        val id = repository.upsertNote(note)
+        val saved = note.copy(id = if (note.id == 0L) id else note.id)
+        ReminderReconciler.scheduleNote(scheduler, saved)
+    }
+    fun deleteNotePermanent(note: NoteEntity) = viewModelScope.launch {
+        ReminderReconciler.cancelNote(scheduler, note.id)
+        repository.deleteNote(note)
+    }
+    fun trashNotes(ids: List<Long>) = viewModelScope.launch {
+        ids.forEach { ReminderReconciler.cancelNote(scheduler, it) }
+        extRepository.trashNotes(ids)
+    }
     fun restoreNotes(ids: List<Long>) = viewModelScope.launch { extRepository.restoreNotes(ids) }
     fun upsertNoteFolder(f: NoteFolderEntity) = viewModelScope.launch { extRepository.upsertNoteFolder(f) }
     fun deleteNoteFolder(f: NoteFolderEntity, trashNotes: Boolean) =
@@ -676,7 +785,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteDailyLimit(l: SakinahDailyLimitEntity) = viewModelScope.launch { extRepository.deleteDailyLimit(l) }
 
     // System Meta & Reset
-    fun upsertNotificationGroup(g: NotificationGroupEntity) = viewModelScope.launch { extRepository.upsertNotificationGroup(g) }
+    fun upsertNotificationGroup(g: NotificationGroupEntity) = viewModelScope.launch {
+        extRepository.upsertNotificationGroup(g)
+        if (g.inheritGlobal || g.enabledOverride) {
+            ReminderReconciler.reconcileAll(app.applicationContext)
+        }
+    }
     fun recordBackupMetadata(m: BackupMetadataEntity) = viewModelScope.launch { extRepository.recordBackupMetadata(m) }
     fun resetSettingsOnly() = viewModelScope.launch { extRepository.resetSettingsOnlyKeepingData() }
     fun fullResetPreservingBackups() = viewModelScope.launch {

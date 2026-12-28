@@ -27,6 +27,9 @@ object ReminderReconciler {
     private const val STUDY_REQ_BASE = 50_000_000
     private const val FINANCIAL_REQ_BASE = 60_000_000
     private const val TASK_REQ_BASE = 70_000_000
+    private const val NOTE_REQ_BASE = 80_000_000
+    private const val MED_REM_REQ_BASE = 90_000_000
+    private const val TRIP_PREP_REQ_BASE = 95_000_000
     private const val MAX_OCCASION_SLOTS = 8
     private const val MAX_FINANCIAL_SLOTS = 6
     private const val MAX_MED_SLOTS = 12
@@ -41,15 +44,25 @@ object ReminderReconciler {
     fun financialRequestCode(obligationId: Long, slot: Int): Int =
         FINANCIAL_REQ_BASE + ((obligationId.toInt().and(0x7FFFF)) * 10) + slot.coerceIn(0, MAX_FINANCIAL_SLOTS - 1)
     fun taskRequestCode(taskId: Long): Int = TASK_REQ_BASE + (taskId.toInt().and(0xFFFFF))
+    fun noteRequestCode(noteId: Long): Int = NOTE_REQ_BASE + (noteId.toInt().and(0xFFFFF))
+    fun medicationReminderRequestCode(reminderId: Long): Int = MED_REM_REQ_BASE + (reminderId.toInt().and(0xFFFFF))
+    fun tripPrepTaskRequestCode(prepTaskId: Long): Int = TRIP_PREP_REQ_BASE + (prepTaskId.toInt().and(0xFFFFF))
 
-    fun scheduleEvent(scheduler: ReminderScheduler, event: CalendarEventEntity, timeZoneId: String, nowMillis: Long = System.currentTimeMillis()) {
+    fun scheduleEvent(
+        scheduler: ReminderScheduler,
+        event: CalendarEventEntity,
+        timeZoneId: String,
+        nowMillis: Long = System.currentTimeMillis(),
+        allEvents: List<CalendarEventEntity> = emptyList()
+    ): Int? {
         val reqCode = eventRequestCode(event.id)
-        scheduler.cancelAlarm(reqCode)
-        scheduler.cancelAlarm(40000 + event.id.toInt())
-        if (!event.reminderEnabled || event.isDeletedOccurrence) return
+        scheduler.cancelAlarmAndNotification(reqCode)
+        scheduler.cancelAlarmAndNotification(40000 + event.id.toInt())
+        if (!event.reminderEnabled || event.isDeletedOccurrence) return null
 
-        val trigger = computeNextEventTrigger(event, nowMillis, timeZoneId) ?: return
-        scheduler.scheduleSingleReminder(
+        val next = computeNextEventOccurrence(event, allEvents, nowMillis, timeZoneId) ?: return null
+        val (occDateIso, trigger) = next
+        val scheduled = scheduler.scheduleSingleReminder(
             requestCode = reqCode,
             triggerMillis = trigger,
             section = if (event.sourceType == "TRIP") "TRAVEL" else "APPOINTMENT",
@@ -61,17 +74,24 @@ object ReminderReconciler {
             snoozeAllowed = true,
             soundKey = event.alertSoundKey,
             soundUri = event.alertSoundUri,
-            entityId = event.id
+            entityId = event.id,
+            occurrenceDateIso = occDateIso
         )
+        return if (scheduled) reqCode else null
     }
 
     fun cancelEvent(scheduler: ReminderScheduler, eventId: Long) {
-        scheduler.cancelAlarm(eventRequestCode(eventId))
-        scheduler.cancelAlarm(40000 + eventId.toInt())
+        scheduler.cancelAlarmAndNotification(eventRequestCode(eventId))
+        scheduler.cancelAlarmAndNotification(40000 + eventId.toInt())
     }
 
-    fun scheduleOccasion(scheduler: ReminderScheduler, occasion: OccasionEntity, timeZoneId: String, nowMillis: Long = System.currentTimeMillis()) {
+    fun cancelEventIds(scheduler: ReminderScheduler, eventIds: Collection<Long>) {
+        eventIds.distinct().forEach { id -> cancelEvent(scheduler, id) }
+    }
+
+    fun scheduleOccasion(scheduler: ReminderScheduler, occasion: OccasionEntity, timeZoneId: String, nowMillis: Long = System.currentTimeMillis()): Set<Int> {
         cancelOccasion(scheduler, occasion.id)
+        val activeCodes = mutableSetOf<Int>()
         val triggers = computeNextOccasionTriggers(occasion, nowMillis, timeZoneId)
         triggers.take(MAX_OCCASION_SLOTS).forEachIndexed { slot, (offsetMinutes, triggerMs) ->
             val label = when {
@@ -80,30 +100,36 @@ object ReminderReconciler {
                 offsetMinutes >= 60 -> "متبقٍ ${offsetMinutes / 60} ساعة"
                 else -> "متبقٍ $offsetMinutes دقيقة"
             }
-            scheduler.scheduleSingleReminder(
-                requestCode = occasionRequestCode(occasion.id, slot),
-                triggerMillis = triggerMs,
-                section = "OCCASION",
-                title = occasion.name,
-                subtitle = label,
-                alertMode = occasion.alertMode,
-                soundKey = occasion.alertSoundKey,
-                soundUri = occasion.alertSoundUri,
-                snoozeAllowed = true,
-                entityId = occasion.id
-            )
+            val code = occasionRequestCode(occasion.id, slot)
+            if (scheduler.scheduleSingleReminder(
+                    requestCode = code,
+                    triggerMillis = triggerMs,
+                    section = "OCCASION",
+                    title = occasion.name,
+                    subtitle = label,
+                    alertMode = occasion.alertMode,
+                    soundKey = occasion.alertSoundKey,
+                    soundUri = occasion.alertSoundUri,
+                    snoozeAllowed = true,
+                    entityId = occasion.id
+                )
+            ) {
+                activeCodes += code
+            }
         }
+        return activeCodes
     }
 
     fun cancelOccasion(scheduler: ReminderScheduler, occasionId: Long) {
         for (slot in 0 until MAX_OCCASION_SLOTS) {
-            scheduler.cancelAlarm(occasionRequestCode(occasionId, slot))
+            scheduler.cancelAlarmAndNotification(occasionRequestCode(occasionId, slot))
         }
     }
 
-    fun scheduleFinancial(scheduler: ReminderScheduler, ob: FinancialObligationEntity, timeZoneId: String, nowMillis: Long = System.currentTimeMillis()) {
+    fun scheduleFinancial(scheduler: ReminderScheduler, ob: FinancialObligationEntity, timeZoneId: String, nowMillis: Long = System.currentTimeMillis()): Set<Int> {
         cancelFinancial(scheduler, ob.id)
-        if (ob.isSettled) return
+        if (ob.isSettled || !ob.isEnabled) return emptySet()
+        val activeCodes = mutableSetOf<Int>()
         val triggers = computeNextFinancialTriggers(ob, nowMillis, timeZoneId)
         triggers.take(MAX_FINANCIAL_SLOTS).forEachIndexed { slot, (offsetMinutes, triggerMs) ->
             val label = when {
@@ -112,33 +138,38 @@ object ReminderReconciler {
                 offsetMinutes >= 60 -> "متبقٍ ${offsetMinutes / 60} ساعة على الاستحقاق"
                 else -> "متبقٍ $offsetMinutes دقيقة على الاستحقاق"
             }
-            scheduler.scheduleSingleReminder(
-                requestCode = financialRequestCode(ob.id, slot),
-                triggerMillis = triggerMs,
-                section = "FINANCIAL",
-                title = ob.title,
-                subtitle = label,
-                alertMode = ob.alertMode,
-                soundKey = ob.alertSoundKey,
-                soundUri = ob.alertSoundUri,
-                snoozeAllowed = true,
-                entityId = ob.id
-            )
+            val code = financialRequestCode(ob.id, slot)
+            if (scheduler.scheduleSingleReminder(
+                    requestCode = code,
+                    triggerMillis = triggerMs,
+                    section = "FINANCIAL",
+                    title = ob.title,
+                    subtitle = label,
+                    alertMode = ob.alertMode,
+                    soundKey = ob.alertSoundKey,
+                    soundUri = ob.alertSoundUri,
+                    snoozeAllowed = true,
+                    entityId = ob.id
+                )
+            ) {
+                activeCodes += code
+            }
         }
+        return activeCodes
     }
 
     fun cancelFinancial(scheduler: ReminderScheduler, obligationId: Long) {
         for (slot in 0 until MAX_FINANCIAL_SLOTS) {
-            scheduler.cancelAlarm(financialRequestCode(obligationId, slot))
+            scheduler.cancelAlarmAndNotification(financialRequestCode(obligationId, slot))
         }
     }
 
-    fun scheduleTask(scheduler: ReminderScheduler, task: TaskEntity, timeZoneId: String, nowMillis: Long = System.currentTimeMillis()) {
+    fun scheduleTask(scheduler: ReminderScheduler, task: TaskEntity, timeZoneId: String, nowMillis: Long = System.currentTimeMillis()): Int? {
         val reqCode = taskRequestCode(task.id)
-        scheduler.cancelAlarm(reqCode)
-        if (!task.reminderEnabled || task.isCompleted || task.trashDeletedAtMillis != null) return
-        val trigger = computeNextTaskTrigger(task, nowMillis, timeZoneId) ?: return
-        scheduler.scheduleSingleReminder(
+        scheduler.cancelAlarmAndNotification(reqCode)
+        if (!task.reminderEnabled || task.isCompleted || task.trashDeletedAtMillis != null) return null
+        val trigger = computeNextTaskTrigger(task, nowMillis, timeZoneId) ?: return null
+        val ok = scheduler.scheduleSingleReminder(
             requestCode = reqCode,
             triggerMillis = trigger,
             section = "TASK",
@@ -150,45 +181,114 @@ object ReminderReconciler {
             snoozeAllowed = true,
             entityId = task.id
         )
+        return if (ok) reqCode else null
     }
 
     fun cancelTask(scheduler: ReminderScheduler, taskId: Long) {
-        scheduler.cancelAlarm(taskRequestCode(taskId))
+        scheduler.cancelAlarmAndNotification(taskRequestCode(taskId))
     }
 
-    fun scheduleMedication(scheduler: ReminderScheduler, med: MedicationEntity, timeZoneId: String, nowMillis: Long = System.currentTimeMillis()) {
+    fun scheduleMedication(scheduler: ReminderScheduler, med: MedicationEntity, timeZoneId: String, nowMillis: Long = System.currentTimeMillis()): Set<Int> {
         cancelMedication(scheduler, med.id)
+        val activeCodes = mutableSetOf<Int>()
         val triggers = computeNextMedicationTriggers(med, nowMillis, timeZoneId)
         triggers.take(MAX_MED_SLOTS).forEachIndexed { slot, triggerMs ->
-            scheduler.scheduleSingleReminder(
-                requestCode = medicationRequestCode(med.id, slot),
-                triggerMillis = triggerMs,
-                section = "MEDICATION",
-                title = "موعد جرعة: ${med.name}",
-                subtitle = med.doseText.ifBlank { med.instructions.ifBlank { "التزم بتعليمات الطبيب" } },
-                alertMode = med.alertMode,
-                soundKey = med.alertSoundKey,
-                soundUri = med.alertSoundUri,
-                volume = med.alertVolume,
-                snoozeAllowed = true,
-                entityId = med.id
-            )
+            val code = medicationRequestCode(med.id, slot)
+            if (scheduler.scheduleSingleReminder(
+                    requestCode = code,
+                    triggerMillis = triggerMs,
+                    section = "MEDICATION",
+                    title = "موعد جرعة: ${med.name}",
+                    subtitle = med.doseText.ifBlank { med.instructions.ifBlank { "التزم بتعليمات الطبيب" } },
+                    alertMode = med.alertMode,
+                    soundKey = med.alertSoundKey,
+                    soundUri = med.alertSoundUri,
+                    volume = med.alertVolume,
+                    snoozeAllowed = true,
+                    entityId = med.id
+                )
+            ) {
+                activeCodes += code
+            }
         }
+        return activeCodes
     }
 
     fun cancelMedication(scheduler: ReminderScheduler, medId: Long) {
         for (slot in 0 until MAX_MED_SLOTS) {
-            scheduler.cancelAlarm(medicationRequestCode(medId, slot))
+            scheduler.cancelAlarmAndNotification(medicationRequestCode(medId, slot))
         }
     }
 
-    fun scheduleTripReminder(scheduler: ReminderScheduler, reminder: TripReminderEntity, trip: TripEntity, nowMillis: Long = System.currentTimeMillis()) {
+    fun scheduleMedicationReminder(
+        scheduler: ReminderScheduler,
+        reminder: MedicationReminderEntity,
+        med: MedicationEntity,
+        timeZoneId: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Int? {
+        val reqCode = medicationReminderRequestCode(reminder.id)
+        scheduler.cancelAlarmAndNotification(reqCode)
+        if (!reminder.isEnabled) return null
+        if (med.pausedUntilEpochMillis != null && med.pausedUntilEpochMillis > nowMillis) return null
+        val trigger = computeNextMedicationReminderTrigger(reminder, nowMillis, timeZoneId) ?: return null
+        val ok = scheduler.scheduleSingleReminder(
+            requestCode = reqCode,
+            triggerMillis = trigger,
+            section = "MEDICATION",
+            title = reminder.label.ifBlank { "موعد جرعة: ${med.name}" },
+            subtitle = med.instructions.ifBlank { med.doseText.ifBlank { "تذكير الدواء" } },
+            alertMode = reminder.alertMode,
+            soundKey = reminder.soundKey,
+            soundUri = reminder.soundUri,
+            volume = reminder.volume,
+            snoozeAllowed = true,
+            entityId = med.id
+        )
+        return if (ok) reqCode else null
+    }
+
+    fun cancelMedicationReminder(scheduler: ReminderScheduler, reminderId: Long) {
+        scheduler.cancelAlarmAndNotification(medicationReminderRequestCode(reminderId))
+    }
+
+    fun scheduleNote(
+        scheduler: ReminderScheduler,
+        note: NoteEntity,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Int? {
+        val reqCode = noteRequestCode(note.id)
+        scheduler.cancelAlarmAndNotification(reqCode)
+        if (!note.reminderEnabled || note.isArchived || note.trashDeletedAtMillis != null) return null
+        val trigger = note.reminderEpochMillis ?: return null
+        if (trigger <= nowMillis) return null
+        val title = if (note.isLocked && note.lockVisibilityMode != "SHOW_TITLE") "تذكير لملاحظة مقفلة" else note.title.ifBlank { "تذكير ملاحظة" }
+        val ok = scheduler.scheduleSingleReminder(
+            requestCode = reqCode,
+            triggerMillis = trigger,
+            section = "NOTE",
+            title = title,
+            subtitle = if (note.isLocked) "افتح الملاحظة لعرض التفاصيل" else "تذكير ملاحظة",
+            alertMode = "POPUP",
+            soundKey = note.reminderSoundKey,
+            soundUri = note.reminderSoundUri,
+            snoozeAllowed = true,
+            entityId = note.id
+        )
+        return if (ok) reqCode else null
+    }
+
+    fun cancelNote(scheduler: ReminderScheduler, noteId: Long) {
+        scheduler.cancelAlarmAndNotification(noteRequestCode(noteId))
+    }
+
+    fun scheduleTripReminder(scheduler: ReminderScheduler, reminder: TripReminderEntity, trip: TripEntity, nowMillis: Long = System.currentTimeMillis()): Int? {
         val reqCode = tripReminderRequestCode(reminder.id)
-        scheduler.cancelAlarm(reqCode)
-        if (!reminder.isEnabled || trip.trashDeletedAtMillis != null || trip.isArchived) return
-        val trigger = trip.startEpochMillis - reminder.minutesBefore.toLong() * 60_000L
-        if (trigger <= nowMillis) return
-        scheduler.scheduleSingleReminder(
+        scheduler.cancelAlarmAndNotification(reqCode)
+        if (!reminder.isEnabled || trip.trashDeletedAtMillis != null || trip.isArchived) return null
+        val trigger = reminder.triggerEpochMillis ?: (trip.startEpochMillis - reminder.minutesBefore.toLong() * 60_000L)
+        if (trigger <= nowMillis) return null
+        val ok = scheduler.scheduleSingleReminder(
             requestCode = reqCode,
             triggerMillis = trigger,
             section = "TRAVEL",
@@ -200,17 +300,48 @@ object ReminderReconciler {
             snoozeAllowed = true,
             entityId = reminder.id
         )
+        return if (ok) reqCode else null
     }
 
     fun cancelTripReminder(scheduler: ReminderScheduler, reminderId: Long) {
-        scheduler.cancelAlarm(tripReminderRequestCode(reminderId))
+        scheduler.cancelAlarmAndNotification(tripReminderRequestCode(reminderId))
     }
 
-    fun scheduleStudyItem(scheduler: ReminderScheduler, item: StudyItemEntity, timeZoneId: String = ZoneId.systemDefault().id, nowMillis: Long = System.currentTimeMillis()) {
+    fun scheduleTripPrepTaskReminder(
+        scheduler: ReminderScheduler,
+        prepTask: TripPrepTaskEntity,
+        trip: TripEntity,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Int? {
+        val reqCode = tripPrepTaskRequestCode(prepTask.id)
+        scheduler.cancelAlarmAndNotification(reqCode)
+        if (!prepTask.reminderEnabled || prepTask.isCompleted || trip.trashDeletedAtMillis != null || trip.isArchived) return null
+        val trigger = prepTask.dueEpochMillis ?: return null
+        if (trigger <= nowMillis) return null
+        val ok = scheduler.scheduleSingleReminder(
+            requestCode = reqCode,
+            triggerMillis = trigger,
+            section = "TRAVEL",
+            title = "تجهيز رحلة: ${prepTask.title}",
+            subtitle = prepTask.description.ifBlank { trip.title },
+            alertMode = "POPUP",
+            soundKey = prepTask.alertSoundKey,
+            soundUri = prepTask.alertSoundUri,
+            snoozeAllowed = true,
+            entityId = prepTask.id
+        )
+        return if (ok) reqCode else null
+    }
+
+    fun cancelTripPrepTaskReminder(scheduler: ReminderScheduler, prepTaskId: Long) {
+        scheduler.cancelAlarmAndNotification(tripPrepTaskRequestCode(prepTaskId))
+    }
+
+    fun scheduleStudyItem(scheduler: ReminderScheduler, item: StudyItemEntity, timeZoneId: String = ZoneId.systemDefault().id, nowMillis: Long = System.currentTimeMillis()): Int? {
         val reqCode = studyRequestCode(item.id)
-        scheduler.cancelAlarm(reqCode)
-        if (item.status == "COMPLETED" || item.status == "CANCELLED") return
-        val trigger = computeNextStudyTrigger(item, nowMillis, timeZoneId) ?: return
+        scheduler.cancelAlarmAndNotification(reqCode)
+        if (item.status == "COMPLETED" || item.status == "CANCELLED") return null
+        val trigger = computeNextStudyTrigger(item, nowMillis, timeZoneId) ?: return null
         val prefix = when (item.itemType) {
             "EXAM" -> "اختبار"
             "ASSIGNMENT" -> "واجب"
@@ -218,7 +349,7 @@ object ReminderReconciler {
             "SESSION" -> "جلسة مذاكرة"
             else -> "درس"
         }
-        scheduler.scheduleSingleReminder(
+        val ok = scheduler.scheduleSingleReminder(
             requestCode = reqCode,
             triggerMillis = trigger,
             section = "STUDY",
@@ -230,13 +361,14 @@ object ReminderReconciler {
             snoozeAllowed = true,
             entityId = item.id
         )
+        return if (ok) reqCode else null
     }
 
     fun cancelStudyItem(scheduler: ReminderScheduler, studyItemId: Long) {
-        scheduler.cancelAlarm(studyRequestCode(studyItemId))
+        scheduler.cancelAlarmAndNotification(studyRequestCode(studyItemId))
     }
 
-    /** Rebuilds ALL domain reminders cleanly after boot, time/timezone change, or package update. */
+    /** Rebuilds ALL domain reminders cleanly and prunes orphaned alarms/notifications for deleted items. */
     suspend fun reconcileAll(context: Context) {
         val app = context.applicationContext as? MawaqeetApp ?: return
         val repo = app.container.repository
@@ -245,41 +377,133 @@ object ReminderReconciler {
         val settings = repo.getSettingsOnce()
         val now = System.currentTimeMillis()
         val tz = settings.timeZoneId
+        val activeRequestCodes = mutableSetOf<Int>()
 
         scheduler.ensureNotificationChannels()
-        scheduler.schedulePrayerReminders(settings, repo.getAllPrayerConfigsOnce())
+        activeRequestCodes += scheduler.schedulePrayerReminders(
+            settings,
+            repo.getAllPrayerConfigsOnce(),
+            db.settingsDao().getAllPrayerNotificationsOnce()
+        )
 
-        // Calendar events / Appointments / Time Blocks
-        db.calendarDao().getAllEventsOnce().forEach { scheduleEvent(scheduler, it, tz, now) }
+        // Calendar events / Appointments / Time Blocks — load WITH tombstones so deleted/overridden dates are skipped!
+        val allCalendarEvents = db.calendarDao().getAllEventsIncludingTombstonesOnce()
+        allCalendarEvents.forEach { ev ->
+            scheduleEvent(scheduler, ev, tz, now, allCalendarEvents)?.let { activeRequestCodes += it }
+        }
 
         // Tasks with reminders enabled
-        db.calendarDao().observeTasks().first().forEach { scheduleTask(scheduler, it, tz, now) }
+        db.calendarDao().observeTasks().first().forEach {
+            scheduleTask(scheduler, it, tz, now)?.let { code -> activeRequestCodes += code }
+        }
+
+        // Notes with reminders enabled
+        db.calendarDao().observeNotes().first().forEach {
+            scheduleNote(scheduler, it, now)?.let { code -> activeRequestCodes += code }
+        }
 
         // Occasions
-        db.lifeModulesDao().observeOccasions().first().forEach { scheduleOccasion(scheduler, it, tz, now) }
+        db.lifeModulesDao().observeOccasions().first().forEach {
+            activeRequestCodes += scheduleOccasion(scheduler, it, tz, now)
+        }
 
         // Financial Obligations
-        db.lifeModulesDao().observeObligations().first().forEach { scheduleFinancial(scheduler, it, tz, now) }
+        db.lifeModulesDao().observeObligations().first().forEach {
+            activeRequestCodes += scheduleFinancial(scheduler, it, tz, now)
+        }
 
-        // Medications
-        db.lifeModulesDao().observeMedications().first().forEach { scheduleMedication(scheduler, it, tz, now) }
+        // Medications & independent per-medication reminders
+        val meds = db.lifeModulesDao().observeMedications().first()
+        val medsById = meds.associateBy { it.id }
+        val medReminders = db.lifeModulesDao().getAllMedicationRemindersOnce()
+        val medIdsWithCustomReminders = medReminders.map { it.medicationId }.toSet()
+        meds.forEach { med ->
+            if (med.id !in medIdsWithCustomReminders) {
+                activeRequestCodes += scheduleMedication(scheduler, med, tz, now)
+            } else {
+                cancelMedication(scheduler, med.id)
+            }
+        }
+        medReminders.forEach { r ->
+            val med = medsById[r.medicationId]
+            if (med != null) {
+                scheduleMedicationReminder(scheduler, r, med, tz, now)?.let { code -> activeRequestCodes += code }
+            } else {
+                cancelMedicationReminder(scheduler, r.id)
+            }
+        }
 
-        // Trips + Trip reminders
+        // Trips + Trip reminders + Prep tasks
         val tripsById = db.travelDao().observeTrips().first().associateBy { it.id }
         db.travelDao().observeAllReminders().first().forEach { r ->
             val trip = tripsById[r.tripId]
-            if (trip != null) scheduleTripReminder(scheduler, r, trip, now) else cancelTripReminder(scheduler, r.id)
+            if (trip != null) {
+                scheduleTripReminder(scheduler, r, trip, now)?.let { code -> activeRequestCodes += code }
+            } else {
+                cancelTripReminder(scheduler, r.id)
+            }
+        }
+        db.travelDao().observeAllPrepTasks().first().forEach { pt ->
+            val trip = tripsById[pt.tripId]
+            if (trip != null) {
+                scheduleTripPrepTaskReminder(scheduler, pt, trip, now)?.let { code -> activeRequestCodes += code }
+            } else {
+                cancelTripPrepTaskReminder(scheduler, pt.id)
+            }
         }
 
         // Study items
-        db.studyDao().getItemsOnce().forEach { scheduleStudyItem(scheduler, it, tz, now) }
+        db.studyDao().getItemsOnce().forEach {
+            scheduleStudyItem(scheduler, it, tz, now)?.let { code -> activeRequestCodes += code }
+        }
+
+        // Cancel any previously scheduled alarms & notifications whose records no longer exist or are disabled
+        scheduler.pruneOrphanedAlarms(activeRequestCodes)
     }
 
     // ==================== PURE TRIGGER CALCULATORS (UNIT-TESTABLE) ====================
 
-    fun computeNextEventTrigger(event: CalendarEventEntity, nowMillis: Long, timeZoneId: String): Long? {
+    /**
+     * Collects date ISO strings that a recurring master event MUST skip because they are
+     * either tombstoned (deleted single occurrence) or replaced by an exception override row.
+     */
+    fun collectSkippedDateIsos(
+        masterEvent: CalendarEventEntity,
+        allEvents: List<CalendarEventEntity>
+    ): Set<String> {
+        val seriesId = masterEvent.recurrenceSeriesId?.takeIf { it.isNotBlank() } ?: return emptySet()
+        if (allEvents.isEmpty()) return emptySet()
+        return allEvents
+            .asSequence()
+            .filter { it.recurrenceSeriesId == seriesId && (it.isDeletedOccurrence || it.isExceptionOverride) }
+            .mapNotNull { it.exceptionOriginalDateIso?.takeIf { iso -> iso.isNotBlank() } }
+            .toSet()
+    }
+
+    /**
+     * Computes (occurrenceDateIso, triggerEpochMillis) honoring recurrence tombstones and overrides.
+     * Exception overrides are strictly treated as single non-recurring alerts at their own time & sound.
+     */
+    fun computeNextEventOccurrence(
+        event: CalendarEventEntity,
+        allEvents: List<CalendarEventEntity>,
+        nowMillis: Long,
+        timeZoneId: String
+    ): Pair<String, Long>? {
+        if (!event.reminderEnabled || event.isDeletedOccurrence) return null
         val zone = runCatching { ZoneId.of(timeZoneId) }.getOrDefault(ZoneId.systemDefault())
         val startZdt = Instant.ofEpochMilli(event.startEpochMillis).atZone(zone)
+        val offsetMs = event.reminderMinutesBefore.coerceAtLeast(0).toLong() * 60_000L
+
+        // Exception override or non-recurring event: single non-recurring trigger
+        if (event.isExceptionOverride || RecurrenceType.fromId(event.recurrenceType) == RecurrenceType.NONE) {
+            val triggerMs = event.startEpochMillis - offsetMs
+            if (triggerMs <= nowMillis) return null
+            val dateIso = event.exceptionOriginalDateIso?.takeIf { it.isNotBlank() }
+                ?: startZdt.toLocalDate().toString()
+            return dateIso to triggerMs
+        }
+
         val anchorDate = event.recurrenceStartDateIso?.takeIf { it.isNotBlank() }
             ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
             ?: startZdt.toLocalDate()
@@ -296,15 +520,32 @@ object ReminderReconciler {
             missingDayPolicy = event.recurrenceMissingDayPolicy,
             ordinal = event.recurrenceOrdinal
         )
-        return RecurrenceEngine.computeNextOccurrenceTrigger(
+        val skipped = collectSkippedDateIsos(event, allEvents)
+        val next = RecurrenceEngine.computeNextOccurrenceDateAndTrigger(
             rule = rule,
             baseDate = anchorDate,
             baseTime = startZdt.toLocalTime(),
             reminderOffsetMinutes = event.reminderMinutesBefore,
             nowMillis = nowMillis,
-            timeZoneId = timeZoneId
-        )
+            timeZoneId = timeZoneId,
+            skipDateIsos = skipped,
+            maxOccurrences = event.recurrenceCount
+        ) ?: return null
+        return next.first.toString() to next.second
     }
+
+    fun computeNextEventTrigger(
+        event: CalendarEventEntity,
+        allEvents: List<CalendarEventEntity>,
+        nowMillis: Long,
+        timeZoneId: String
+    ): Long? = computeNextEventOccurrence(event, allEvents, nowMillis, timeZoneId)?.second
+
+    fun computeNextEventTrigger(
+        event: CalendarEventEntity,
+        nowMillis: Long,
+        timeZoneId: String
+    ): Long? = computeNextEventOccurrence(event, emptyList(), nowMillis, timeZoneId)?.second
 
     fun computeNextTaskTrigger(task: TaskEntity, nowMillis: Long, timeZoneId: String): Long? {
         val zone = runCatching { ZoneId.of(timeZoneId) }.getOrDefault(ZoneId.systemDefault())
@@ -313,8 +554,13 @@ object ReminderReconciler {
             ?: task.dueDateIso?.takeIf { it.isNotBlank() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
             ?: task.dueEpochMillis?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
             ?: return null
-        val baseTime = task.dueEpochMillis?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalTime() }
-            ?: LocalTime.of(9, 0)
+        val baseTime = when {
+            task.hasTime && task.dueTimeHour != null && task.dueTimeMinute != null ->
+                LocalTime.of(task.dueTimeHour.coerceIn(0, 23), task.dueTimeMinute.coerceIn(0, 59))
+            task.hasTime && task.dueEpochMillis != null ->
+                Instant.ofEpochMilli(task.dueEpochMillis).atZone(zone).toLocalTime()
+            else -> LocalTime.of(9, 0)
+        }
         val firstOffset = task.reminderOffsetsCsv.split(',').mapNotNull { it.trim().toIntOrNull() }.firstOrNull() ?: 0
         val rule = RecurrenceRule(
             type = task.recurrenceType,
@@ -369,6 +615,7 @@ object ReminderReconciler {
     }
 
     fun computeNextFinancialTriggers(ob: FinancialObligationEntity, nowMillis: Long, timeZoneId: String): List<Pair<Int, Long>> {
+        if (!ob.isEnabled || ob.isSettled) return emptyList()
         val zone = runCatching { ZoneId.of(timeZoneId) }.getOrDefault(ZoneId.systemDefault())
         val dueZdt = Instant.ofEpochMilli(ob.dueDateEpochMillis).atZone(zone)
         val baseDate = ob.recurrenceStartDateIso?.takeIf { it.isNotBlank() }
@@ -381,6 +628,31 @@ object ReminderReconciler {
             .distinct()
             .sortedDescending()
             .ifEmpty { listOf(1440, 0) }
+        val customDays = ob.recurrenceDaysOfMonthCsv.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..31 }.distinct().sorted()
+        val customMonths = ob.recurrenceMonthsCsv.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..12 }.distinct().sorted()
+
+        if (customDays.isNotEmpty() || customMonths.isNotEmpty()) {
+            val endDate = ob.recurrenceEndDateIso?.takeIf { it.isNotBlank() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            val nextDate = computeNextFlexibleFinancialDate(
+                baseDate = baseDate,
+                endDate = endDate,
+                daysOfMonth = customDays.ifEmpty { listOf(baseDate.dayOfMonth) },
+                monthsOfYear = customMonths.ifEmpty { (1..12).toList() },
+                missingDayPolicy = ob.missingDayPolicy,
+                nowDate = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate(),
+                dueTime = dueZdt.toLocalTime(),
+                zone = zone,
+                nowMillis = nowMillis,
+                maxOffsetMinutes = offsets.minOrNull() ?: 0
+            )
+            return if (nextDate != null) {
+                offsets.mapNotNull { offset ->
+                    val trig = nextDate.atTime(dueZdt.toLocalTime()).atZone(zone).toInstant().toEpochMilli() - offset.toLong() * 60_000L
+                    if (trig > nowMillis) offset to trig else null
+                }
+            } else emptyList()
+        }
+
         val rule = RecurrenceRule(
             type = ob.recurrenceType,
             interval = ob.recurrenceInterval.coerceAtLeast(1),
@@ -401,6 +673,124 @@ object ReminderReconciler {
             )
             trig?.let { offset to it }
         }
+    }
+
+    /**
+     * Resolves the next occurrence date for flexible financial commitments supporting
+     * multiple days per month and selected months per year, clamping or skipping on short months/leap years.
+     */
+    fun computeNextFlexibleFinancialDate(
+        baseDate: LocalDate,
+        endDate: LocalDate?,
+        daysOfMonth: List<Int>,
+        monthsOfYear: List<Int>,
+        missingDayPolicy: String = "LAST_DAY",
+        nowDate: LocalDate = baseDate,
+        dueTime: LocalTime = LocalTime.of(9, 0),
+        zone: ZoneId = ZoneId.systemDefault(),
+        nowMillis: Long = System.currentTimeMillis(),
+        maxOffsetMinutes: Int = 0
+    ): LocalDate? {
+        val searchStart = if (baseDate.isAfter(nowDate)) baseDate else nowDate
+        val validMonths = monthsOfYear.filter { it in 1..12 }.distinct().sorted()
+        val validDays = daysOfMonth.filter { it in 1..31 }.distinct().sorted()
+        if (validMonths.isEmpty() || validDays.isEmpty()) return null
+        val skipMissing = missingDayPolicy.equals("SKIP", ignoreCase = true)
+
+        for (yearDelta in 0..4) {
+            val year = searchStart.year + yearDelta
+            for (month in validMonths) {
+                if (year == searchStart.year && month < searchStart.monthValue) continue
+                val monthLength = LocalDate.of(year, month, 1).lengthOfMonth()
+                for (targetDay in validDays) {
+                    if (skipMissing && targetDay > monthLength) continue
+                    val resolvedDay = targetDay.coerceAtMost(monthLength)
+                    val candidate = LocalDate.of(year, month, resolvedDay)
+                    if (candidate.isBefore(baseDate)) continue
+                    if (endDate != null && candidate.isAfter(endDate)) return null
+                    val trigMs = candidate.atTime(dueTime).atZone(zone).toInstant().toEpochMilli() - maxOffsetMinutes.toLong() * 60_000L
+                    if (trigMs > nowMillis) return candidate
+                }
+            }
+        }
+        return null
+    }
+
+    /** Generates upcoming occurrence dates for a flexible financial commitment within a window. */
+    fun generateFinancialOccurrenceDates(
+        ob: FinancialObligationEntity,
+        fromDate: LocalDate,
+        toDate: LocalDate,
+        maxCount: Int = 24
+    ): List<LocalDate> {
+        val baseDate = ob.recurrenceStartDateIso?.takeIf { it.isNotBlank() }
+            ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            ?: Instant.ofEpochMilli(ob.dueDateEpochMillis).atZone(ZoneId.systemDefault()).toLocalDate()
+        val endDate = ob.recurrenceEndDateIso?.takeIf { it.isNotBlank() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        val customDays = ob.recurrenceDaysOfMonthCsv.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..31 }.distinct().sorted()
+        val customMonths = ob.recurrenceMonthsCsv.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..12 }.distinct().sorted()
+
+        if (ob.recurrenceType == "NONE" && customDays.isEmpty() && customMonths.isEmpty()) {
+            return if (!baseDate.isBefore(fromDate) && !baseDate.isAfter(toDate)) listOf(baseDate) else emptyList()
+        }
+
+        val effectiveMonths = customMonths.ifEmpty {
+            if (ob.recurrenceType == "YEARLY") listOf(baseDate.monthValue) else (1..12).toList()
+        }
+        val effectiveDays = customDays.ifEmpty { listOf(baseDate.dayOfMonth) }
+        val skipMissing = ob.missingDayPolicy.equals("SKIP", ignoreCase = true)
+        val out = mutableListOf<LocalDate>()
+
+        val startY = maxOf(baseDate.year, fromDate.year)
+        val endY = minOf(endDate?.year ?: toDate.year, toDate.year)
+        for (y in startY..endY) {
+            for (m in effectiveMonths) {
+                val monthLen = LocalDate.of(y, m, 1).lengthOfMonth()
+                for (d in effectiveDays) {
+                    if (skipMissing && d > monthLen) continue
+                    val candidate = LocalDate.of(y, m, d.coerceAtMost(monthLen))
+                    if (candidate.isBefore(baseDate) || candidate.isBefore(fromDate)) continue
+                    if (candidate.isAfter(toDate) || (endDate != null && candidate.isAfter(endDate))) continue
+                    out.add(candidate)
+                    if (out.size >= maxCount) return out
+                }
+            }
+        }
+        return out
+    }
+
+    /** Computes the next trigger timestamp for a single independent [MedicationReminderEntity]. */
+    fun computeNextMedicationReminderTrigger(
+        reminder: MedicationReminderEntity,
+        nowMillis: Long,
+        timeZoneId: String
+    ): Long? {
+        if (!reminder.isEnabled) return null
+        val zone = runCatching { ZoneId.of(timeZoneId) }.getOrDefault(ZoneId.systemDefault())
+        val baseDate = reminder.startDateIso?.takeIf { it.isNotBlank() }
+            ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            ?: Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+        val time = LocalTime.of(reminder.hour24.coerceIn(0, 23), reminder.minute.coerceIn(0, 59))
+        if (reminder.recurrenceType.equals("NONE", ignoreCase = true)) {
+            val ms = baseDate.atTime(time).atZone(zone).toInstant().toEpochMilli()
+            return if (ms > nowMillis) ms else null
+        }
+        val rule = RecurrenceRule(
+            type = reminder.recurrenceType,
+            interval = reminder.recurrenceInterval.coerceAtLeast(1),
+            unit = reminder.recurrenceUnit.ifBlank { "DAY" },
+            weekdaysCsv = reminder.weekdaysCsv,
+            startDateIso = baseDate.toString(),
+            endDateIso = reminder.endDateIso?.takeIf { it.isNotBlank() }
+        )
+        return RecurrenceEngine.computeNextOccurrenceTrigger(
+            rule = rule,
+            baseDate = baseDate,
+            baseTime = time,
+            reminderOffsetMinutes = 0,
+            nowMillis = nowMillis,
+            timeZoneId = timeZoneId
+        )
     }
 
     fun computeNextStudyTrigger(item: StudyItemEntity, nowMillis: Long, timeZoneId: String): Long? {

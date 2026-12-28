@@ -168,10 +168,27 @@ data class TripReminderEntity(
     val tripId: Long,
     val minutesBefore: Int,
     val label: String = "",
+    val triggerEpochMillis: Long? = null,
     val isEnabled: Boolean = true,
-    val alertMode: String = "POPUP",
+    val alertMode: String = "POPUP", // POPUP | FULLSCREEN | STANDARD
     val alertSoundKey: String = "DEFAULT",
     val alertSoundUri: String? = null
+)
+
+@Entity(tableName = "trip_prep_tasks", indices = [Index("tripId")])
+data class TripPrepTaskEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val tripId: Long,
+    val title: String,
+    val description: String = "",
+    val dueEpochMillis: Long? = null,
+    val hasTime: Boolean = false,
+    val isCompleted: Boolean = false,
+    val reminderEnabled: Boolean = false,
+    val alertSoundKey: String = "DEFAULT",
+    val alertSoundUri: String? = null,
+    val alertMode: String = "POPUP",
+    val sortOrder: Int = 0
 )
 
 // ==================== NOTES EXTENSIONS (NO NOTE REMINDERS, NO OCR/STT) ====================

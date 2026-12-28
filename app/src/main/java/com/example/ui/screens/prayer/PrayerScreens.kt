@@ -26,16 +26,22 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.CustomSoundEntity
 import com.example.data.local.PrayerConfigEntity
+import com.example.data.local.PrayerNotificationEntity
 import com.example.data.local.SunnahRawatibProgressEntity
 import com.example.domain.format.FormatUtils
 import com.example.domain.prayer.PrayerCalculator
 import com.example.domain.prayer.PrayerStatus
 import com.example.platform.AudioPreviewPlayer
+import com.example.platform.AudioUsageCategory
 import com.example.platform.BuiltInSounds
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.SoundPickerField
+import com.example.ui.components.mawaqeetBottomClearance
 import com.example.ui.theme.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 
 @Composable
 fun PrayerHubScreen(onOpenDestination: (String) -> Unit) {
@@ -49,7 +55,7 @@ fun PrayerHubScreen(onOpenDestination: (String) -> Unit) {
     )
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 100.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = mawaqeetBottomClearance(extra = 12.dp)),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.itemGap)
     ) {
         items(items) { (route, title, icon) ->
@@ -84,16 +90,24 @@ fun ObligatoryPrayersScreen(
     settings: AppSettingsEntity,
     prayerConfigs: List<PrayerConfigEntity>,
     nowMillis: Long,
+    prayerNotifications: List<PrayerNotificationEntity> = emptyList(),
     customSounds: List<CustomSoundEntity> = emptyList(),
     onSaveConfig: (PrayerConfigEntity) -> Unit,
     onTogglePrayerSnooze: (Boolean) -> Unit,
+    onUpsertPrayerNotification: (PrayerNotificationEntity) -> Unit = {},
+    onDeletePrayerNotification: (PrayerNotificationEntity) -> Unit = {},
     onAddCustomSound: (CustomSoundEntity) -> Unit = {},
-    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {}
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {},
+    onRenameCustomSound: ((CustomSoundEntity, String) -> Unit)? = null,
+    onCheckSoundUsages: (suspend (String) -> List<String>)? = null
 ) {
     val context = LocalContext.current
     val tokens = LocalMawaqeetTokens.current
     val previewPlayer = remember(context) { AudioPreviewPlayer(context) }
     var playingPreviewKey by remember { mutableStateOf<String?>(null) }
+    var editingNotification by remember { mutableStateOf<PrayerNotificationEntity?>(null) }
+    var previewingNotification by remember { mutableStateOf<Pair<String, PrayerNotificationEntity>?>(null) }
+    var deleteNotifConfirm by remember { mutableStateOf<PrayerNotificationEntity?>(null) }
 
     DisposableEffect(Unit) {
         onDispose { previewPlayer.stop() }
@@ -122,12 +136,65 @@ fun ObligatoryPrayersScreen(
     }
 
     val configMap = remember(prayerConfigs) { prayerConfigs.associateBy { it.prayerKey } }
+    val notifsByPrayer = remember(prayerNotifications) { prayerNotifications.groupBy { it.prayerKey } }
     // Initially all collapsed; only ONE expanded at a time.
     var expandedKey by remember { mutableStateOf<String?>(null) }
 
+    editingNotification?.let { draft ->
+        PrayerNotificationEditorDialog(
+            initial = draft,
+            customSounds = customSounds,
+            onAddCustomSound = onAddCustomSound,
+            onRemoveCustomSound = onRemoveCustomSound,
+            onRenameCustomSound = onRenameCustomSound,
+            onCheckSoundUsages = onCheckSoundUsages,
+            onDismiss = { editingNotification = null },
+            onSave = { updated ->
+                onUpsertPrayerNotification(updated)
+                editingNotification = null
+            }
+        )
+    }
+
+    deleteNotifConfirm?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteNotifConfirm = null },
+            title = { Text("حذف تنبيه الصلاة؟") },
+            text = { Text("سيتم حذف «${target.label.ifBlank { "التنبيه المحدد" }}» نهائياً وإلغاء جدولته.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeletePrayerNotification(target)
+                        deleteNotifConfirm = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = tokens.errorColor),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("حذف") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteNotifConfirm = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("إلغاء")
+                }
+            }
+        )
+    }
+
+    previewingNotification?.let { (prayerLabel, notif) ->
+        PrayerNotificationPreviewDialog(
+            prayerLabel = prayerLabel,
+            notification = notif,
+            previewPlayer = previewPlayer,
+            onDismiss = {
+                previewPlayer.stop()
+                playingPreviewKey = null
+                previewingNotification = null
+            }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 100.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = mawaqeetBottomClearance(extra = 12.dp)),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.itemGap)
     ) {
         item {
@@ -341,7 +408,7 @@ fun ObligatoryPrayersScreen(
                             }
                         )
 
-                        // Independent Pre-Adhan Reminder
+                        // Independent Pre-Adhan Reminder (legacy quick control kept synced)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -365,6 +432,7 @@ fun ObligatoryPrayersScreen(
                                 selectedSoundKey = cfg.preReminderSoundKey,
                                 selectedSoundUri = cfg.preReminderSoundUri,
                                 isAdhan = false,
+                                usageCategory = AudioUsageCategory.ALARM,
                                 customSounds = customSounds,
                                 volume = cfg.adhanVolume,
                                 onSelect = { key, uri ->
@@ -372,6 +440,8 @@ fun ObligatoryPrayersScreen(
                                 },
                                 onAddCustomSound = onAddCustomSound,
                                 onRemoveCustomSound = onRemoveCustomSound,
+                                onRenameCustomSound = onRenameCustomSound,
+                                onCheckSoundUsages = onCheckSoundUsages,
                                 testTag = "prayer_pre_sound_${prayer.key.name}"
                             )
                         }
@@ -405,6 +475,7 @@ fun ObligatoryPrayersScreen(
                                 selectedSoundKey = cfg.postReminderSoundKey,
                                 selectedSoundUri = cfg.postReminderSoundUri,
                                 isAdhan = false,
+                                usageCategory = AudioUsageCategory.ALARM,
                                 customSounds = customSounds,
                                 volume = cfg.adhanVolume,
                                 onSelect = { key, uri ->
@@ -412,8 +483,107 @@ fun ObligatoryPrayersScreen(
                                 },
                                 onAddCustomSound = onAddCustomSound,
                                 onRemoveCustomSound = onRemoveCustomSound,
+                                onRenameCustomSound = onRenameCustomSound,
+                                onCheckSoundUsages = onCheckSoundUsages,
                                 testTag = "prayer_post_sound_${prayer.key.name}"
                             )
+                        }
+
+                        // Multiple Independent Notifications per Prayer (Part 2)
+                        Spacer(Modifier.height(10.dp))
+                        HorizontalDivider(color = tokens.cardBorderColor)
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("تنبيهات متعددة ومستقلة", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "أضف عدة تنبيهات قبل أو عند أو بعد الصلاة مع صوت وطريقة عرض مستقلة.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    editingNotification = PrayerNotificationEntity(
+                                        prayerKey = prayer.key.name,
+                                        label = "تنبيه ${prayer.key.labelAr}",
+                                        triggerType = "BEFORE",
+                                        offsetMinutes = 10,
+                                        alertMode = "POPUP",
+                                        soundKey = if (prayer.key.isSunrise) BuiltInSounds.KEY_DEFAULT else BuiltInSounds.KEY_ADHAN_MOHAMMED_ALQASSAS
+                                    )
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("prayer_add_notif_${prayer.key.name}")
+                            ) {
+                                Icon(Icons.Rounded.AddAlert, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("إضافة")
+                            }
+                        }
+
+                        val prayerNotifs = notifsByPrayer[prayer.key.name].orEmpty()
+                        if (prayerNotifs.isNotEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                prayerNotifs.forEach { n ->
+                                    val timingDesc = when (n.triggerType.uppercase()) {
+                                        "BEFORE" -> "قبل الأذان بـ ${n.offsetMinutes} د"
+                                        "AFTER" -> "بعد الأذان بـ ${n.offsetMinutes} د"
+                                        else -> "عند وقت الصلاة تماماً"
+                                    }
+                                    val modeDesc = when (n.alertMode.uppercase()) {
+                                        "FULLSCREEN" -> "ملء الشاشة"
+                                        "STANDARD" -> "إشعار نظام"
+                                        else -> "نافذة منبثقة"
+                                    }
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                        shape = RoundedCornerShape(tokens.corners.small),
+                                        modifier = Modifier.fillMaxWidth().border(1.dp, tokens.cardBorderColor, RoundedCornerShape(tokens.corners.small))
+                                    ) {
+                                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        n.label.ifBlank { timingDesc },
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                    Text(
+                                                        "$timingDesc • $modeDesc • ${BuiltInSounds.displayLabel(n.soundKey, customSounds.firstOrNull { it.uriString == n.soundUri }?.displayName, !prayer.key.isSunrise)}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = tokens.secondaryText
+                                                    )
+                                                }
+                                                Switch(
+                                                    checked = n.isEnabled,
+                                                    onCheckedChange = { onUpsertPrayerNotification(n.copy(isEnabled = it)) }
+                                                )
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                TextButton(
+                                                    onClick = { previewingNotification = prayer.key.labelAr to n },
+                                                    modifier = Modifier.heightIn(min = 48.dp).testTag("prayer_preview_notif_${n.id}")
+                                                ) {
+                                                    Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("معاينة التنبيه")
+                                                }
+                                                IconButton(onClick = { editingNotification = n }) {
+                                                    Icon(Icons.Rounded.Edit, contentDescription = "تعديل التنبيه", modifier = Modifier.size(18.dp))
+                                                }
+                                                IconButton(onClick = { deleteNotifConfirm = n }) {
+                                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف التنبيه", tint = tokens.errorColor, modifier = Modifier.size(18.dp))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -584,5 +754,236 @@ fun PrayerArticleScreen(title: String) {
             title = title,
             subtitle = "البنية الكاملة للصفحة جاهزة لعرض العناوين والنصوص الطويلة والأدلة والمراجع والصور التوضيحية. بانتظار تزويدنا بالمحتوى الشرعي المعتمد دون أي إضافة أو اختلاق."
         )
+    }
+}
+
+@Composable
+private fun PrayerNotificationEditorDialog(
+    initial: PrayerNotificationEntity,
+    customSounds: List<CustomSoundEntity>,
+    onAddCustomSound: (CustomSoundEntity) -> Unit,
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit,
+    onRenameCustomSound: ((CustomSoundEntity, String) -> Unit)?,
+    onCheckSoundUsages: (suspend (String) -> List<String>)?,
+    onDismiss: () -> Unit,
+    onSave: (PrayerNotificationEntity) -> Unit
+) {
+    val tokens = LocalMawaqeetTokens.current
+    var label by remember { mutableStateOf(initial.label) }
+    var triggerType by remember { mutableStateOf(initial.triggerType.ifBlank { "BEFORE" }) }
+    var offsetMinutes by remember { mutableIntStateOf(initial.offsetMinutes.coerceIn(0, 120)) }
+    var alertMode by remember { mutableStateOf(initial.alertMode.ifBlank { "POPUP" }) }
+    var soundKey by remember { mutableStateOf(initial.soundKey) }
+    var soundUri by remember { mutableStateOf(initial.soundUri) }
+    var volume by remember { mutableFloatStateOf(initial.volume.coerceIn(0.1f, 1f)) }
+    var enabled by remember { mutableStateOf(initial.isEnabled) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial.id == 0L) "إضافة تنبيه صلاة" else "تعديل تنبيه صلاة") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = label,
+                    onValueChange = { label = it.take(60) },
+                    label = { Text("عنوان التنبيه (اختياري)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("التوقيت", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("BEFORE" to "قبل", "AT_TIME" to "عند الوقت", "AFTER" to "بعد").forEach { (k, lbl) ->
+                        FilterChip(
+                            selected = triggerType == k,
+                            onClick = { triggerType = k },
+                            label = { Text(lbl, maxLines = 1) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        )
+                    }
+                }
+                if (triggerType != "AT_TIME") {
+                    Text("الفاصل الزمني: $offsetMinutes دقيقة", style = MaterialTheme.typography.bodySmall)
+                    Slider(
+                        value = offsetMinutes.toFloat(),
+                        onValueChange = { offsetMinutes = it.toInt().coerceIn(1, 120) },
+                        valueRange = 1f..120f
+                    )
+                }
+                Text("طريقة العرض", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("POPUP" to "منبثقة", "FULLSCREEN" to "ملء الشاشة", "STANDARD" to "إشعار عادي").forEach { (k, lbl) ->
+                        FilterChip(
+                            selected = alertMode == k,
+                            onClick = { alertMode = k },
+                            label = { Text(lbl, maxLines = 1) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        )
+                    }
+                }
+                SoundPickerField(
+                    label = "صوت التنبيه",
+                    selectedSoundKey = soundKey,
+                    selectedSoundUri = soundUri,
+                    isAdhan = true,
+                    usageCategory = AudioUsageCategory.ALARM,
+                    customSounds = customSounds,
+                    volume = volume,
+                    onSelect = { k, u -> soundKey = k; soundUri = u },
+                    onAddCustomSound = onAddCustomSound,
+                    onRemoveCustomSound = onRemoveCustomSound,
+                    onRenameCustomSound = onRenameCustomSound,
+                    onCheckSoundUsages = onCheckSoundUsages
+                )
+                Text("مستوى الصوت: ${(volume * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                Slider(value = volume, onValueChange = { volume = it })
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("مفعّل", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = enabled, onCheckedChange = { enabled = it })
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        initial.copy(
+                            label = label.trim(),
+                            triggerType = triggerType,
+                            offsetMinutes = if (triggerType == "AT_TIME") 0 else offsetMinutes.coerceAtLeast(1),
+                            alertMode = alertMode,
+                            soundKey = soundKey,
+                            soundUri = soundUri,
+                            volume = volume,
+                            isEnabled = enabled
+                        )
+                    )
+                },
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) { Text("حفظ") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("إلغاء") }
+        }
+    )
+}
+
+/**
+ * Pure in-app preview of how a prayer notification looks & sounds using the app's current
+ * theme, typography, and AudioUsageCategory.ALARM — schedules ZERO real alarms.
+ */
+@Composable
+private fun PrayerNotificationPreviewDialog(
+    prayerLabel: String,
+    notification: PrayerNotificationEntity,
+    previewPlayer: AudioPreviewPlayer,
+    onDismiss: () -> Unit
+) {
+    val tokens = LocalMawaqeetTokens.current
+    var isPlaying by remember { mutableStateOf(false) }
+
+    val title = notification.label.ifBlank {
+        when (notification.triggerType.uppercase()) {
+            "BEFORE" -> "اقترب وقت صلاة $prayerLabel"
+            "AFTER" -> "تذكير بعد أذان $prayerLabel"
+            else -> "حان وقت صلاة $prayerLabel"
+        }
+    }
+    val subtitle = when (notification.triggerType.uppercase()) {
+        "BEFORE" -> "معاينة تجريبية • متبقٍ ${notification.offsetMinutes} دقيقة"
+        "AFTER" -> "معاينة تجريبية • مضى ${notification.offsetMinutes} دقيقة"
+        else -> "معاينة تجريبية داخل التطبيق دون جدولة منبّه"
+    }
+
+    LaunchedEffect(notification.id) {
+        previewPlayer.playPreview(
+            soundKey = notification.soundKey,
+            volume = notification.volume,
+            customUri = notification.soundUri,
+            isAdhan = true,
+            usageCategory = AudioUsageCategory.ALARM
+        )
+        isPlaying = true
+    }
+
+    val isFullScreen = notification.alertMode.equals("FULLSCREEN", ignoreCase = true)
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = !isFullScreen)
+    ) {
+        if (isFullScreen) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(tokens.heroGradient())
+                    .padding(28.dp)
+                    .testTag("prayer_notif_preview_fullscreen"),
+                contentAlignment = Alignment.Center
+            ) {
+                val fg = if (tokens.isDark) NightTextPrimary else WarmIvoryElevated
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Icon(Icons.Rounded.Mosque, contentDescription = null, tint = NightGoldText, modifier = Modifier.size(64.dp))
+                    Text("معاينة ملء الشاشة", style = MaterialTheme.typography.labelLarge, color = NightGoldText)
+                    Text(title, style = MaterialTheme.typography.headlineMedium, color = fg, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                    Text(subtitle, style = MaterialTheme.typography.bodyLarge, color = fg.copy(alpha = 0.85f), textAlign = TextAlign.Center)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(onClick = {
+                            if (isPlaying) { previewPlayer.stop(); isPlaying = false }
+                            else {
+                                previewPlayer.playPreview(notification.soundKey, notification.volume, notification.soundUri, isAdhan = true, usageCategory = AudioUsageCategory.ALARM)
+                                isPlaying = true
+                            }
+                        }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(if (isPlaying) "إيقاف الصوت" else "إعادة تشغيل", color = fg)
+                        }
+                        Button(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("إغلاق المعاينة")
+                        }
+                    }
+                }
+            }
+        } else {
+            MawaqeetCard(
+                modifier = Modifier.fillMaxWidth().widthIn(max = 360.dp).testTag("prayer_notif_preview_card"),
+                cornerRadius = tokens.corners.hero,
+                contentPadding = 18.dp
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
+                            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(tokens.corners.small)).background(tokens.gold.copy(alpha = 0.2f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Mosque, contentDescription = null, tint = tokens.goldText)
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                if (notification.alertMode.equals("STANDARD", ignoreCase = true)) "معاينة إشعار النظام" else "معاينة نافذة منبثقة",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.goldText
+                            )
+                            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = {
+                            if (isPlaying) { previewPlayer.stop(); isPlaying = false }
+                            else {
+                                previewPlayer.playPreview(notification.soundKey, notification.volume, notification.soundUri, isAdhan = true, usageCategory = AudioUsageCategory.ALARM)
+                                isPlaying = true
+                            }
+                        }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                            Text(if (isPlaying) "إيقاف" else "تشغيل")
+                        }
+                        Button(onClick = onDismiss, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                            Text("إغلاق")
+                        }
+                    }
+                }
+            }
+        }
     }
 }

@@ -25,16 +25,20 @@ import com.example.domain.recurrence.RecurrenceEngine
 import com.example.domain.recurrence.RecurrenceRule
 import com.example.domain.recurrence.RecurrenceScope
 import com.example.ui.components.CircularTimePickerDialog
+import com.example.ui.components.CompactDatePickerField
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.MawaqeetSearchField
 import com.example.ui.components.NearestEventCard
 import com.example.ui.components.RecurrenceConfigSection
 import com.example.ui.components.SoundPickerField
+import com.example.ui.components.mawaqeetBottomClearance
 import com.example.ui.theme.ApprovedAccentColors
 import com.example.ui.theme.LocalMawaqeetTokens
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Calendar
 import java.util.TimeZone
@@ -54,7 +58,7 @@ fun AppointmentsHubScreen(onOpenSubsection: (String) -> Unit) {
     )
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 100.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = mawaqeetBottomClearance(extra = 12.dp)),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.itemGap)
     ) {
         items(subsections) { (route, title, icon) ->
@@ -97,7 +101,9 @@ fun NormalAppointmentsScreen(
         else onDelete(ev)
     },
     onAddCustomSound: (CustomSoundEntity) -> Unit = {},
-    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {}
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {},
+    onRenameCustomSound: ((CustomSoundEntity, String) -> Unit)? = null,
+    onCheckSoundUsages: (suspend (String) -> List<String>)? = null
 ) {
     val tokens = LocalMawaqeetTokens.current
     val tz = remember(settings.timeZoneId) { TimeZone.getTimeZone(settings.timeZoneId) }
@@ -120,8 +126,18 @@ fun NormalAppointmentsScreen(
                 it.location.contains(searchQuery.trim(), ignoreCase = true)
         }
     }
-    val nearest = remember(normalAppointments, nowMillis) {
-        normalAppointments.firstOrNull { it.startEpochMillis >= nowMillis }
+    var liveNowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            liveNowMillis = System.currentTimeMillis()
+            delay(1_000L)
+        }
+    }
+    val nearest = remember(normalAppointments, liveNowMillis) {
+        normalAppointments.firstOrNull { it.startEpochMillis > liveNowMillis }
+    }
+    val effectiveViewStyle = remember(settings.appointmentViewStyle) {
+        if (settings.appointmentViewStyle == "SCHEDULE") "SCHEDULE" else "TIMELINE"
     }
 
     var editScopePending by remember { mutableStateOf<Pair<CalendarEventEntity, CalendarEventEntity>?>(null) }
@@ -130,10 +146,15 @@ fun NormalAppointmentsScreen(
         AppointmentEditorDialog(
             existing = editing,
             use24Hour = settings.use24Hour,
+            primaryCalendarSystem = settings.primaryCalendarSystem,
+            hijriOffsetDays = settings.hijriOffset,
+            weekStartDay = settings.weekStartDay,
             tz = tz,
             customSounds = customSounds,
             onAddCustomSound = onAddCustomSound,
             onRemoveCustomSound = onRemoveCustomSound,
+            onRenameCustomSound = onRenameCustomSound,
+            onCheckSoundUsages = onCheckSoundUsages,
             onDismiss = { showAdd = false; editing = null },
             onSave = { ev ->
                 val orig = editing
@@ -225,27 +246,38 @@ fun NormalAppointmentsScreen(
 
     Scaffold(
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
-        snackbarHost = { SnackbarHost(snackbarHostState, modifier = Modifier.padding(bottom = 86.dp)) },
+        snackbarHost = { SnackbarHost(snackbarHostState, modifier = Modifier.padding(bottom = mawaqeetBottomClearance(extra = 8.dp))) },
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { showAdd = true },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.navigationBarsPadding().padding(bottom = 78.dp).testTag("appt_add_fab")
+                modifier = Modifier.padding(bottom = mawaqeetBottomClearance(extra = 12.dp)).testTag("appt_add_fab")
             ) { Icon(Icons.Rounded.Add, contentDescription = "إضافة موعد") }
         }
     ) { innerPad ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPad).padding(horizontal = tokens.spacing.screenPadding),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 100.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = mawaqeetBottomClearance(extra = 16.dp)),
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.itemGap)
         ) {
             item {
+                val countdownLabel = nearest?.let { ev ->
+                    val diffSec = ((ev.startEpochMillis - liveNowMillis).coerceAtLeast(0L)) / 1000L
+                    val d = diffSec / 86_400L
+                    val h = (diffSec % 86_400L) / 3_600L
+                    val m = (diffSec % 3_600L) / 60L
+                    val s = diffSec % 60L
+                    buildString {
+                        if (d > 0) append("${d}ي ")
+                        append("%02d:%02d:%02d".format(h, m, s))
+                    }
+                }
                 NearestEventCard(
                     badgeLabel = "أقرب موعد قادم",
                     eventTitle = nearest?.title,
                     eventDateTime = nearest?.let { "${FormatUtils.formatDateShortAr(it.startEpochMillis, tz.id)} • ${FormatUtils.formatTime(it.startEpochMillis, tz.id, settings.use24Hour)}" },
-                    countdownText = nearest?.let { FormatUtils.formatCountdown(it.startEpochMillis - nowMillis) },
+                    countdownText = countdownLabel,
                     emptyMessage = "لا توجد مواعيد قادمة مجدولة",
                     icon = Icons.Rounded.Event,
                     onClick = { nearest?.let { editing = it } }
@@ -261,15 +293,15 @@ fun NormalAppointmentsScreen(
                 )
             }
 
-            // 3 Selectable Presentation Styles: Timeline | Cards | Daily Schedule
+            // Exactly 2 view styles: Timeline | Daily Schedule (CARDS removed per Part 5)
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf("TIMELINE" to "خط زمني", "CARDS" to "بطاقات", "SCHEDULE" to "جدول يومي").forEach { (k, lbl) ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("TIMELINE" to "خط زمني", "SCHEDULE" to "جدول يومي").forEach { (k, lbl) ->
                         FilterChip(
-                            selected = settings.appointmentViewStyle == k,
+                            selected = effectiveViewStyle == k,
                             onClick = { onUpdateSettings { it.copy(appointmentViewStyle = k) } },
-                            label = { Text(lbl) },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            label = { Text(lbl, maxLines = 1) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("appt_view_$k")
                         )
                     }
                 }
@@ -285,40 +317,98 @@ fun NormalAppointmentsScreen(
                         onAction = { showAdd = true }
                     )
                 }
-            } else {
-                items(normalAppointments, key = { "${it.id}_${it.startEpochMillis}" }) { ev ->
-                    MawaqeetCard(
-                        onClick = { editing = ev },
-                        contentPadding = 12.dp
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (settings.appointmentViewStyle == "TIMELINE") {
-                                Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(tokens.gold))
-                                Spacer(Modifier.width(10.dp))
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(ev.title, style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    "${FormatUtils.formatDateShortAr(ev.startEpochMillis, tz.id)} • ${FormatUtils.formatTime(ev.startEpochMillis, tz.id, settings.use24Hour)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (ev.location.isNotBlank()) {
-                                    Text(ev.location, style = MaterialTheme.typography.bodySmall, color = tokens.goldText)
+            } else if (effectiveViewStyle == "SCHEDULE") {
+                val grouped = normalAppointments.groupBy { FormatUtils.formatDateShortAr(it.startEpochMillis, tz.id) }
+                grouped.forEach { (dateLabel, dayItems) ->
+                    item(key = "hdr_$dateLabel") {
+                        Text(
+                            text = dateLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = tokens.goldText,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                    items(dayItems, key = { "sch_${it.id}_${it.startEpochMillis}" }) { ev ->
+                        MawaqeetCard(onClick = { editing = ev }, contentPadding = 12.dp) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Surface(
+                                    color = tokens.gold.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(tokens.corners.small)
+                                ) {
+                                    Text(
+                                        text = FormatUtils.formatTime(ev.startEpochMillis, tz.id, settings.use24Hour),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = tokens.goldText,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
                                 }
-                            }
-                            IconButton(onClick = {
-                                if (ev.recurrenceType != "NONE" && ev.recurrenceSeriesId != null) {
-                                    deleteScopeTarget = ev
-                                } else {
-                                    onDelete(ev)
-                                    scope.launch {
-                                        val res = snackbarHostState.showSnackbar("تم حذف الموعد", actionLabel = "تراجع")
-                                        if (res == SnackbarResult.ActionPerformed) onUpsert(ev)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(ev.title, style = MaterialTheme.typography.titleSmall)
+                                    if (ev.location.isNotBlank()) {
+                                        Text(ev.location, style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
                                     }
                                 }
-                            }) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف الموعد", tint = tokens.errorColor)
+                                IconButton(onClick = {
+                                    if (ev.recurrenceType != "NONE" && ev.recurrenceSeriesId != null) {
+                                        deleteScopeTarget = ev
+                                    } else {
+                                        onDelete(ev)
+                                        scope.launch {
+                                            val res = snackbarHostState.showSnackbar("تم حذف الموعد", actionLabel = "تراجع")
+                                            if (res == SnackbarResult.ActionPerformed) onUpsert(ev)
+                                        }
+                                    }
+                                }) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف الموعد", tint = tokens.errorColor)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                items(normalAppointments, key = { "tl_${it.id}_${it.startEpochMillis}" }) { ev ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(top = 14.dp)
+                        ) {
+                            Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(tokens.gold))
+                            Box(modifier = Modifier.width(2.dp).height(44.dp).background(tokens.gold.copy(alpha = 0.28f)))
+                        }
+                        MawaqeetCard(
+                            onClick = { editing = ev },
+                            contentPadding = 12.dp,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(ev.title, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "${FormatUtils.formatDateShortAr(ev.startEpochMillis, tz.id)} • ${FormatUtils.formatTime(ev.startEpochMillis, tz.id, settings.use24Hour)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (ev.location.isNotBlank()) {
+                                        Text(ev.location, style = MaterialTheme.typography.bodySmall, color = tokens.goldText)
+                                    }
+                                }
+                                IconButton(onClick = {
+                                    if (ev.recurrenceType != "NONE" && ev.recurrenceSeriesId != null) {
+                                        deleteScopeTarget = ev
+                                    } else {
+                                        onDelete(ev)
+                                        scope.launch {
+                                            val res = snackbarHostState.showSnackbar("تم حذف الموعد", actionLabel = "تراجع")
+                                            if (res == SnackbarResult.ActionPerformed) onUpsert(ev)
+                                        }
+                                    }
+                                }) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف الموعد", tint = tokens.errorColor)
+                                }
                             }
                         }
                     }
@@ -332,10 +422,15 @@ fun NormalAppointmentsScreen(
 private fun AppointmentEditorDialog(
     existing: CalendarEventEntity?,
     use24Hour: Boolean,
+    primaryCalendarSystem: String,
+    hijriOffsetDays: Int,
+    weekStartDay: Int,
     tz: TimeZone,
     customSounds: List<CustomSoundEntity>,
     onAddCustomSound: (CustomSoundEntity) -> Unit,
     onRemoveCustomSound: (CustomSoundEntity) -> Unit,
+    onRenameCustomSound: ((CustomSoundEntity, String) -> Unit)? = null,
+    onCheckSoundUsages: (suspend (String) -> List<String>)? = null,
     onDismiss: () -> Unit,
     onSave: (CalendarEventEntity) -> Unit
 ) {
@@ -343,13 +438,16 @@ private fun AppointmentEditorDialog(
     var location by remember { mutableStateOf(existing?.location ?: "") }
     var desc by remember { mutableStateOf(existing?.description ?: "") }
     val initCal = remember { Calendar.getInstance(tz).apply { timeInMillis = existing?.startEpochMillis ?: (System.currentTimeMillis() + 3_600_000L) } }
+    var selectedDate by remember {
+        mutableStateOf(
+            Instant.ofEpochMilli(existing?.startEpochMillis ?: (System.currentTimeMillis() + 3_600_000L))
+                .atZone(ZoneId.of(tz.id)).toLocalDate()
+        )
+    }
     var hour by remember { mutableIntStateOf(initCal.get(Calendar.HOUR_OF_DAY)) }
     var minute by remember { mutableIntStateOf(initCal.get(Calendar.MINUTE)) }
     var pickTime by remember { mutableStateOf(false) }
-    val defaultDateIso = remember(existing?.startEpochMillis, tz) {
-        Instant.ofEpochMilli(existing?.startEpochMillis ?: System.currentTimeMillis())
-            .atZone(ZoneId.of(tz.id)).toLocalDate().toString()
-    }
+    val defaultDateIso = remember(selectedDate) { selectedDate.toString() }
     var recRule by remember {
         mutableStateOf(
             RecurrenceRule(
@@ -386,6 +484,14 @@ private fun AppointmentEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("عنوان الموعد") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                CompactDatePickerField(
+                    label = "التاريخ",
+                    selectedDate = selectedDate,
+                    primaryCalendarSystem = primaryCalendarSystem,
+                    hijriOffsetDays = hijriOffsetDays,
+                    weekStartDay = weekStartDay,
+                    onSelect = { selectedDate = it }
+                )
                 OutlinedButton(onClick = { pickTime = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -419,6 +525,8 @@ private fun AppointmentEditorDialog(
                         onSelect = { k, u -> soundKey = k; soundUri = u },
                         onAddCustomSound = onAddCustomSound,
                         onRemoveCustomSound = onRemoveCustomSound,
+                        onRenameCustomSound = onRenameCustomSound,
+                        onCheckSoundUsages = onCheckSoundUsages,
                         testTag = "appointment_sound_picker"
                     )
                 }
@@ -428,10 +536,7 @@ private fun AppointmentEditorDialog(
             Button(
                 onClick = {
                     val cal = Calendar.getInstance(tz).apply {
-                        timeInMillis = existing?.startEpochMillis ?: System.currentTimeMillis()
-                        set(Calendar.HOUR_OF_DAY, hour)
-                        set(Calendar.MINUTE, minute)
-                        set(Calendar.SECOND, 0)
+                        set(selectedDate.year, selectedDate.monthValue - 1, selectedDate.dayOfMonth, hour, minute, 0)
                         set(Calendar.MILLISECOND, 0)
                     }
                     val seriesId = if (recRule.isRecurring) existing?.recurrenceSeriesId ?: UUID.randomUUID().toString() else null

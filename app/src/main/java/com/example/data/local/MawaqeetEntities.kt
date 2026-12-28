@@ -78,7 +78,7 @@ data class AppSettingsEntity(
     val calendarSplitRatio: Float = 0.48f,
     val calendarSplitMode: String = "BOTH", // BOTH | CALENDAR_ONLY | TIMEBLOCK_ONLY
     // Appointments & Travel
-    val appointmentViewStyle: String = "CARDS", // TIMELINE | CARDS | SCHEDULE
+    val appointmentViewStyle: String = "TIMELINE", // TIMELINE | SCHEDULE
     val retainOccasionHistory: Boolean = false,
     val occasionHistoryPromptShown: Boolean = false,
     val retainFinancialHistory: Boolean = false,
@@ -89,7 +89,7 @@ data class AppSettingsEntity(
     val notesSortMode: String = "MODIFIED", // MANUAL | CREATED | MODIFIED
     val showNotesTrashOnHome: Boolean = false,
     // Tasks preferences
-    val tasksDefaultView: String = "LIST", // LIST | CARDS | KANBAN | CALENDAR
+    val tasksDefaultView: String = "LIST", // LIST | CARDS | CALENDAR | STATISTICS
     val tasksOverduePolicy: String = "KEEP_OVERDUE", // KEEP_OVERDUE | AUTO_MOVE_NEXT_DAY
     // Tasbeeh & Floating Dhikr
     val tasbeehDisplayStyle: String = "CIRCULAR", // CIRCULAR | AREA | BEADS
@@ -163,7 +163,7 @@ data class AppSettingsEntity(
         const val DEFAULT_HOME_ORDER_CSV =
             "prayer_hub,adhkar_hub,appointments_hub,tasks,calendar,notes,sakinah,settings,tasbeeh"
         const val DEFAULT_BOTTOM_NAV_CSV =
-            "home,obligatory_prayers,adhkar_hub,calendar,settings"
+            "home,prayer_hub,adhkar_hub,calendar,settings"
         const val DEFAULT_CAROUSEL_CATEGORIES_CSV =
             "TASK,APPOINTMENT,OCCASION,MEDICATION,STUDY,TRAVEL"
     }
@@ -188,6 +188,23 @@ data class PrayerConfigEntity(
     val alertMode: String = "FULLSCREEN",
     val shakeToDismiss: Boolean = false,
     val autoVibrate: Boolean = true
+)
+
+@Entity(tableName = "prayer_notifications", indices = [Index("prayerKey")])
+data class PrayerNotificationEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val prayerKey: String,
+    val triggerType: String = "AT_TIME", // BEFORE | AT_TIME | AFTER
+    val offsetMinutes: Int = 0,
+    val isEnabled: Boolean = true,
+    val soundKey: String = "DEFAULT_ADHAN",
+    val soundUri: String? = null,
+    val alertMode: String = "FULLSCREEN", // POPUP | FULLSCREEN | STANDARD
+    val label: String = "",
+    val volume: Float = 0.85f,
+    val shakeToDismiss: Boolean = false,
+    val autoVibrate: Boolean = true,
+    val sortOrder: Int = 0
 )
 
 @Entity(tableName = "custom_sounds", indices = [Index("scope")])
@@ -313,6 +330,9 @@ data class TaskEntity(
     val title: String,
     val notes: String = "",
     val dueDateIso: String? = null,
+    val hasTime: Boolean = false,
+    val dueTimeHour: Int? = null,
+    val dueTimeMinute: Int? = null,
     val startEpochMillis: Long? = null,
     val dueEpochMillis: Long? = null,
     val originalDueDateIso: String? = null,
@@ -349,6 +369,8 @@ data class NoteEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
     val content: String,
+    val noteType: String = "TEXT",      // TEXT | CHECKLIST
+    val checklistJson: String = "",     // Optional checklist items JSON/lines
     val richSpansJson: String = "",     // Optional rich text formatting spans
     val tableJson: String = "",         // Optional editable table data
     val drawingJson: String = "",       // Optional freehand drawing paths (no OCR)
@@ -357,10 +379,15 @@ data class NoteEntity(
     val isArchived: Boolean = false,
     val sortOrder: Int = 0,
     val isLocked: Boolean = false,
+    val lockMethod: String = "NONE",    // NONE | PASSWORD | BIOMETRIC_PIN
     val passwordSalt: String? = null,
     val passwordHash: String? = null,
     val lockedCipherText: String? = null,
     val lockVisibilityMode: String = "TITLE_ONLY", // HIDDEN | TITLE_ONLY | ANONYMOUS
+    val reminderEnabled: Boolean = false,
+    val reminderEpochMillis: Long? = null,
+    val reminderSoundKey: String = "DEFAULT",
+    val reminderSoundUri: String? = null,
     val trashDeletedAtMillis: Long? = null,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis()
@@ -454,6 +481,27 @@ data class MedicationDoseLogEntity(
     val recordedAtMillis: Long? = null
 )
 
+@Entity(tableName = "medication_reminders", indices = [Index("medicationId")])
+data class MedicationReminderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val medicationId: Long,
+    val label: String = "",
+    val hour24: Int = 8,
+    val minute: Int = 0,
+    val isEnabled: Boolean = true,
+    val recurrenceType: String = "DAILY", // NONE | DAILY | WEEKLY | MONTHLY | YEARLY | CUSTOM
+    val recurrenceInterval: Int = 1,
+    val recurrenceUnit: String = "DAY",
+    val weekdaysCsv: String = "", // 1=Mon..7=Sun
+    val dayOfMonth: Int = 1,
+    val startDateIso: String = "",
+    val endDateIso: String? = null,
+    val soundKey: String = "SOFT_BELL",
+    val soundUri: String? = null,
+    val alertMode: String = "FULLSCREEN", // POPUP | FULLSCREEN | STANDARD
+    val volume: Float = 0.85f
+)
+
 @Entity(tableName = "financial_obligations")
 data class FinancialObligationEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -478,9 +526,12 @@ data class FinancialObligationEntity(
     val recurrenceWeekdaysCsv: String = "",
     val recurrenceStartDateIso: String? = null,
     val recurrenceEndDateIso: String? = null,
+    val recurrenceDaysOfMonthCsv: String = "",
+    val recurrenceMonthsCsv: String = "",
     val missingDayPolicy: String = "LAST_DAY",
     val reminderOffsetsCsv: String = "1440,0",
     val isSettled: Boolean = false,
+    val isEnabled: Boolean = true,
     val alertMode: String = "POPUP",
     val alertSoundKey: String = "DEFAULT",
     val alertSoundUri: String? = null
@@ -497,7 +548,11 @@ data class FinancialInstallmentEntity(
     val amount: Double,
     val paidAmount: Double = 0.0,
     val dueDateEpochMillis: Long,
-    val isPaid: Boolean = false
+    val occurrenceDateIso: String? = null,
+    val isPaid: Boolean = false,
+    val isSkipped: Boolean = false,
+    val notes: String = "",
+    val paidAtMillis: Long? = null
 )
 
 @Entity(

@@ -3,6 +3,7 @@ package com.example.ui.theme
 import android.provider.Settings
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
@@ -348,13 +349,20 @@ fun MawaqeetTheme(
 
     val derivedCorners = remember(cornerRadiusDp) { CornerTokens.fromBase(cornerRadiusDp) }
 
+    val customBg = remember(highContrast, appBgMode, appBgColorHex) {
+        if (highContrast || appBgMode == "DEFAULT") null else AppBackgroundPresets.parseHexOrNull(appBgColorHex)
+    }
+    val effectiveContentDark = remember(effectiveDark, customBg) {
+        if (customBg != null) ContrastUtils.relativeLuminance(customBg) < 0.40 else effectiveDark
+    }
+
     val tokens = remember(
-        effectiveDark, highContrast, cardStyle, derivedCorners, appBgMode, appBgColorHex,
+        effectiveContentDark, highContrast, cardStyle, derivedCorners, appBgMode, appBgColorHex,
         spacing, textSize, textScaleDelta, activeFont, hapticsEnabled, soundsEnabled,
         use24Hour, hijriOffset, primaryCalendarSystem, dateFormatPattern, timeZoneId, reducedMotion
     ) {
         MawaqeetTokens(
-            isDark = effectiveDark,
+            isDark = effectiveContentDark,
             highContrast = highContrast,
             cardStyle = cardStyle,
             spacing = spacing,
@@ -390,10 +398,16 @@ fun MawaqeetTheme(
         )
     }
 
-    val customBg = tokens.customBackgroundColorOrNull()
-    val scheme = remember(effectiveDark, highContrast, customBg) {
-        val base = if (effectiveDark) buildDarkScheme(highContrast) else buildLightScheme(highContrast)
-        if (customBg != null) base.copy(background = customBg) else base
+    val scheme = remember(effectiveContentDark, highContrast, customBg) {
+        val base = if (effectiveContentDark) buildDarkScheme(highContrast) else buildLightScheme(highContrast)
+        if (customBg != null) {
+            base.copy(
+                background = customBg,
+                onBackground = ContrastUtils.onColor(customBg)
+            )
+        } else {
+            base
+        }
     }
 
     CompositionLocalProvider(
@@ -403,8 +417,11 @@ fun MawaqeetTheme(
         MaterialTheme(
             colorScheme = scheme,
             typography = typography,
-            shapes = shapes,
-            content = content
-        )
+            shapes = shapes
+        ) {
+            CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
+                content()
+            }
+        }
     }
 }

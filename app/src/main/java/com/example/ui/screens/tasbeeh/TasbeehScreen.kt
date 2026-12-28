@@ -34,6 +34,7 @@ import com.example.platform.AudioPreviewPlayer
 import com.example.platform.HapticsHelper
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetEmptyState
+import com.example.ui.components.mawaqeetBottomClearance
 import com.example.ui.theme.*
 
 @Composable
@@ -239,7 +240,7 @@ fun TasbeehScreen(
             }
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(bottom = 100.dp),
+                contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
                 verticalArrangement = Arrangement.spacedBy(tokens.spacing.itemGap)
             ) {
                 items(tasbeehList, key = { it.id }) { item ->
@@ -296,7 +297,7 @@ fun TasbeehScreen(
                 val onAccent = ContrastUtils.onColor(accent)
 
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(bottom = 94.dp),
+                    modifier = Modifier.fillMaxSize().padding(bottom = com.example.ui.components.mawaqeetBottomClearance(extra = 8.dp)),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -358,7 +359,7 @@ fun TasbeehScreen(
                             ) {
                                 Text(item.currentCount.toString(), style = MaterialTheme.typography.displayLarge, color = accentText)
                                 Spacer(Modifier.height(14.dp))
-                                var dragAccum by remember { mutableFloatStateOf(0f) }
+                                val swipeTracker = remember(item.id) { BeadsSwipeTracker(thresholdPx = 42f) }
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -368,23 +369,21 @@ fun TasbeehScreen(
                                         .border(1.dp, accent.copy(alpha = 0.40f), RoundedCornerShape(46.dp))
                                         .pointerInput(item.id) {
                                             detectHorizontalDragGestures(
-                                                onDragEnd = { dragAccum = 0f },
+                                                onDragStart = { swipeTracker.onStart() },
+                                                onDragEnd = { swipeTracker.onEnd() },
+                                                onDragCancel = { swipeTracker.onEnd() },
                                                 onHorizontalDrag = { change, dragAmount ->
                                                     change.consume()
-                                                    dragAccum += dragAmount
-                                                    if (dragAccum > 60f) {
-                                                        dragAccum = 0f
+                                                    val delta = swipeTracker.onDrag(dragAmount)
+                                                    if (delta != 0) {
                                                         HapticsHelper.lightTap(context, item.hapticEnabled && tokens.hapticsEnabled)
-                                                        audioPlayer.playSoftClick(item.soundEnabled && tokens.soundsEnabled)
-                                                        onCountDelta(item.id, +1)
-                                                    } else if (dragAccum < -60f) {
-                                                        dragAccum = 0f
-                                                        HapticsHelper.lightTap(context, item.hapticEnabled && tokens.hapticsEnabled)
-                                                        onCountDelta(item.id, -1)
+                                                        if (delta > 0) audioPlayer.playSoftClick(item.soundEnabled && tokens.soundsEnabled)
+                                                        onCountDelta(item.id, delta)
                                                     }
                                                 }
                                             )
-                                        },
+                                        }
+                                        .testTag("tasbeeh_beads_track"),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Row(
@@ -559,4 +558,39 @@ private fun TasbeehEditorDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
     )
+}
+
+/**
+ * Pure swipe state machine ensuring ONE completed swipe gesture triggers EXACTLY 1 count
+ * (+1 or -1) regardless of distance, velocity, or number of pointer movement events.
+ */
+class BeadsSwipeTracker(private val thresholdPx: Float = 42f) {
+    private var accumulatedPx = 0f
+    private var didCountThisSwipe = false
+
+    fun onStart() {
+        accumulatedPx = 0f
+        didCountThisSwipe = false
+    }
+
+    fun onDrag(dragAmountPx: Float): Int {
+        if (didCountThisSwipe) return 0
+        accumulatedPx += dragAmountPx
+        return when {
+            accumulatedPx >= thresholdPx -> {
+                didCountThisSwipe = true
+                +1
+            }
+            accumulatedPx <= -thresholdPx -> {
+                didCountThisSwipe = true
+                -1
+            }
+            else -> 0
+        }
+    }
+
+    fun onEnd() {
+        accumulatedPx = 0f
+        didCountThisSwipe = false
+    }
 }

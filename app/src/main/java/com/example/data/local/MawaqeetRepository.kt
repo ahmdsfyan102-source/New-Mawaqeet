@@ -28,6 +28,7 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
     val customSoundsFlow: Flow<List<CustomSoundEntity>> = customSoundDao.observeAll()
 
     val prayerConfigsFlow: Flow<List<PrayerConfigEntity>> = settingsDao.observePrayerConfigs()
+    val prayerNotificationsFlow: Flow<List<PrayerNotificationEntity>> = settingsDao.observePrayerNotifications()
     val sunnahProgressFlow: Flow<SunnahRawatibProgressEntity> = settingsDao.observeSunnahProgress()
         .map { it ?: SunnahRawatibProgressEntity() }
 
@@ -35,12 +36,14 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
     val tasbeehListFlow: Flow<List<TasbeehEntity>> = tasbeehDao.observeAll()
     val timeBlockCategoriesFlow: Flow<List<TimeBlockCategoryEntity>> = calendarDao.observeCategories()
     val calendarEventsFlow: Flow<List<CalendarEventEntity>> = calendarDao.observeAllEvents()
+    val calendarEventsForExpansionFlow: Flow<List<CalendarEventEntity>> = calendarDao.observeAllEventsIncludingTombstones()
     val tasksFlow: Flow<List<TaskEntity>> = calendarDao.observeTasks()
     val notesFlow: Flow<List<NoteEntity>> = calendarDao.observeNotes()
 
     val occasionsFlow: Flow<List<OccasionEntity>> = lifeDao.observeOccasions()
     val medicationPeopleFlow: Flow<List<MedicationPersonEntity>> = lifeDao.observePeople()
     val medicationsFlow: Flow<List<MedicationEntity>> = lifeDao.observeMedications()
+    val medicationRemindersFlow: Flow<List<MedicationReminderEntity>> = lifeDao.observeAllMedicationReminders()
     val doseLogsFlow: Flow<List<MedicationDoseLogEntity>> = lifeDao.observeDoseLogs()
     val obligationsFlow: Flow<List<FinancialObligationEntity>> = lifeDao.observeObligations()
     val allInstallmentsFlow: Flow<List<FinancialInstallmentEntity>> = lifeDao.observeAllInstallments()
@@ -60,6 +63,28 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
                 )
             }
             settingsDao.insertAllPrayerConfigsIgnore(defaults)
+            // Seed default AT_TIME prayer notifications on fresh install
+            if (settingsDao.getAllPrayerNotificationsOnce().isEmpty()) {
+                val existingConfigs = settingsDao.getAllPrayerConfigsOnce()
+                existingConfigs.forEach { cfg ->
+                    settingsDao.upsertPrayerNotification(
+                        PrayerNotificationEntity(
+                            prayerKey = cfg.prayerKey,
+                            triggerType = "AT_TIME",
+                            offsetMinutes = 0,
+                            isEnabled = cfg.adhanEnabled,
+                            soundKey = cfg.adhanSoundKey,
+                            soundUri = cfg.adhanSoundUri,
+                            alertMode = cfg.alertMode,
+                            label = if (cfg.prayerKey == "SUNRISE") "وقت الشروق" else "الأذان",
+                            volume = cfg.adhanVolume,
+                            shakeToDismiss = cfg.shakeToDismiss,
+                            autoVibrate = cfg.autoVibrate,
+                            sortOrder = 0
+                        )
+                    )
+                }
+            }
             if (settingsDao.getSunnahProgressOnce() == null) {
                 settingsDao.upsertSunnahProgress(
                     SunnahRawatibProgressEntity(currentDateIso = todayIso(TimeZone.getDefault().id))
@@ -122,6 +147,10 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
 
     suspend fun upsertPrayerConfig(config: PrayerConfigEntity) = settingsDao.upsertPrayerConfig(config)
     suspend fun getAllPrayerConfigsOnce(): List<PrayerConfigEntity> = settingsDao.getAllPrayerConfigsOnce()
+    suspend fun getAllPrayerNotificationsOnce(): List<PrayerNotificationEntity> = settingsDao.getAllPrayerNotificationsOnce()
+    suspend fun getPrayerNotificationsForKeyOnce(key: String): List<PrayerNotificationEntity> = settingsDao.getPrayerNotificationsForKeyOnce(key)
+    suspend fun upsertPrayerNotification(item: PrayerNotificationEntity): Long = settingsDao.upsertPrayerNotification(item)
+    suspend fun deletePrayerNotification(item: PrayerNotificationEntity) = settingsDao.deletePrayerNotification(item)
 
     // Sunnah Rawatib atomic daily reset & completion tracking
     suspend fun checkSunnahDayRollover(timeZoneId: String) {
@@ -383,16 +412,71 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
     }
     suspend fun upsertEvent(event: CalendarEventEntity) = calendarDao.upsertEvent(event)
     suspend fun deleteEvent(event: CalendarEventEntity) = calendarDao.deleteEvent(event)
-    suspend fun deleteFutureOccurrences(seriesId: String, fromMillis: Long) = calendarDao.deleteFutureOccurrences(seriesId, fromMillis)
+    suspend fun deleteFutureOccurrences(seriesId: String, fromMillis: Long): List<Long> {
+        return db.withTransaction {
+            val ids = calendarDao.getFutureSeriesEventIdsOnce(seriesId, fromMillis)
+            calendarDao.deleteFutureOccurrences(seriesId, fromMillis)
+            ids
+        }
+    }
     suspend fun updateWholeSeries(event: CalendarEventEntity) {
         val sid = event.recurrenceSeriesId ?: return calendarDao.updateEvent(event).let {}
         calendarDao.updateWholeSeries(sid, event.title, event.description, event.location, event.effectiveColorKey, event.reminderMinutesBefore)
     }
 
-    // Custom Sounds Library (does NOT delete original device files)
-    suspend fun upsertCustomSound(sound: CustomSoundEntity): Long = customSoundDao.upsert(sound)
+    // Custom Sounds Library (global, deduplicated by URI, safe rename & dependency check)
+    suspend fun upsertCustomSound(sound: CustomSoundEntity): Long {
+        val normalized = sound.copy(
+            displayName = sound.displayName.trim().ifBlank { "صوت مخصص" },
+            uriString = sound.uriString.trim(),
+            scope = "ALL"
+        )
+        val existing = customSoundDao.findByUri(normalized.uriString)
+        return if (existing != null && normalized.id == 0L) {
+            customSoundDao.rename(existing.id, normalized.displayName)
+            existing.id
+        } else {
+            customSoundDao.upsert(normalized)
+        }
+    }
+    suspend fun renameCustomSound(id: Long, newName: String) {
+        val clean = newName.trim()
+        if (clean.isNotBlank()) customSoundDao.rename(id, clean)
+    }
     suspend fun deleteCustomSound(sound: CustomSoundEntity) = customSoundDao.delete(sound)
     suspend fun getAllCustomSoundsOnce(): List<CustomSoundEntity> = customSoundDao.getAllOnce()
+
+    /** Finds every active place referencing [uriString] so deletion never silently breaks scheduled alerts. */
+    suspend fun findSoundUsages(uriString: String): List<String> {
+        val target = uriString.trim()
+        if (target.isEmpty()) return emptyList()
+        val usages = mutableListOf<String>()
+        val s = getSettingsOnce()
+        if (s.overlaySoundUri == target) usages += "إعدادات واذكروا الله"
+        if (s.customSoundUri == target) usages += "الصوت الافتراضي العام"
+        getAllPrayerNotificationsOnce().filter { it.soundUri == target }.forEach {
+            usages += "تنبيه صلاة ${it.prayerKey} (${it.label.ifBlank { it.triggerType }})"
+        }
+        getAllPrayerConfigsOnce().forEach { cfg ->
+            if (cfg.adhanSoundUri == target || cfg.preReminderSoundUri == target || cfg.postReminderSoundUri == target) {
+                val label = "صلاة ${cfg.prayerKey}"
+                if (label !in usages) usages += label
+            }
+        }
+        calendarDao.getAllEventsOnce().filter { it.alertSoundUri == target }.forEach {
+            usages += if (it.isTimeBlock) "كتلة زمنية: ${it.title}" else "موعد: ${it.title}"
+        }
+        lifeDao.getAllMedicationRemindersOnce().filter { it.soundUri == target }.forEach {
+            usages += "تذكير دواء: ${it.label.ifBlank { "${it.hour24}:${it.minute.toString().padStart(2, '0')}" }}"
+        }
+        lifeDao.getOccasionsOnce().filter { it.alertSoundUri == target }.forEach {
+            usages += "مناسبة: ${it.name}"
+        }
+        db.studyDao().getItemsOnce().filter { it.alertSoundUri == target }.forEach {
+            usages += "دراسة: ${it.title}"
+        }
+        return usages.distinct()
+    }
 
     // Transactional 3-scope recurring edit & delete for Calendar events and Time Blocks
     suspend fun applyRecurringEdit(
@@ -400,11 +484,12 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
         updated: CalendarEventEntity,
         scope: RecurrenceScope,
         timeZoneId: String
-    ) {
+    ): List<Long> {
         val zone = runCatching { ZoneId.of(timeZoneId) }.getOrDefault(ZoneId.systemDefault())
         val occDateIso = originalOccurrence.exceptionOriginalDateIso?.takeIf { it.isNotBlank() }
             ?: Instant.ofEpochMilli(originalOccurrence.startEpochMillis).atZone(zone).toLocalDate().toString()
         val seriesId = originalOccurrence.recurrenceSeriesId
+        val deletedIds = mutableListOf<Long>()
 
         db.withTransaction {
             if (seriesId.isNullOrBlank()) {
@@ -437,9 +522,11 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
                         val endOfPrevDay = prevDay.atTime(23, 59, 59).atZone(zone).toInstant().toEpochMilli()
                         calendarDao.truncateSeriesEnd(seriesId, prevDay.toString(), endOfPrevDay)
                     } else if (master != null) {
+                        deletedIds += master.id
                         calendarDao.deleteEvent(master)
                     }
                     // Delete any materialized overrides/tombstones on or after occDate
+                    deletedIds += calendarDao.getFutureSeriesEventIdsOnce(seriesId, originalOccurrence.startEpochMillis)
                     calendarDao.deleteFutureOccurrences(seriesId, originalOccurrence.startEpochMillis)
                     val newSeriesId = if (updated.recurrenceType != "NONE") UUID.randomUUID().toString() else null
                     calendarDao.upsertEvent(
@@ -486,26 +573,30 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
                 }
             }
         }
+        return deletedIds.distinct()
     }
 
     suspend fun applyRecurringDelete(
         occurrence: CalendarEventEntity,
         scope: RecurrenceScope,
         timeZoneId: String
-    ) {
+    ): List<Long> {
         val zone = runCatching { ZoneId.of(timeZoneId) }.getOrDefault(ZoneId.systemDefault())
         val occDateIso = occurrence.exceptionOriginalDateIso?.takeIf { it.isNotBlank() }
             ?: Instant.ofEpochMilli(occurrence.startEpochMillis).atZone(zone).toLocalDate().toString()
         val seriesId = occurrence.recurrenceSeriesId
+        val deletedIds = mutableListOf<Long>()
 
         db.withTransaction {
             if (seriesId.isNullOrBlank()) {
+                deletedIds += occurrence.id
                 calendarDao.deleteEvent(occurrence)
                 return@withTransaction
             }
             when (scope) {
                 RecurrenceScope.THIS_ONLY -> {
                     if (occurrence.isExceptionOverride) {
+                        deletedIds += occurrence.id
                         calendarDao.updateEvent(occurrence.copy(isDeletedOccurrence = true))
                     } else {
                         calendarDao.upsertEvent(
@@ -533,16 +624,20 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
                     if (master != null && masterStartDate != null && !prevDay.isBefore(masterStartDate)) {
                         val endOfPrevDay = prevDay.atTime(23, 59, 59).atZone(zone).toInstant().toEpochMilli()
                         calendarDao.truncateSeriesEnd(seriesId, prevDay.toString(), endOfPrevDay)
+                        deletedIds += calendarDao.getFutureSeriesEventIdsOnce(seriesId, occurrence.startEpochMillis)
                         calendarDao.deleteFutureOccurrences(seriesId, occurrence.startEpochMillis)
                     } else {
+                        deletedIds += calendarDao.getSeriesEventIdsOnce(seriesId)
                         calendarDao.deleteWholeSeries(seriesId)
                     }
                 }
                 RecurrenceScope.ENTIRE_SERIES -> {
+                    deletedIds += calendarDao.getSeriesEventIdsOnce(seriesId)
                     calendarDao.deleteWholeSeries(seriesId)
                 }
             }
         }
+        return deletedIds.distinct()
     }
 
     // Tasks & Notes
@@ -559,7 +654,16 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
     suspend fun upsertPerson(person: MedicationPersonEntity) = lifeDao.upsertPerson(person)
     suspend fun deletePerson(person: MedicationPersonEntity) = lifeDao.deletePerson(person)
     suspend fun upsertMedication(med: MedicationEntity) = lifeDao.upsertMedication(med)
-    suspend fun deleteMedication(med: MedicationEntity) = lifeDao.deleteMedication(med)
+    suspend fun deleteMedication(med: MedicationEntity) {
+        db.withTransaction {
+            lifeDao.deleteRemindersForMedication(med.id)
+            lifeDao.deleteMedication(med)
+        }
+    }
+    suspend fun getMedicationRemindersOnce(medId: Long): List<MedicationReminderEntity> = lifeDao.getMedicationRemindersOnce(medId)
+    suspend fun getAllMedicationRemindersOnce(): List<MedicationReminderEntity> = lifeDao.getAllMedicationRemindersOnce()
+    suspend fun upsertMedicationReminder(item: MedicationReminderEntity): Long = lifeDao.upsertMedicationReminder(item)
+    suspend fun deleteMedicationReminder(item: MedicationReminderEntity) = lifeDao.deleteMedicationReminder(item)
     suspend fun recordDoseAction(log: MedicationDoseLogEntity, newStatus: String) {
         db.withTransaction {
             val med = lifeDao.getMedicationOnce(log.medicationId)
@@ -609,7 +713,41 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
     }
 
     fun observePaymentsFor(obligationId: Long): Flow<List<FinancialPaymentEntity>> = lifeDao.observePaymentsFor(obligationId)
-    suspend fun deleteObligation(item: FinancialObligationEntity) = lifeDao.deleteObligation(item)
+    suspend fun upsertInstallment(item: FinancialInstallmentEntity): Long = lifeDao.upsertInstallment(item)
+    suspend fun deleteInstallment(item: FinancialInstallmentEntity) = lifeDao.deleteInstallment(item)
+    suspend fun markInstallmentPaid(item: FinancialInstallmentEntity, paid: Boolean) {
+        db.withTransaction {
+            val updated = item.copy(
+                isPaid = paid,
+                paidAmount = if (paid) item.amount else 0.0,
+                paidAtMillis = if (paid) System.currentTimeMillis() else null
+            )
+            lifeDao.upsertInstallment(updated)
+            val ob = lifeDao.getObligationOnce(item.obligationId) ?: return@withTransaction
+            if (paid) {
+                lifeDao.insertPayment(
+                    FinancialPaymentEntity(
+                        obligationId = ob.id,
+                        amount = item.amount,
+                        paidAtMillis = System.currentTimeMillis(),
+                        method = ob.paymentMethod.ifBlank { "دفعة مجدولة" },
+                        notes = "دفعة رقم ${item.installmentNumber}" + (item.occurrenceDateIso?.let { " ($it)" } ?: "")
+                    )
+                )
+            }
+            // Note: marking a single recurring occurrence paid NEVER cancels or marks settled a recurring series!
+            val isRecurring = ob.recurrenceType != "NONE"
+            val newPaid = (if (paid) ob.paidAmount + item.amount else ob.paidAmount - item.amount).coerceAtLeast(0.0)
+            val settled = !isRecurring && newPaid >= ob.totalAmount - 0.001
+            lifeDao.updateObligation(ob.copy(paidAmount = newPaid, isSettled = settled))
+        }
+    }
+    suspend fun deleteObligation(item: FinancialObligationEntity) {
+        db.withTransaction {
+            lifeDao.deleteInstallmentsFor(item.id)
+            lifeDao.deleteObligation(item)
+        }
+    }
 
     // Study
     suspend fun upsertStudyEvent(item: StudyEventEntity) = lifeDao.upsertStudyEvent(item)

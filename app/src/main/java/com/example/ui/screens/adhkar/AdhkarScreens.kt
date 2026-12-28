@@ -1143,13 +1143,14 @@ fun WadhkuruAllahScreen(
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = tokens.cardBorderColor)
             Text("ترتيب الأذكار", style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                listOf("APP_ORDER" to "ترتيب التطبيق", "USER_ORDER" to "ترتيب مخصص", "RANDOM" to "عشوائي").forEach { (k, lbl) ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf("APP_ORDER" to "الترتيب الأصلي", "RANDOM" to "عشوائي").forEach { (k, lbl) ->
+                    val active = if (settings.overlayOrderMode == "RANDOM") k == "RANDOM" else k == "APP_ORDER"
                     FilterChip(
-                        selected = settings.overlayOrderMode == k,
+                        selected = active,
                         onClick = { onUpdateSettings { it.copy(overlayOrderMode = k) } },
                         label = { Text(lbl, maxLines = 1) },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("dhikr_order_$k")
                     )
                 }
             }

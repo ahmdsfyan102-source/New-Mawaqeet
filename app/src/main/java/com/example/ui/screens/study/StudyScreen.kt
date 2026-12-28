@@ -34,6 +34,7 @@ import com.example.domain.recurrence.RecurrenceRule
 import com.example.platform.PdfExporter
 import com.example.ui.components.CircularTimePickerDialog
 import com.example.ui.components.MawaqeetCard
+import com.example.ui.components.mawaqeetBottomClearance
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.MawaqeetSearchField
 import com.example.ui.components.NearestEventCard
@@ -246,7 +247,7 @@ fun StudyScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(top = 6.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(top = 6.dp, bottom = mawaqeetBottomClearance(extra = 12.dp)),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.itemGap)
     ) {
         // 5-Page Swipeable Carousel

@@ -235,7 +235,7 @@ internal fun SubPageHeader(title: String, onBack: () -> Unit) {
 @Composable
 private fun SupportSubPage(settings: AppSettingsEntity, onBack: () -> Unit) {
     val tokens = LocalMawaqeetTokens.current
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { SubPageHeader("الدعم والمساعدة", onBack) }
         item {
             MawaqeetCard {
@@ -537,6 +537,57 @@ private fun TimeAndGeoSubPage(
     var pendingAutoEnableAfterForegroundGrant by remember { mutableStateOf(false) }
     var waitingForBackgroundPermissionReturn by remember { mutableStateOf(false) }
 
+    var isLocatingNow by remember { mutableStateOf(false) }
+    var locationStatusIsError by remember { mutableStateOf(false) }
+    val settingsScope = rememberCoroutineScope()
+
+    fun detectCurrentLocationNow() {
+        isLocatingNow = true
+        locationStatusIsError = false
+        locationPermissionMessage = "جارٍ تحديد موقعك من GPS أو الشبكة..."
+        com.example.platform.LocationTrackingManager.requestBestConsistentLocationWithStatus(context) { result ->
+            val loc = result.locationOrNull
+            if (loc == null) {
+                isLocatingNow = false
+                locationStatusIsError = true
+                locationPermissionMessage = result.messageAr()
+                return@requestBestConsistentLocationWithStatus
+            }
+            settingsScope.launch {
+                val proc = runCatching {
+                    com.example.platform.LocationUpdateProcessor.process(
+                        context = context.applicationContext,
+                        location = loc,
+                        foregroundRefresh = true
+                    )
+                }.getOrNull()
+                isLocatingNow = false
+                when (proc) {
+                    is com.example.platform.LocationProcessResult.UpdatedCity -> {
+                        locationStatusIsError = false
+                        locationPermissionMessage = "تم تحديث المدينة: ${proc.cityName} • ${proc.timeZoneId}"
+                    }
+                    is com.example.platform.LocationProcessResult.UpdatedCoordinatesOnly -> {
+                        locationStatusIsError = false
+                        locationPermissionMessage = "تم حفظ الإحداثيات والمنطقة الزمنية (${proc.timeZoneId})، ولم يُعثر على مدينة قريبة في القاعدة المحلية."
+                    }
+                    is com.example.platform.LocationProcessResult.Unchanged -> {
+                        locationStatusIsError = false
+                        locationPermissionMessage = "الموقع الحالي مطابق لآخر موقع محفوظ (دقة ~${loc.accuracy.toInt()} م)."
+                    }
+                    is com.example.platform.LocationProcessResult.IgnoredDisabledOrPinned -> {
+                        locationStatusIsError = true
+                        locationPermissionMessage = "التحديث التلقائي متوقف لأن المدينة مثبتة يدوياً أو GPS غير مفعّل."
+                    }
+                    else -> {
+                        locationStatusIsError = true
+                        locationPermissionMessage = "تعذر اعتماد الموقع الحالي. تم الاحتفاظ بآخر موقع صالح."
+                    }
+                }
+            }
+        }
+    }
+
     val foregroundLocationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
@@ -544,18 +595,18 @@ private fun TimeAndGeoSubPage(
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
             locationPermissionMessage = null
+            locationStatusIsError = false
             onUpdateSettings {
-                it.copy(
-                    gpsEnabled = true,
-                    autoCityUpdateEnabled = it.autoCityUpdateEnabled ||
-                        (pendingAutoEnableAfterForegroundGrant && backgroundLocationGranted)
-                )
+                it.copy(gpsEnabled = true)
             }
             if (pendingAutoEnableAfterForegroundGrant && !backgroundLocationGranted) {
                 waitingForBackgroundPermissionReturn = true
                 showBackgroundLocationDialog = true
+            } else if (!pendingAutoEnableAfterForegroundGrant && !settings.locationPinned) {
+                detectCurrentLocationNow()
             }
         } else {
+            locationStatusIsError = true
             locationPermissionMessage = "لم يُمنح إذن الموقع؛ سيحتفظ التطبيق بآخر مدينة صالحة."
         }
         pendingAutoEnableAfterForegroundGrant = false
@@ -649,7 +700,7 @@ private fun TimeAndGeoSubPage(
         }
     }
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { SubPageHeader("الوقت والتاريخ والتقويم والموقع", onBack) }
 
         item {
@@ -735,13 +786,13 @@ private fun TimeAndGeoSubPage(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("تحديث المدينة والمواقيت تلقائياً عند الانتقال", style = MaterialTheme.typography.bodyMedium)
+                        Text("تحديث المدينة والمواقيت في الخلفية عند السفر (اختياري)", style = MaterialTheme.typography.bodyMedium)
                         Text(
                             when {
                                 settings.locationPinned -> "متوقف مؤقتاً لأن المدينة مثبتة يدوياً."
                                 !settings.gpsEnabled -> "فعّل GPS أولاً."
-                                !backgroundLocationGranted -> "يتطلب إذن الموقع طوال الوقت لمتابعة الانتقال في الخلفية."
-                                else -> "تحديث ذكي كلما رصد النظام انتقالاً جغرافياً مهماً، وعند فتح التطبيق."
+                                !backgroundLocationGranted -> "اختياري: يتطلب إذن الموقع طوال الوقت للعمل أثناء إغلاق التطبيق. التحديد أثناء فتح التطبيق لا يحتاج هذا الإذن."
+                                else -> "تحديث ذكي في الخلفية عند الانتقال الجغرافي المهم، بالإضافة للتحديث عند فتح التطبيق."
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = tokens.secondaryText
@@ -777,11 +828,42 @@ private fun TimeAndGeoSubPage(
                         }
                     )
                 }
+                OutlinedButton(
+                    onClick = {
+                        val hasFg = com.example.platform.LocationTrackingManager.hasForegroundPermission(context)
+                        if (!hasFg) {
+                            pendingAutoEnableAfterForegroundGrant = false
+                            foregroundLocationLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    Manifest.permission.ACCESS_FINE_LOCATION
+                                )
+                            )
+                        } else {
+                            if (!settings.gpsEnabled) onUpdateSettings { it.copy(gpsEnabled = true) }
+                            detectCurrentLocationNow()
+                        }
+                    },
+                    enabled = !isLocatingNow && !settings.locationPinned,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(min = 48.dp)
+                        .testTag("settings_detect_location_btn")
+                ) {
+                    if (isLocatingNow) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("جارٍ تحديد الموقع...")
+                    } else {
+                        Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("تحديد موقعي الآن / إعادة المحاولة")
+                    }
+                }
                 if (locationPermissionMessage != null) {
                     Text(
                         locationPermissionMessage!!,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
+                        color = if (locationStatusIsError) MaterialTheme.colorScheme.error else tokens.goldText,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 4.dp)
                     )
                 }
                 Text(
@@ -1037,7 +1119,7 @@ private fun SoundSubPage(
 
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = 104.dp),
+        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item { SubPageHeader("الصوت والاهتزاز", onBack) }
@@ -1275,7 +1357,7 @@ private fun WidgetsSubPage(
         "MINIMAL" to "مبسّط (الوقت والصلاة القادمة)",
         "DETAILED" to "مفصّل (مع الهجري والعد التنازلي)"
     )
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { SubPageHeader("الويدجات (3 تصاميم مع معاينة مباشرة)", onBack) }
         item {
             MawaqeetCard {

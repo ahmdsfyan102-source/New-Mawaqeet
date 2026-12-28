@@ -93,52 +93,67 @@ fun OnboardingScreen(
             return
         }
 
-        gpsStatusMsg = "جارٍ تحديد موقعك والتحقق من توافق GPS والشبكة..."
-        LocationTrackingManager.requestBestConsistentLocation(context) { location ->
+        gpsStatusMsg = "جارٍ تحديد موقعك من GPS أو الشبكة..."
+        LocationTrackingManager.requestBestConsistentLocationWithStatus(context) { result ->
+            val location = result.locationOrNull
             if (location == null) {
-                gpsStatusMsg =
-                    "لم نعتمد أي موقع: لم تصل إشارة موثوقة أو كان هناك تعارض بين GPS والشبكة. لم تتغير المدينة؛ أعد المحاولة في مكان مفتوح."
-                return@requestBestConsistentLocation
+                gpsStatusMsg = result.messageAr()
+                return@requestBestConsistentLocationWithStatus
             }
 
             scope.launch {
                 try {
-                    // Resolve the city before writing anything. A failed match must not leave
-                    // new coordinates paired with the previous city's name or timezone.
-                    val nearest = onFindNearestCity(location.latitude, location.longitude)
-                    if (nearest == null) {
-                        gpsStatusMsg =
-                            "وصل موقع موثوق، لكن لم نجد سجل مكان مأهول مناسباً. لم تتغير المدينة."
-                        return@launch
-                    }
-
+                    val nearest = runCatching { onFindNearestCity(location.latitude, location.longitude) }.getOrNull()
+                    val fallbackZone = nearest?.timeZoneId?.takeIf { it.isNotBlank() } ?: settings.timeZoneId
                     val selectedZone = if (settings.manualTimeZoneEnabled) {
                         settings.timeZoneId
                     } else {
-                        onResolveTimeZone(location.latitude, location.longitude, nearest.timeZoneId)
+                        onResolveTimeZone(location.latitude, location.longitude, fallbackZone)
                     }
 
-                    onUpdateSettings {
-                        it.copy(
-                            cityNameAr = nearest.arabicName.ifBlank { nearest.name },
-                            cityNameEn = nearest.asciiName,
-                            countryNameAr = nearest.countryName,
-                            countryNameEn = java.util.Locale("", nearest.countryIso).getDisplayCountry(java.util.Locale.ENGLISH),
-                            adminRegion = nearest.admin1,
-                            geoNameId = nearest.geoNameId,
-                            latitude = location.latitude,
-                            longitude = location.longitude,
-                            timeZoneId = if (it.manualTimeZoneEnabled) it.timeZoneId else selectedZone,
-                            locationSelected = true,
-                            locationPinned = false,
-                            gpsEnabled = true
-                        )
+                    if (nearest != null) {
+                        onUpdateSettings {
+                            it.copy(
+                                cityNameAr = nearest.arabicName.ifBlank { nearest.name },
+                                cityNameEn = nearest.asciiName,
+                                countryNameAr = nearest.countryName,
+                                countryNameEn = java.util.Locale("", nearest.countryIso).getDisplayCountry(java.util.Locale.ENGLISH),
+                                adminRegion = nearest.admin1,
+                                geoNameId = nearest.geoNameId,
+                                latitude = location.latitude,
+                                longitude = location.longitude,
+                                timeZoneId = if (it.manualTimeZoneEnabled) it.timeZoneId else selectedZone,
+                                locationSelected = true,
+                                locationPinned = false,
+                                gpsEnabled = true
+                            )
+                        }
+                        gpsStatusMsg =
+                            "تم تحديد الموقع بدقة ~${location.accuracy.toInt()} م " +
+                                "(المصدر: ${location.provider ?: "GPS"}): ${nearest.displayLabel()} • $selectedZone"
+                    } else {
+                        // Valid coordinates with no nearby GeoNames city: save coordinates & timezone
+                        // without assigning an incorrect city name.
+                        onUpdateSettings {
+                            it.copy(
+                                cityNameAr = "موقع محدد بالإحداثيات",
+                                cityNameEn = "GPS Coordinates",
+                                countryNameAr = "",
+                                countryNameEn = "",
+                                adminRegion = "",
+                                geoNameId = 0L,
+                                latitude = location.latitude,
+                                longitude = location.longitude,
+                                timeZoneId = if (it.manualTimeZoneEnabled) it.timeZoneId else selectedZone,
+                                locationSelected = true,
+                                locationPinned = false,
+                                gpsEnabled = true
+                            )
+                        }
+                        gpsStatusMsg =
+                            "تم حفظ إحداثيات موقعك بدقة ~${location.accuracy.toInt()} م والمنطقة الزمنية ($selectedZone)، " +
+                                "ولم يتوفر اسم مدينة قريب في قاعدة البيانات المحلية. يمكنك اختيار أقرب مدينة يدوياً إذا أردت."
                     }
-                    gpsStatusMsg =
-                        "تم تحديد الموقع بدقة ${location.accuracy.toInt()} متر " +
-                            "(المصدر: ${location.provider}، ${"%.5f".format(java.util.Locale.US, location.latitude)}, " +
-                            "${"%.5f".format(java.util.Locale.US, location.longitude)}): " +
-                            "${nearest.displayLabel()} • $selectedZone"
                 } catch (error: Exception) {
                     gpsStatusMsg = "تعذر استكمال تحديد المدينة: ${error.localizedMessage ?: "خطأ غير معروف"}"
                 }

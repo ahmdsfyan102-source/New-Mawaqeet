@@ -42,6 +42,25 @@ interface SettingsDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSunnahProgress(progress: SunnahRawatibProgressEntity)
+
+    // v8 Multiple independent prayer notifications
+    @Query("SELECT * FROM prayer_notifications ORDER BY prayerKey ASC, sortOrder ASC, id ASC")
+    fun observePrayerNotifications(): Flow<List<PrayerNotificationEntity>>
+
+    @Query("SELECT * FROM prayer_notifications WHERE prayerKey = :prayerKey ORDER BY sortOrder ASC, id ASC")
+    suspend fun getPrayerNotificationsForKeyOnce(prayerKey: String): List<PrayerNotificationEntity>
+
+    @Query("SELECT * FROM prayer_notifications ORDER BY prayerKey ASC, sortOrder ASC, id ASC")
+    suspend fun getAllPrayerNotificationsOnce(): List<PrayerNotificationEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPrayerNotification(item: PrayerNotificationEntity): Long
+
+    @Delete
+    suspend fun deletePrayerNotification(item: PrayerNotificationEntity)
+
+    @Query("DELETE FROM prayer_notifications WHERE prayerKey = :prayerKey")
+    suspend fun deletePrayerNotificationsForKey(prayerKey: String)
 }
 
 @Dao
@@ -54,6 +73,12 @@ interface CustomSoundDao {
 
     @Query("SELECT * FROM custom_sounds ORDER BY addedAtMillis DESC")
     suspend fun getAllOnce(): List<CustomSoundEntity>
+
+    @Query("SELECT * FROM custom_sounds WHERE uriString = :uri LIMIT 1")
+    suspend fun findByUri(uri: String): CustomSoundEntity?
+
+    @Query("UPDATE custom_sounds SET displayName = :newName WHERE id = :id")
+    suspend fun rename(id: Long, newName: String)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(sound: CustomSoundEntity): Long
@@ -154,11 +179,23 @@ interface CalendarDao {
     @Query("SELECT * FROM calendar_events WHERE isDeletedOccurrence = 0 ORDER BY startEpochMillis ASC")
     fun observeAllEvents(): Flow<List<CalendarEventEntity>>
 
+    @Query("SELECT * FROM calendar_events ORDER BY startEpochMillis ASC")
+    fun observeAllEventsIncludingTombstones(): Flow<List<CalendarEventEntity>>
+
     @Query("SELECT * FROM calendar_events WHERE isDeletedOccurrence = 0 AND isTimeBlock = 0 ORDER BY startEpochMillis ASC")
     fun observeAppointments(): Flow<List<CalendarEventEntity>>
 
     @Query("SELECT * FROM calendar_events WHERE isDeletedOccurrence = 0 ORDER BY startEpochMillis ASC")
     suspend fun getAllEventsOnce(): List<CalendarEventEntity>
+
+    @Query("SELECT * FROM calendar_events ORDER BY startEpochMillis ASC")
+    suspend fun getAllEventsIncludingTombstonesOnce(): List<CalendarEventEntity>
+
+    @Query("SELECT id FROM calendar_events WHERE recurrenceSeriesId = :seriesId")
+    suspend fun getSeriesEventIdsOnce(seriesId: String): List<Long>
+
+    @Query("SELECT id FROM calendar_events WHERE recurrenceSeriesId = :seriesId AND startEpochMillis >= :fromMillis")
+    suspend fun getFutureSeriesEventIdsOnce(seriesId: String, fromMillis: Long): List<Long>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertEvent(event: CalendarEventEntity): Long
@@ -268,6 +305,25 @@ interface LifeModulesDao {
     @Query("DELETE FROM medication_doses WHERE medicationId = :medId AND status != 'PENDING'")
     suspend fun clearHistoryForMed(medId: Long)
 
+    // v8 Multiple independent medication reminders
+    @Query("SELECT * FROM medication_reminders ORDER BY medicationId ASC, hour24 ASC, minute ASC")
+    fun observeAllMedicationReminders(): Flow<List<MedicationReminderEntity>>
+
+    @Query("SELECT * FROM medication_reminders WHERE medicationId = :medId ORDER BY hour24 ASC, minute ASC")
+    suspend fun getMedicationRemindersOnce(medId: Long): List<MedicationReminderEntity>
+
+    @Query("SELECT * FROM medication_reminders ORDER BY medicationId ASC, hour24 ASC, minute ASC")
+    suspend fun getAllMedicationRemindersOnce(): List<MedicationReminderEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMedicationReminder(item: MedicationReminderEntity): Long
+
+    @Delete
+    suspend fun deleteMedicationReminder(item: MedicationReminderEntity)
+
+    @Query("DELETE FROM medication_reminders WHERE medicationId = :medId")
+    suspend fun deleteRemindersForMedication(medId: Long)
+
     // Financial Obligations
     @Query("SELECT * FROM financial_obligations ORDER BY dueDateEpochMillis ASC")
     fun observeObligations(): Flow<List<FinancialObligationEntity>>
@@ -295,6 +351,12 @@ interface LifeModulesDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertInstallments(items: List<FinancialInstallmentEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertInstallment(item: FinancialInstallmentEntity): Long
+
+    @Delete
+    suspend fun deleteInstallment(item: FinancialInstallmentEntity)
 
     @Query("DELETE FROM financial_installments WHERE obligationId = :obligationId")
     suspend fun deleteInstallmentsFor(obligationId: Long)

@@ -23,12 +23,17 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.*
 import com.example.domain.format.FormatUtils
 import com.example.domain.recurrence.RecurrenceRule
+import com.example.ui.components.CircularTimePickerDialog
+import com.example.ui.components.CompactDatePickerField
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.NearestEventCard
 import com.example.ui.components.RecurrenceConfigSection
 import com.example.ui.components.SoundPickerField
+import com.example.ui.components.mawaqeetBottomClearance
 import com.example.ui.theme.LocalMawaqeetTokens
+import java.time.LocalDate
+import java.time.ZoneId
 
 private val taskPriorities = listOf(
     "LOW" to "منخفضة",
@@ -72,7 +77,9 @@ fun TasksScreen(
     onUpsertFolder: (TaskFolderEntity) -> Unit,
     onUpsertProject: (TaskProjectEntity) -> Unit,
     onAddCustomSound: (CustomSoundEntity) -> Unit = {},
-    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {}
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {},
+    onRenameCustomSound: ((CustomSoundEntity, String) -> Unit)? = null,
+    onCheckSoundUsages: (suspend (String) -> List<String>)? = null
 ) {
     val tokens = LocalMawaqeetTokens.current
     val todayIso = remember(settings.timeZoneId) { MawaqeetRepository.todayIso(settings.timeZoneId) }
@@ -82,9 +89,11 @@ fun TasksScreen(
     var parentForNewSubtask by remember { mutableStateOf<TaskEntity?>(null) }
     var deletingParent by remember { mutableStateOf<TaskEntity?>(null) }
     var showTrash by remember { mutableStateOf(false) }
-    var showStats by remember { mutableStateOf(false) }
     var showTasksSettings by remember { mutableStateOf(false) }
     var statusFilter by remember { mutableStateOf("ALL") }
+    val activeViewMode = remember(settings.tasksDefaultView) {
+        if (settings.tasksDefaultView == "KANBAN") "STATISTICS" else settings.tasksDefaultView
+    }
 
     val activeTasks = remember(tasks) { tasks.filter { it.trashDeletedAtMillis == null } }
     val trashedTasks = remember(tasks) { tasks.filter { it.trashDeletedAtMillis != null } }
@@ -133,11 +142,18 @@ fun TasksScreen(
             parentTask = parentForNewSubtask,
             allActiveTasks = activeTasks,
             defaultDateIso = todayIso,
+            use24Hour = settings.use24Hour,
+            primaryCalendarSystem = settings.primaryCalendarSystem,
+            hijriOffsetDays = settings.hijriOffset,
+            weekStartDay = settings.weekStartDay,
+            timeZoneId = settings.timeZoneId,
             folders = folders,
             projects = projects,
             customSounds = customSounds,
             onAddCustomSound = onAddCustomSound,
             onRemoveCustomSound = onRemoveCustomSound,
+            onRenameCustomSound = onRenameCustomSound,
+            onCheckSoundUsages = onCheckSoundUsages,
             onDismiss = { showCreate = false; editingTask = null; parentForNewSubtask = null },
             onSave = { onUpsertTask(it); showCreate = false; editingTask = null; parentForNewSubtask = null }
         )
@@ -169,49 +185,58 @@ fun TasksScreen(
                 onClick = { showCreate = true },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.navigationBarsPadding().padding(bottom = 78.dp).testTag("tasks_add_fab")
+                modifier = Modifier.padding(bottom = mawaqeetBottomClearance(extra = 12.dp)).testTag("tasks_add_fab")
             ) { Icon(Icons.Rounded.Add, contentDescription = "إضافة مهمة") }
         }
     ) { innerPad ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPad).padding(horizontal = tokens.spacing.screenPadding),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 104.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = mawaqeetBottomClearance(extra = 16.dp)),
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.itemGap)
         ) {
             item {
+                val nearestSubtitle = nearestTask?.let { t ->
+                    val timePart = if (t.hasTime && t.dueTimeHour != null && t.dueTimeMinute != null) {
+                        " • ${FormatUtils.formatHourMinute(t.dueTimeHour, t.dueTimeMinute, settings.use24Hour)}"
+                    } else ""
+                    (t.dueDateIso ?: "") + timePart
+                }
                 NearestEventCard(
                     badgeLabel = "أقرب مهمة قادمة",
                     eventTitle = nearestTask?.title,
-                    eventDateTime = nearestTask?.dueDateIso,
+                    eventDateTime = nearestSubtitle,
                     countdownText = nearestTask?.let { if (it.dueDateIso == todayIso) "اليوم" else it.dueDateIso },
                     emptyMessage = "لا توجد مهام قادمة",
                     icon = Icons.Rounded.TaskAlt,
                     onClick = { nearestTask?.let { editingTask = it } }
                 )
             }
-            // View Modes + Toolbar
+            // Exactly 4 display modes: List | Cards | Calendar | Statistics (Kanban removed per Part 11)
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    items(listOf("LIST" to "قائمة", "CARDS" to "بطاقات", "KANBAN" to "كانبان", "CALENDAR" to "تقويم")) { (k, lbl) ->
+                    items(listOf("LIST" to "قائمة", "CARDS" to "بطاقات", "CALENDAR" to "تقويم", "STATISTICS" to "إحصائيات")) { (k, lbl) ->
                         FilterChip(
-                            selected = settings.tasksDefaultView == k,
+                            selected = activeViewMode == k,
                             onClick = { onUpdateSettings { it.copy(tasksDefaultView = k) } },
-                            label = { Text(lbl) },
-                            modifier = Modifier.heightIn(min = 48.dp)
+                            label = { Text(lbl, maxLines = 1) },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("tasks_view_$k")
                         )
                     }
-                    item { AssistChip(onClick = { showStats = !showStats }, label = { Text("إحصائيات") }, modifier = Modifier.heightIn(min = 48.dp)) }
                     item { AssistChip(onClick = { showTrash = !showTrash }, label = { Text("السلة (${trashedTasks.size})") }, modifier = Modifier.heightIn(min = 48.dp)) }
                     item { IconButton(onClick = { showTasksSettings = true }) { Icon(Icons.Rounded.Settings, contentDescription = "إعدادات المهام") } }
                 }
             }
-            if (showStats) {
+            if (statusFilter != "ALL") {
                 item {
-                    val done = activeTasks.count { it.isCompleted || it.status == "COMPLETED" }
-                    MawaqeetCard(tintColor = tokens.goldContainer) {
-                        Text("إحصائيات المهام", style = MaterialTheme.typography.titleSmall, color = tokens.onGoldContainer)
-                        Text("الإجمالي: ${activeTasks.size} • المكتملة: $done • المتأخرة: ${overdueTasks.size} • السجل: ${history.size}", style = MaterialTheme.typography.bodySmall, color = tokens.onGoldContainer)
-                    }
+                    AssistChip(
+                        onClick = { statusFilter = "ALL" },
+                        leadingIcon = { Icon(Icons.Rounded.FilterAltOff, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = {
+                            val lbl = taskStatuses.firstOrNull { it.first == statusFilter }?.second ?: statusFilter
+                            Text("تصفية: $lbl (إزالة)")
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
                 }
             }
             if (showTrash && trashedTasks.isNotEmpty()) {
@@ -225,14 +250,14 @@ fun TasksScreen(
                     }
                 }
             }
-            // Dedicated Overdue Section
-            if (overdueTasks.isNotEmpty() && !showTrash) {
+            if (overdueTasks.isNotEmpty() && !showTrash && activeViewMode != "STATISTICS") {
                 item {
                     Text("مهام متأخرة (${overdueTasks.size})", style = MaterialTheme.typography.titleSmall, color = tokens.errorColor, fontWeight = FontWeight.Bold)
                 }
                 items(overdueTasks, key = { "ov_${it.id}" }) { t ->
                     TaskRowCard(
                         task = t,
+                        use24Hour = settings.use24Hour,
                         depth = 0,
                         subtaskPct = if (descendantCount(t.id) > 0) completionPercent(t.id) else null,
                         onEdit = { editingTask = t },
@@ -242,30 +267,87 @@ fun TasksScreen(
                     )
                 }
             }
-            // Kanban / List / Cards / Calendar views
-            when (settings.tasksDefaultView) {
-                "KANBAN" -> {
+            when (activeViewMode) {
+                "STATISTICS" -> {
                     item {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(taskStatuses) { (stKey, stLabel, _) ->
-                                val colTasks = activeTasks.filter { it.status == stKey }
-                                MawaqeetCard(modifier = Modifier.width(240.dp), contentPadding = 10.dp) {
-                                    Text("$stLabel (${colTasks.size})", style = MaterialTheme.typography.titleSmall, color = tokens.goldText)
-                                    Spacer(Modifier.height(6.dp))
-                                    colTasks.forEach { t ->
-                                        Text(t.title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp))
-                                    }
+                        val totalCount = activeTasks.size
+                        val doneCount = activeTasks.count { it.isCompleted || it.status == "COMPLETED" }
+                        val remainingCount = (totalCount - doneCount).coerceAtLeast(0)
+                        val pct = if (totalCount == 0) 0 else ((doneCount * 100f) / totalCount).toInt()
+                        MawaqeetCard(tintColor = tokens.goldContainer, borderColor = tokens.gold.copy(alpha = 0.45f)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("ملخص إنجاز المهام", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = tokens.onGoldContainer)
+                                    Text("$pct%", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = tokens.goldText)
+                                }
+                                LinearProgressIndicator(
+                                    progress = { if (totalCount == 0) 0f else doneCount.toFloat() / totalCount.toFloat() },
+                                    color = tokens.successColor,
+                                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp))
+                                )
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("المكتملة: $doneCount", style = MaterialTheme.typography.labelLarge, color = tokens.successColor)
+                                    Text("المتبقية: $remainingCount", style = MaterialTheme.typography.labelLarge, color = tokens.onGoldContainer)
+                                    Text("المتأخرة: ${overdueTasks.size}", style = MaterialTheme.typography.labelLarge, color = tokens.errorColor)
                                 }
                             }
                         }
                     }
+                    item {
+                        Text("التوزيع حسب الحالة (اضغط للتصفية)", style = MaterialTheme.typography.titleSmall, color = tokens.secondaryText)
+                    }
+                    items(taskStatuses, key = { "st_${it.first}" }) { (stKey, stLabel, stIcon) ->
+                        val count = activeTasks.count { it.status == stKey }
+                        val ratio = if (activeTasks.isEmpty()) 0f else count.toFloat() / activeTasks.size.toFloat()
+                        val stColor = when (stKey) {
+                            "COMPLETED" -> tokens.successColor
+                            "CANCELLED" -> tokens.errorColor
+                            "POSTPONED" -> tokens.warningColor
+                            "IN_PROGRESS" -> tokens.infoColor
+                            else -> tokens.secondaryText
+                        }
+                        MawaqeetCard(
+                            onClick = {
+                                statusFilter = stKey
+                                onUpdateSettings { it.copy(tasksDefaultView = "LIST") }
+                            },
+                            contentPadding = 12.dp,
+                            modifier = Modifier.testTag("tasks_stat_$stKey")
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(stIcon, contentDescription = stLabel, tint = stColor, modifier = Modifier.size(20.dp))
+                                    Text(stLabel, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                    Text("$count مهمة", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = stColor)
+                                }
+                                LinearProgressIndicator(
+                                    progress = { ratio },
+                                    color = stColor,
+                                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        MawaqeetCard(contentPadding = 12.dp) {
+                            Text("سجل الإنجاز: ${history.size} عملية مكتملة", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
+                        }
+                    }
                 }
                 "CALENDAR" -> {
-                    val grouped = activeTasks.groupBy { it.dueDateIso ?: "بدون تاريخ" }.toSortedMap()
+                    val grouped = activeTasks
+                        .filter { statusFilter == "ALL" || it.status == statusFilter }
+                        .groupBy { it.dueDateIso ?: "بدون تاريخ" }
+                        .toSortedMap()
                     grouped.forEach { (dateIso, list) ->
-                        item { Text(dateIso, style = MaterialTheme.typography.titleSmall, color = tokens.goldText) }
-                        items(list, key = { "cal_${it.id}" }) { t ->
-                            TaskRowCard(t, 0, if (descendantCount(t.id) > 0) completionPercent(t.id) else null, { editingTask = t },
+                        val sorted = list.sortedWith(
+                            compareBy<TaskEntity>({ !it.hasTime }, { it.dueTimeHour ?: 99 }, { it.dueTimeMinute ?: 99 }, { it.id })
+                        )
+                        item(key = "hdr_$dateIso") { Text(dateIso, style = MaterialTheme.typography.titleSmall, color = tokens.goldText) }
+                        items(sorted, key = { "cal_${it.id}" }) { t ->
+                            TaskRowCard(t, settings.use24Hour, 0, if (descendantCount(t.id) > 0) completionPercent(t.id) else null, { editingTask = t },
                                 { onUpsertTask(t.copy(isCompleted = !t.isCompleted, status = if (!t.isCompleted) "COMPLETED" else "NOT_STARTED")) },
                                 { parentForNewSubtask = t },
                                 { if (directChildCount(t.id) > 0) deletingParent = t else onDeleteParentTask(t, "INDEPENDENT", true) }
@@ -281,6 +363,7 @@ fun TasksScreen(
                             val t = node.task
                             TaskRowCard(
                                 task = t,
+                                use24Hour = settings.use24Hour,
                                 depth = node.depth,
                                 subtaskPct = if (descendantCount(t.id) > 0) completionPercent(t.id) else null,
                                 onEdit = { editingTask = t },
@@ -299,6 +382,7 @@ fun TasksScreen(
 @Composable
 private fun TaskRowCard(
     task: TaskEntity,
+    use24Hour: Boolean,
     depth: Int,
     subtaskPct: Int?,
     onEdit: () -> Unit,
@@ -318,6 +402,9 @@ private fun TaskRowCard(
     }
     val visualIndent = (minOf(depth, 6) * 16).dp
     val depthLabel = if (depth >= 2) "م${depth + 1} • " else ""
+    val timeLabel = if (task.hasTime && task.dueTimeHour != null && task.dueTimeMinute != null) {
+        " • ${FormatUtils.formatHourMinute(task.dueTimeHour, task.dueTimeMinute, use24Hour)}"
+    } else ""
     MawaqeetCard(
         onClick = onEdit,
         contentPadding = 10.dp,
@@ -335,7 +422,7 @@ private fun TaskRowCard(
                     color = if (task.isCompleted) tokens.secondaryText else tokens.primaryText
                 )
                 Text(
-                    "${depthLabel}${stMeta.second} • أولوية: $priLabel" + (task.dueDateIso?.let { " • $it" } ?: "") + (subtaskPct?.let { " • إنجاز الفرعيات: $it%" } ?: ""),
+                    "${depthLabel}${stMeta.second} • أولوية: $priLabel" + (task.dueDateIso?.let { " • $it" } ?: "") + timeLabel + (subtaskPct?.let { " • إنجاز الفرعيات: $it%" } ?: ""),
                     style = MaterialTheme.typography.bodySmall,
                     color = tokens.secondaryText
                 )
@@ -352,17 +439,34 @@ private fun TaskEditorDialog(
     parentTask: TaskEntity?,
     allActiveTasks: List<TaskEntity>,
     defaultDateIso: String,
+    use24Hour: Boolean = false,
+    primaryCalendarSystem: String = "GREGORIAN",
+    hijriOffsetDays: Int = 0,
+    weekStartDay: Int = 6,
+    timeZoneId: String = ZoneId.systemDefault().id,
     folders: List<TaskFolderEntity>,
     projects: List<TaskProjectEntity>,
     customSounds: List<CustomSoundEntity>,
     onAddCustomSound: (CustomSoundEntity) -> Unit,
     onRemoveCustomSound: (CustomSoundEntity) -> Unit,
+    onRenameCustomSound: ((CustomSoundEntity, String) -> Unit)? = null,
+    onCheckSoundUsages: (suspend (String) -> List<String>)? = null,
     onDismiss: () -> Unit,
     onSave: (TaskEntity) -> Unit
 ) {
     var title by remember { mutableStateOf(existing?.title ?: "") }
     var notes by remember { mutableStateOf(existing?.notes ?: "") }
-    var dueDate by remember { mutableStateOf(existing?.dueDateIso ?: defaultDateIso) }
+    var selectedDate by remember {
+        mutableStateOf(
+            existing?.dueDateIso?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                ?: runCatching { LocalDate.parse(defaultDateIso) }.getOrNull()
+        )
+    }
+    var hasTime by remember { mutableStateOf(existing?.hasTime ?: false) }
+    var dueHour by remember { mutableIntStateOf(existing?.dueTimeHour ?: 9) }
+    var dueMinute by remember { mutableIntStateOf(existing?.dueTimeMinute ?: 0) }
+    var showTimePicker by remember { mutableStateOf(false) }
+
     var priority by remember { mutableStateOf(existing?.priority ?: "MEDIUM") }
     var status by remember { mutableStateOf(existing?.status ?: "NOT_STARTED") }
     var selectedParentId by remember { mutableStateOf(parentTask?.id ?: existing?.parentTaskId) }
@@ -376,9 +480,25 @@ private fun TaskEditorDialog(
                 interval = existing?.recurrenceInterval ?: 1,
                 unit = existing?.recurrenceUnit ?: "DAY",
                 weekdaysCsv = existing?.recurrenceWeekdaysCsv ?: "",
-                startDateIso = existing?.recurrenceStartDateIso ?: dueDate.ifBlank { defaultDateIso },
+                startDateIso = existing?.recurrenceStartDateIso ?: (selectedDate?.toString() ?: defaultDateIso),
                 endDateIso = existing?.recurrenceEndDateIso
             )
+        )
+    }
+
+    if (showTimePicker) {
+        CircularTimePickerDialog(
+            initialHour24 = dueHour,
+            initialMinute = dueMinute,
+            use24Hour = use24Hour,
+            title = "وقت المهمة (اختياري)",
+            onDismiss = { showTimePicker = false },
+            onConfirm = { h, m ->
+                dueHour = h
+                dueMinute = m
+                hasTime = true
+                showTimePicker = false
+            }
         )
     }
 
@@ -400,7 +520,42 @@ private fun TaskEditorDialog(
             ) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("عنوان المهمة") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("ملاحظات (اختياري)") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = dueDate, onValueChange = { dueDate = it }, label = { Text("تاريخ الاستحقاق (yyyy-MM-dd)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                CompactDatePickerField(
+                    label = "تاريخ الاستحقاق (اختياري)",
+                    selectedDate = selectedDate,
+                    placeholder = "بدون تاريخ محدد",
+                    primaryCalendarSystem = primaryCalendarSystem,
+                    hijriOffsetDays = hijriOffsetDays,
+                    weekStartDay = weekStartDay,
+                    onSelect = { selectedDate = it },
+                    onClear = { selectedDate = null; hasTime = false },
+                    testTag = "task_date_picker"
+                )
+                // Optional Time toggle (Part 12: never forces an arbitrary default time!)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("تحديد وقت للمهمة (اختياري)", style = MaterialTheme.typography.labelLarge)
+                    Switch(
+                        checked = hasTime,
+                        onCheckedChange = { enable ->
+                            if (enable) showTimePicker = true else hasTime = false
+                        },
+                        modifier = Modifier.testTag("task_optional_time_switch")
+                    )
+                }
+                if (hasTime) {
+                    OutlinedButton(
+                        onClick = { showTimePicker = true },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("task_time_picker_btn")
+                    ) {
+                        Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("الوقت: ${FormatUtils.formatHourMinute(dueHour, dueMinute, use24Hour)}")
+                    }
+                }
                 Text("المهمة الأب (تداخل غير محدود)", style = MaterialTheme.typography.labelMedium)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     item {
@@ -434,7 +589,7 @@ private fun TaskEditorDialog(
                 }
                 RecurrenceConfigSection(
                     rule = recRule,
-                    defaultStartDateIso = dueDate.ifBlank { defaultDateIso },
+                    defaultStartDateIso = selectedDate?.toString() ?: defaultDateIso,
                     onRuleChange = { recRule = it }
                 )
                 Row(
@@ -455,6 +610,8 @@ private fun TaskEditorDialog(
                         onSelect = { k, u -> soundKey = k; soundUri = u },
                         onAddCustomSound = onAddCustomSound,
                         onRemoveCustomSound = onRemoveCustomSound,
+                        onRenameCustomSound = onRenameCustomSound,
+                        onCheckSoundUsages = onCheckSoundUsages,
                         testTag = "task_sound_picker"
                     )
                 }
@@ -464,19 +621,27 @@ private fun TaskEditorDialog(
             Button(
                 onClick = {
                     val done = status == "COMPLETED"
+                    val zone = runCatching { ZoneId.of(timeZoneId) }.getOrDefault(ZoneId.systemDefault())
+                    val dueEpoch = if (selectedDate != null && hasTime) {
+                        selectedDate!!.atTime(dueHour, dueMinute).atZone(zone).toInstant().toEpochMilli()
+                    } else null
                     onSave(
                         (existing ?: TaskEntity(title = title.trim(), parentTaskId = selectedParentId)).copy(
                             title = title.trim(),
                             notes = notes.trim(),
                             parentTaskId = selectedParentId,
-                            dueDateIso = dueDate.ifBlank { null },
+                            dueDateIso = selectedDate?.toString(),
+                            hasTime = selectedDate != null && hasTime,
+                            dueTimeHour = if (selectedDate != null && hasTime) dueHour else null,
+                            dueTimeMinute = if (selectedDate != null && hasTime) dueMinute else null,
+                            dueEpochMillis = dueEpoch,
                             priority = priority,
                             status = status,
                             recurrenceType = recRule.type,
                             recurrenceInterval = recRule.interval.coerceAtLeast(1),
                             recurrenceUnit = recRule.unit,
                             recurrenceWeekdaysCsv = recRule.weekdaysCsv,
-                            recurrenceStartDateIso = if (recRule.isRecurring) recRule.startDateIso ?: dueDate.ifBlank { defaultDateIso } else null,
+                            recurrenceStartDateIso = if (recRule.isRecurring) recRule.startDateIso ?: (selectedDate?.toString() ?: defaultDateIso) else null,
                             recurrenceEndDateIso = if (recRule.isRecurring) recRule.endDateIso else null,
                             reminderEnabled = reminderEnabled,
                             alertSoundKey = soundKey,

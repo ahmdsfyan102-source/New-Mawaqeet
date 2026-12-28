@@ -33,6 +33,7 @@ import com.example.data.local.OccasionEntity
 import com.example.domain.recurrence.RecurrenceRule
 import com.example.platform.LocalMediaStorage
 import com.example.ui.components.MawaqeetCard
+import com.example.ui.components.mawaqeetBottomClearance
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.NearestEventCard
 import com.example.ui.components.RecurrenceConfigSection
@@ -144,7 +145,7 @@ fun OccasionsScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 100.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = mawaqeetBottomClearance(extra = 12.dp)),
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.itemGap)
         ) {
             item {
@@ -291,8 +292,7 @@ fun OccasionsScreen(
             contentColor = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .navigationBarsPadding()
-                .padding(start = 20.dp, bottom = 92.dp)
+                .padding(start = 20.dp, bottom = mawaqeetBottomClearance(extra = 0.dp))
                 .testTag("occasion_add_fab")
         ) { Icon(Icons.Rounded.Add, contentDescription = "إضافة مناسبة") }
     }

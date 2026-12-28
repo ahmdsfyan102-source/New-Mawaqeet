@@ -30,6 +30,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:fontFamily="@font/thmanyah_sans_bold"
                 android:text="مواقيت اليوم"
                 android:textColor="@color/espresso_brown"
                 android:textSize="14sp"
@@ -40,6 +41,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:countDown="true"
+                android:fontFamily="@font/thmanyah_sans_bold"
                 android:textColor="@color/muted_gold"
                 android:textSize="13sp"
                 android:textStyle="bold" />
@@ -50,6 +52,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
+            android:fontFamily="@font/thmanyah_sans_regular"
             android:text=""
             android:textColor="@color/muted_gold"
             android:textSize="11sp" />
@@ -67,6 +70,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:fontFamily="@font/thmanyah_sans_regular"
                 android:gravity="center"
                 android:text="فجر\n--"
                 android:textSize="11sp" />
@@ -76,6 +80,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:fontFamily="@font/thmanyah_sans_regular"
                 android:gravity="center"
                 android:text="ظهر\n--"
                 android:textSize="11sp" />
@@ -85,6 +90,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:fontFamily="@font/thmanyah_sans_regular"
                 android:gravity="center"
                 android:text="عصر\n--"
                 android:textSize="11sp" />
@@ -94,6 +100,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:fontFamily="@font/thmanyah_sans_regular"
                 android:gravity="center"
                 android:text="مغرب\n--"
                 android:textSize="11sp" />
@@ -103,6 +110,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:fontFamily="@font/thmanyah_sans_regular"
                 android:gravity="center"
                 android:text="عشاء\n--"
                 android:textSize="11sp" />
@@ -118,6 +126,7 @@
                 android:id="@+id/widget_calendar_btn"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:fontFamily="@font/thmanyah_sans_bold"
                 android:padding="4dp"
                 android:text="التقويم"
                 android:textColor="@color/muted_gold"
@@ -134,6 +143,7 @@
                 android:id="@+id/widget_refresh_btn"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:fontFamily="@font/thmanyah_sans_bold"
                 android:padding="4dp"
                 android:text="↻ تحديث"
                 android:textColor="@color/muted_gold"

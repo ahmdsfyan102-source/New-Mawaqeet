@@ -115,11 +115,33 @@ interface TravelDao {
     @Query("SELECT * FROM trip_reminders ORDER BY minutesBefore DESC")
     fun observeAllReminders(): Flow<List<TripReminderEntity>>
 
+    @Query("SELECT * FROM trip_reminders WHERE tripId = :tripId")
+    suspend fun getRemindersForTripOnce(tripId: Long): List<TripReminderEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertReminder(item: TripReminderEntity): Long
 
     @Delete
     suspend fun deleteReminder(item: TripReminderEntity)
+
+    @Query("DELETE FROM trip_reminders WHERE tripId = :tripId")
+    suspend fun deleteRemindersForTrip(tripId: Long)
+
+    // v8 Travel preparation checklist tasks
+    @Query("SELECT * FROM trip_prep_tasks ORDER BY sortOrder ASC, id ASC")
+    fun observeAllPrepTasks(): Flow<List<TripPrepTaskEntity>>
+
+    @Query("SELECT * FROM trip_prep_tasks WHERE tripId = :tripId ORDER BY sortOrder ASC, id ASC")
+    suspend fun getPrepTasksForTripOnce(tripId: Long): List<TripPrepTaskEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPrepTask(item: TripPrepTaskEntity): Long
+
+    @Delete
+    suspend fun deletePrepTask(item: TripPrepTaskEntity)
+
+    @Query("DELETE FROM trip_prep_tasks WHERE tripId = :tripId")
+    suspend fun deletePrepTasksForTrip(tripId: Long)
 }
 
 @Dao

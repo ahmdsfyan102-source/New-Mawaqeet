@@ -1,5 +1,7 @@
 package com.example.domain.calendar
 
+import java.time.DayOfWeek
+import java.time.LocalDate
 import java.util.Calendar
 import java.util.TimeZone
 import kotlin.math.floor
@@ -8,6 +10,13 @@ data class HijriDate(val year: Int, val month: Int, val day: Int) {
     val monthNameAr: String get() = HijriCalendar.monthNamesAr.getOrElse(month - 1) { "" }
     fun formattedAr(): String = "$day $monthNameAr $year هـ"
 }
+
+data class CalendarGridCell(
+    val date: LocalDate,
+    val displayDay: Int,
+    val isInDisplayedMonth: Boolean,
+    val hijriDate: HijriDate
+)
 
 /**
  * Offline algorithmic Hijri (Islamic) calendar conversion using the civil/tabular algorithm
@@ -35,6 +44,39 @@ object HijriCalendar {
         return weekdayNamesShortAr.getOrElse(javaTimeDayOfWeek - 1) { "" }
     }
 
+    /** Returns the ordered list of 7 DayOfWeek headers starting at [weekStartDay] (1=Mon..7=Sun, 6=Sat default). */
+    fun orderedWeekDays(weekStartDay: Int): List<DayOfWeek> {
+        val start = weekStartDay.coerceIn(1, 7)
+        return (0 until 7).map { offset ->
+            val dow = ((start - 1 + offset) % 7) + 1
+            DayOfWeek.of(dow)
+        }
+    }
+
+    /**
+     * Standard 30-year tabular Islamic leap year rule (Kuwaiti/tabular):
+     * Leap years have 355 days (Dhu al-Hijjah has 30 days instead of 29).
+     */
+    fun isHijriLeapYear(hYear: Int): Boolean {
+        val mod = ((hYear % 30) + 30) % 30
+        return ((11 * mod + 14) % 30) < 11
+    }
+
+    /**
+     * Returns the exact length (29 or 30 days) of a Hijri month consistent with [hijriToJulian].
+     * Odd months (1,3,5,7,9,11) have 30 days; even months (2,4,6,8,10) have 29 days;
+     * month 12 (ذو الحجة) has 30 days in leap years and 29 in common years.
+     */
+    fun daysInHijriMonth(hYear: Int, hMonth: Int): Int {
+        val m = hMonth.coerceIn(1, 12)
+        val startJd = hijriToJulian(hYear, m, 1)
+        val nextYear = if (m == 12) hYear + 1 else hYear
+        val nextMonth = if (m == 12) 1 else m + 1
+        val nextJd = hijriToJulian(nextYear, nextMonth, 1)
+        val diff = (nextJd - startJd).toInt()
+        return if (diff in 29..30) diff else if (m % 2 == 1 || (m == 12 && isHijriLeapYear(hYear))) 30 else 29
+    }
+
     fun fromEpochMillis(epochMillis: Long, timeZoneId: String, offsetDays: Int): HijriDate {
         val cal = Calendar.getInstance(TimeZone.getTimeZone(timeZoneId)).apply {
             timeInMillis = epochMillis
@@ -47,18 +89,88 @@ object HijriCalendar {
         )
     }
 
+    fun localDateToHijri(date: LocalDate, offsetDays: Int = 0): HijriDate {
+        val adjusted = date.plusDays(offsetDays.toLong())
+        return gregorianToHijri(adjusted.year, adjusted.monthValue, adjusted.dayOfMonth)
+    }
+
+    fun hijriToLocalDate(hYear: Int, hMonth: Int, hDay: Int, offsetDays: Int = 0): LocalDate {
+        val maxDay = daysInHijriMonth(hYear, hMonth)
+        val safeDay = hDay.coerceIn(1, maxDay)
+        val jd = hijriToJulian(hYear, hMonth.coerceIn(1, 12), safeDay)
+        val (gY, gM, gD) = julianToGregorian(jd)
+        return LocalDate.of(gY, gM, gD).minusDays(offsetDays.toLong())
+    }
+
     fun gregorianToHijri(year: Int, month: Int, day: Int): HijriDate {
         val jd = gregorianToJulian(year, month, day)
         return julianToHijri(jd)
     }
 
-    fun hijriToGregorianEpoch(hYear: Int, hMonth: Int, hDay: Int, timeZoneId: String): Long {
-        val jd = hijriToJulian(hYear, hMonth, hDay)
-        val (gY, gM, gD) = julianToGregorian(jd)
+    fun hijriToGregorianEpoch(hYear: Int, hMonth: Int, hDay: Int, timeZoneId: String, offsetDays: Int = 0): Long {
+        val localDate = hijriToLocalDate(hYear, hMonth, hDay, offsetDays)
         return Calendar.getInstance(TimeZone.getTimeZone(timeZoneId)).apply {
-            set(gY, gM - 1, gD, 0, 0, 0)
+            set(localDate.year, localDate.monthValue - 1, localDate.dayOfMonth, 0, 0, 0)
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis
+    }
+
+    fun stepHijriMonth(hYear: Int, hMonth: Int, deltaMonths: Int): Pair<Int, Int> {
+        val total = hYear * 12 + (hMonth - 1) + deltaMonths
+        val newYear = floor(total / 12.0).toInt()
+        val newMonth = total - newYear * 12 + 1
+        return newYear to newMonth
+    }
+
+    /**
+     * Builds a genuine weekday-aligned Hijri monthly grid (always multiples of 7 cells),
+     * pairing every Hijri day accurately with its Gregorian [LocalDate] respecting [offsetDays].
+     */
+    fun buildHijriMonthGrid(
+        hYear: Int,
+        hMonth: Int,
+        weekStartDay: Int = 6,
+        offsetDays: Int = 0
+    ): List<CalendarGridCell> {
+        val safeMonth = hMonth.coerceIn(1, 12)
+        val daysInMonth = daysInHijriMonth(hYear, safeMonth)
+        val firstGregorian = hijriToLocalDate(hYear, safeMonth, 1, offsetDays)
+        val startCol = ((firstGregorian.dayOfWeek.value - weekStartDay.coerceIn(1, 7)) + 7) % 7
+        val totalCells = (((startCol + daysInMonth) + 6) / 7) * 7
+        return (0 until totalCells).map { idx ->
+            val date = firstGregorian.plusDays((idx - startCol).toLong())
+            val hd = localDateToHijri(date, offsetDays)
+            CalendarGridCell(
+                date = date,
+                displayDay = hd.day,
+                isInDisplayedMonth = hd.year == hYear && hd.month == safeMonth,
+                hijriDate = hd
+            )
+        }
+    }
+
+    /**
+     * Builds a weekday-aligned Gregorian monthly grid (always multiples of 7 cells).
+     */
+    fun buildGregorianMonthGrid(
+        gYear: Int,
+        gMonth: Int,
+        weekStartDay: Int = 6,
+        offsetDays: Int = 0
+    ): List<CalendarGridCell> {
+        val first = LocalDate.of(gYear, gMonth.coerceIn(1, 12), 1)
+        val daysInMonth = first.lengthOfMonth()
+        val startCol = ((first.dayOfWeek.value - weekStartDay.coerceIn(1, 7)) + 7) % 7
+        val totalCells = (((startCol + daysInMonth) + 6) / 7) * 7
+        return (0 until totalCells).map { idx ->
+            val date = first.plusDays((idx - startCol).toLong())
+            CalendarGridCell(
+                date = date,
+                displayDay = date.dayOfMonth,
+                isInDisplayedMonth = date.year == gYear && date.monthValue == gMonth,
+                hijriDate = localDateToHijri(date, offsetDays)
+            )
+        }
     }
 
     private fun gregorianToJulian(year: Int, month: Int, day: Int): Long {

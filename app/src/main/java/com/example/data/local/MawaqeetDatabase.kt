@@ -67,9 +67,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         OccasionAttachmentEntity::class,
         BallighooItemEntity::class,
         // v7 Custom imported sounds
-        CustomSoundEntity::class
+        CustomSoundEntity::class,
+        // v8 Multiple prayer/medication notifications & travel prep checklist tasks
+        PrayerNotificationEntity::class,
+        MedicationReminderEntity::class,
+        TripPrepTaskEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class MawaqeetDatabase : RoomDatabase() {
@@ -759,6 +763,200 @@ abstract class MawaqeetDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Non-destructive v7 -> v8 migration:
+         * - Creates prayer_notifications, medication_reminders, trip_prep_tasks tables.
+         * - Extends tasks (optional time), notes (checklist/reminders/lockMethod),
+         *   financial_obligations/installments (flexible recurrence & per-occurrence tracking),
+         *   and trip_reminders (exact triggerEpochMillis).
+         * - Seeds prayer_notifications from existing prayer_configs and medication_reminders from medications.
+         * - Migrates bottomNavCsv (obligatory_prayers -> prayer_hub), appointmentViewStyle (CARDS -> TIMELINE),
+         *   tasksDefaultView (KANBAN -> STATISTICS), and overlayOrderMode (USER_ORDER -> APP_ORDER).
+         */
+        val MIGRATION_7_8: Migration = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 1. prayer_notifications
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS prayer_notifications (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        prayerKey TEXT NOT NULL,
+                        triggerType TEXT NOT NULL,
+                        offsetMinutes INTEGER NOT NULL,
+                        isEnabled INTEGER NOT NULL,
+                        soundKey TEXT NOT NULL,
+                        soundUri TEXT,
+                        alertMode TEXT NOT NULL,
+                        label TEXT NOT NULL,
+                        volume REAL NOT NULL,
+                        shakeToDismiss INTEGER NOT NULL,
+                        autoVibrate INTEGER NOT NULL,
+                        sortOrder INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_prayer_notifications_prayerKey ON prayer_notifications(prayerKey)")
+
+                // Seed prayer_notifications from existing prayer_configs so zero settings are lost
+                db.query(
+                    "SELECT prayerKey, adhanEnabled, adhanSoundKey, adhanSoundUri, adhanVolume, " +
+                        "preReminderEnabled, preReminderMinutes, preReminderSoundKey, preReminderSoundUri, " +
+                        "postReminderEnabled, postReminderMinutes, postReminderSoundKey, postReminderSoundUri, " +
+                        "alertMode, shakeToDismiss, autoVibrate FROM prayer_configs"
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val key = cursor.getString(0)
+                        val adhanEnabled = cursor.getInt(1)
+                        val adhanSoundKey = cursor.getString(2)
+                        val adhanSoundUri = if (cursor.isNull(3)) null else cursor.getString(3)
+                        val adhanVol = cursor.getFloat(4)
+                        val preEnabled = cursor.getInt(5)
+                        val preMin = cursor.getInt(6)
+                        val preSoundKey = cursor.getString(7)
+                        val preSoundUri = if (cursor.isNull(8)) null else cursor.getString(8)
+                        val postEnabled = cursor.getInt(9)
+                        val postMin = cursor.getInt(10)
+                        val postSoundKey = cursor.getString(11)
+                        val postSoundUri = if (cursor.isNull(12)) null else cursor.getString(12)
+                        val mode = cursor.getString(13)
+                        val shake = cursor.getInt(14)
+                        val vib = cursor.getInt(15)
+
+                        db.execSQL(
+                            "INSERT INTO prayer_notifications (prayerKey, triggerType, offsetMinutes, isEnabled, soundKey, soundUri, alertMode, label, volume, shakeToDismiss, autoVibrate, sortOrder) VALUES (?, 'AT_TIME', 0, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+                            arrayOf<Any?>(key, adhanEnabled, adhanSoundKey, adhanSoundUri, mode, if (key == "SUNRISE") "وقت الشروق" else "الأذان", adhanVol, shake, vib)
+                        )
+                        if (preEnabled == 1) {
+                            db.execSQL(
+                                "INSERT INTO prayer_notifications (prayerKey, triggerType, offsetMinutes, isEnabled, soundKey, soundUri, alertMode, label, volume, shakeToDismiss, autoVibrate, sortOrder) VALUES (?, 'BEFORE', ?, 1, ?, ?, 'POPUP', 'تذكير قبل الأذان', ?, 0, ?, 1)",
+                                arrayOf<Any?>(key, preMin, preSoundKey, preSoundUri, adhanVol, vib)
+                            )
+                        }
+                        if (postEnabled == 1) {
+                            db.execSQL(
+                                "INSERT INTO prayer_notifications (prayerKey, triggerType, offsetMinutes, isEnabled, soundKey, soundUri, alertMode, label, volume, shakeToDismiss, autoVibrate, sortOrder) VALUES (?, 'AFTER', ?, 1, ?, ?, 'POPUP', 'تذكير بعد الأذان', ?, 0, ?, 2)",
+                                arrayOf<Any?>(key, postMin, postSoundKey, postSoundUri, adhanVol, vib)
+                            )
+                        }
+                    }
+                }
+
+                // 2. medication_reminders
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS medication_reminders (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        medicationId INTEGER NOT NULL,
+                        label TEXT NOT NULL,
+                        hour24 INTEGER NOT NULL,
+                        minute INTEGER NOT NULL,
+                        isEnabled INTEGER NOT NULL,
+                        recurrenceType TEXT NOT NULL,
+                        recurrenceInterval INTEGER NOT NULL,
+                        recurrenceUnit TEXT NOT NULL,
+                        weekdaysCsv TEXT NOT NULL,
+                        dayOfMonth INTEGER NOT NULL,
+                        startDateIso TEXT NOT NULL,
+                        endDateIso TEXT,
+                        soundKey TEXT NOT NULL,
+                        soundUri TEXT,
+                        alertMode TEXT NOT NULL,
+                        volume REAL NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_medication_reminders_medicationId ON medication_reminders(medicationId)")
+
+                // Migrate existing medications exactTimesCsv -> medication_reminders rows
+                db.query(
+                    "SELECT id, exactTimesCsv, weekdaysCsv, startDateIso, endDateIso, isOngoing, " +
+                        "alertSoundKey, alertSoundUri, alertMode, alertVolume FROM medications"
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val medId = cursor.getLong(0)
+                        val timesCsv = cursor.getString(1).orEmpty()
+                        val weekdaysCsv = cursor.getString(2).orEmpty()
+                        val startIso = cursor.getString(3).orEmpty()
+                        val isOngoing = cursor.getInt(5) == 1
+                        val endIso = if (isOngoing || cursor.isNull(4)) null else cursor.getString(4)
+                        val soundKey = cursor.getString(6) ?: "SOFT_BELL"
+                        val soundUri = if (cursor.isNull(7)) null else cursor.getString(7)
+                        val mode = cursor.getString(8) ?: "FULLSCREEN"
+                        val vol = cursor.getFloat(9)
+                        val recType = if (weekdaysCsv.isNotBlank()) "WEEKLY" else "DAILY"
+                        val parsedTimes = timesCsv.split(',').mapNotNull { raw ->
+                            val p = raw.trim().split(':')
+                            if (p.size >= 2) {
+                                val h = p[0].toIntOrNull()
+                                val m = p[1].toIntOrNull()
+                                if (h != null && m != null && h in 0..23 && m in 0..59) h to m else null
+                            } else null
+                        }.ifEmpty { listOf(8 to 0) }
+                        parsedTimes.forEach { (h, m) ->
+                            db.execSQL(
+                                "INSERT INTO medication_reminders (medicationId, label, hour24, minute, isEnabled, recurrenceType, recurrenceInterval, recurrenceUnit, weekdaysCsv, dayOfMonth, startDateIso, endDateIso, soundKey, soundUri, alertMode, volume) VALUES (?, '', ?, ?, 1, ?, 1, 'DAY', ?, 1, ?, ?, ?, ?, ?, ?)",
+                                arrayOf<Any?>(medId, h, m, recType, weekdaysCsv, startIso, endIso, soundKey, soundUri, mode, vol)
+                            )
+                        }
+                    }
+                }
+
+                // 3. trip_prep_tasks + trip_reminders extension
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS trip_prep_tasks (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        tripId INTEGER NOT NULL,
+                        title TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        dueEpochMillis INTEGER,
+                        hasTime INTEGER NOT NULL,
+                        isCompleted INTEGER NOT NULL,
+                        reminderEnabled INTEGER NOT NULL,
+                        alertSoundKey TEXT NOT NULL,
+                        alertSoundUri TEXT,
+                        alertMode TEXT NOT NULL,
+                        sortOrder INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_trip_prep_tasks_tripId ON trip_prep_tasks(tripId)")
+                db.execSQL("ALTER TABLE trip_reminders ADD COLUMN triggerEpochMillis INTEGER")
+
+                // 4. tasks optional time
+                listOf(
+                    "hasTime INTEGER NOT NULL DEFAULT 0",
+                    "dueTimeHour INTEGER",
+                    "dueTimeMinute INTEGER"
+                ).forEach { db.execSQL("ALTER TABLE tasks ADD COLUMN $it") }
+
+                // 5. notes extensions (checklist, reminders, lockMethod)
+                listOf(
+                    "noteType TEXT NOT NULL DEFAULT 'TEXT'",
+                    "checklistJson TEXT NOT NULL DEFAULT ''",
+                    "lockMethod TEXT NOT NULL DEFAULT 'NONE'",
+                    "reminderEnabled INTEGER NOT NULL DEFAULT 0",
+                    "reminderEpochMillis INTEGER",
+                    "reminderSoundKey TEXT NOT NULL DEFAULT 'DEFAULT'",
+                    "reminderSoundUri TEXT"
+                ).forEach { db.execSQL("ALTER TABLE notes ADD COLUMN $it") }
+                db.execSQL("UPDATE notes SET lockMethod = 'PASSWORD' WHERE isLocked = 1")
+
+                // 6. financial_obligations & financial_installments extensions
+                listOf(
+                    "recurrenceDaysOfMonthCsv TEXT NOT NULL DEFAULT ''",
+                    "recurrenceMonthsCsv TEXT NOT NULL DEFAULT ''",
+                    "isEnabled INTEGER NOT NULL DEFAULT 1"
+                ).forEach { db.execSQL("ALTER TABLE financial_obligations ADD COLUMN $it") }
+                listOf(
+                    "occurrenceDateIso TEXT",
+                    "isSkipped INTEGER NOT NULL DEFAULT 0",
+                    "notes TEXT NOT NULL DEFAULT ''",
+                    "paidAtMillis INTEGER"
+                ).forEach { db.execSQL("ALTER TABLE financial_installments ADD COLUMN $it") }
+
+                // 7. app_settings safe upgrades
+                db.execSQL("UPDATE app_settings SET bottomNavCsv = REPLACE(bottomNavCsv, 'obligatory_prayers', 'prayer_hub')")
+                db.execSQL("UPDATE app_settings SET appointmentViewStyle = 'TIMELINE' WHERE appointmentViewStyle = 'CARDS'")
+                db.execSQL("UPDATE app_settings SET tasksDefaultView = 'STATISTICS' WHERE tasksDefaultView = 'KANBAN'")
+                db.execSQL("UPDATE app_settings SET overlayOrderMode = 'APP_ORDER' WHERE overlayOrderMode = 'USER_ORDER'")
+            }
+        }
+
         @Volatile
         private var INSTANCE: MawaqeetDatabase? = null
 
@@ -775,7 +973,8 @@ abstract class MawaqeetDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
-                        MIGRATION_6_7
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
                     )
                     .build()
                     .also { INSTANCE = it }

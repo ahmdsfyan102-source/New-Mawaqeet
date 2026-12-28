@@ -125,6 +125,38 @@ fun CircularTimePickerDialog(
     }
     var hourText by remember { mutableStateOf(if (use24Hour) (if (hour24 == 0) 24 else hour24).toString() else displayHour12.toString()) }
     var minText by remember { mutableStateOf("%02d".format(minute)) }
+    var manualError by remember { mutableStateOf<String?>(null) }
+
+    fun validateManual(): Boolean {
+        if (!manualEntry) {
+            manualError = null
+            return true
+        }
+        val h = hourText.toIntOrNull()
+        val m = minText.toIntOrNull()
+        val hValid = if (use24Hour) (h != null && h in 0..24) else (h != null && h in 1..12)
+        val mValid = m != null && m in 0..59
+        return when {
+            !hValid -> {
+                manualError = if (use24Hour) "أدخل ساعة بين 0 و24" else "أدخل ساعة بين 1 و12"
+                false
+            }
+            !mValid -> {
+                manualError = "أدخل دقيقة بين 0 و59"
+                false
+            }
+            else -> {
+                manualError = null
+                hour24 = if (use24Hour) {
+                    if (h == 24) 0 else h!!
+                } else {
+                    if (isPm) (if (h == 12) 12 else h!! + 12) else (if (h == 12) 0 else h!!)
+                }
+                minute = m!!
+                true
+            }
+        }
+    }
 
     fun syncTexts() {
         hourText = if (use24Hour) (if (hour24 == 0) 24 else hour24).toString() else {
@@ -194,25 +226,28 @@ fun CircularTimePickerDialog(
                         onValueChange = { v ->
                             val clean = v.filter { it.isDigit() }.take(2)
                             hourText = clean
+                            manualError = null
                             val n = clean.toIntOrNull()
                             if (n != null) {
                                 hour24 = if (use24Hour) {
                                     when (n) {
                                         24 -> 0
-                                        in 1..23 -> n
+                                        in 0..23 -> n
                                         else -> hour24
                                     }
                                 } else {
-                                    val clamped = n.coerceIn(1, 12)
-                                    if (isPm) if (clamped == 12) 12 else clamped + 12
-                                    else if (clamped == 12) 0 else clamped
+                                    if (n in 1..12) {
+                                        if (isPm) (if (n == 12) 12 else n + 12)
+                                        else (if (n == 12) 0 else n)
+                                    } else hour24
                                 }
                             }
                         },
+                        isError = manualError != null && (hourText.toIntOrNull()?.let { if (use24Hour) it !in 0..24 else it !in 1..12 } ?: true),
                         label = { Text("ساعة") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.width(86.dp)
+                        modifier = Modifier.width(86.dp).testTag("time_picker_manual_hour")
                     )
                     Text(" : ", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(horizontal = 6.dp))
                     OutlinedTextField(
@@ -220,12 +255,15 @@ fun CircularTimePickerDialog(
                         onValueChange = { v ->
                             val clean = v.filter { it.isDigit() }.take(2)
                             minText = clean
-                            clean.toIntOrNull()?.let { minute = it.coerceIn(0, 59) }
+                            manualError = null
+                            val n = clean.toIntOrNull()
+                            if (n != null && n in 0..59) minute = n
                         },
+                        isError = manualError != null && (minText.toIntOrNull()?.let { it !in 0..59 } ?: true),
                         label = { Text("دقيقة") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.width(86.dp)
+                        modifier = Modifier.width(86.dp).testTag("time_picker_manual_minute")
                     )
                 } else {
                     val hDisplay = if (use24Hour) "%02d".format(if (hour24 == 0) 24 else hour24) else "%02d".format(displayHour12)
@@ -259,6 +297,15 @@ fun CircularTimePickerDialog(
                         )
                     }
                 }
+            }
+            if (manualEntry && manualError != null) {
+                Text(
+                    text = manualError!!,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.errorColor,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                )
             }
 
             Spacer(Modifier.height(6.dp))
@@ -454,7 +501,7 @@ fun CircularTimePickerDialog(
                     Text("إلغاء")
                 }
                 Button(
-                    onClick = { onConfirm(hour24, minute) },
+                    onClick = { if (validateManual()) onConfirm(hour24, minute) },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("time_picker_done")
                 ) {
                     Text("تم")
