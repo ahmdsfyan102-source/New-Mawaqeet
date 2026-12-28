@@ -210,7 +210,7 @@ fun CalendarScreen(
             onSave = { ev, chosenColorKey, colorChangedFromCategory ->
                 val isRecurringExisting = currentEdit != null && !currentEdit.recurrenceSeriesId.isNullOrBlank()
                 if (isRecurringExisting) {
-                    editScopePending = currentEdit!! to ev
+                    editScopePending = currentEdit to ev
                 } else if (colorChangedFromCategory && currentEdit != null && currentEdit.categoryId != null) {
                     colorScopePending = ev to chosenColorKey
                 } else {
