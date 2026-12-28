@@ -19,7 +19,9 @@ data class SakinahPermissionStatus(
     val overlayGranted: Boolean,
     val accessibilityGranted: Boolean,
     val foregroundLocationGranted: Boolean,
-    val backgroundLocationGranted: Boolean
+    val backgroundLocationGranted: Boolean,
+    val deviceOwnerActive: Boolean = false,
+    val locationProviderEnabled: Boolean = false
 )
 
 /**
@@ -34,8 +36,25 @@ object SakinahPermissionHelper {
             overlayGranted = Settings.canDrawOverlays(context),
             accessibilityGranted = isAccessibilityServiceEnabled(context),
             foregroundLocationGranted = hasForegroundLocation(context),
-            backgroundLocationGranted = hasBackgroundLocation(context)
+            backgroundLocationGranted = hasBackgroundLocation(context),
+            deviceOwnerActive = isDeviceOwner(context),
+            locationProviderEnabled = isLocationEnabled(context)
         )
+    }
+
+    fun isDeviceOwner(context: Context): Boolean {
+        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? android.app.admin.DevicePolicyManager
+            ?: return false
+        return runCatching { dpm.isDeviceOwnerApp(context.packageName) }.getOrDefault(false)
+    }
+
+    fun isLocationEnabled(context: Context): Boolean {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager ?: return false
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) lm.isLocationEnabled
+            else lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ||
+                lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+        }.getOrDefault(false)
     }
 
     fun hasUsageStatsPermission(context: Context): Boolean {

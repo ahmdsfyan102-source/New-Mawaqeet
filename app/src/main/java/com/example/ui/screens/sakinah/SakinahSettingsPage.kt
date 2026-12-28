@@ -22,7 +22,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.local.*
 import com.example.platform.LocalCrypto
 import com.example.platform.SakinahPermissionHelper
-import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.mawaqeetBottomClearance
 import com.example.ui.theme.LocalMawaqeetTokens
 
@@ -79,7 +78,7 @@ internal fun SakinahSettingsPage(
 
         if (guardMsg != null) {
             item {
-                MawaqeetCard(tintColor = tokens.goldContainer) {
+                SakinahCard(tintColor = tokens.goldContainer) {
                     Text(guardMsg!!, style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -87,7 +86,7 @@ internal fun SakinahSettingsPage(
 
         // 1. Toggle Sakinah (blocked while active lock exists)
         item {
-            MawaqeetCard {
+            SakinahCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, tint = tokens.goldText)
                     Spacer(Modifier.width(10.dp))
@@ -117,7 +116,7 @@ internal fun SakinahSettingsPage(
 
         // 2. Display style
         item {
-            MawaqeetCard {
+            SakinahCard {
                 Text("2. نمط عرض الجلسات", style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -130,7 +129,7 @@ internal fun SakinahSettingsPage(
 
         // 3. Block screen style
         item {
-            MawaqeetCard {
+            SakinahCard {
                 Text("3. نمط شاشة التذكير عند الحظر", style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -142,7 +141,7 @@ internal fun SakinahSettingsPage(
 
         // 4. Custom phrase
         item {
-            MawaqeetCard {
+            SakinahCard {
                 Text("4. رسالة التركيز الافتراضية", style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(6.dp))
                 OutlinedTextField(value = phrase, onValueChange = { phrase = it }, modifier = Modifier.fillMaxWidth())
@@ -153,7 +152,7 @@ internal fun SakinahSettingsPage(
 
         // 5. Sound & Haptics
         item {
-            MawaqeetCard {
+            SakinahCard {
                 Text("5. الصوت والاهتزاز", style = MaterialTheme.typography.titleSmall)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text("صوت التنبيه", modifier = Modifier.weight(1f))
@@ -168,7 +167,7 @@ internal fun SakinahSettingsPage(
 
         // 6. General Lists summary
         item {
-            MawaqeetCard {
+            SakinahCard {
                 Text("6. قوائم التطبيقات العامة", style = MaterialTheme.typography.titleSmall)
                 Text(
                     "محظورة: ${appLists.count { it.listScope == "GENERAL_BLOCKED" }} • مسموحة: ${appLists.count { it.listScope == "GENERAL_ALLOWED" }} • مثبتة مقروءة: ${installedApps.size}",
@@ -180,7 +179,7 @@ internal fun SakinahSettingsPage(
 
         // 7. Strict Mode protection note
         item {
-            MawaqeetCard {
+            SakinahCard {
                 Text("7. الوضع الصارم والحماية", style = MaterialTheme.typography.titleSmall)
                 Text(
                     if (hasActiveStrict) "يوجد حالياً وضع صارم نشط؛ تم تعطيل الإيقاف اليدوي حتى انتهاء المدة."
@@ -193,7 +192,7 @@ internal fun SakinahSettingsPage(
 
         // 8. Emergency PIN setup
         item {
-            MawaqeetCard {
+            SakinahCard {
                 Text("8. رمز الطوارئ الاختياري", style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(6.dp))
                 OutlinedTextField(value = pinInput, onValueChange = { pinInput = it.filter(Char::isDigit).take(8) }, label = { Text("رمز PIN للطوارئ (4-8 أرقام)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -214,7 +213,7 @@ internal fun SakinahSettingsPage(
 
         // 9. Shared Android Permissions (verified live on resume)
         item {
-            MawaqeetCard {
+            SakinahCard {
                 Text("9. الأذونات المطلوبة لسكينة", style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(4.dp))
                 Text("بيانات الاستخدام (للحدود اليومية): ${if (permStatus.usageAccessGranted) "ممنوح" else "غير ممنوح"}", style = MaterialTheme.typography.bodySmall, color = if (permStatus.usageAccessGranted) tokens.successColor else tokens.warningColor)
@@ -238,7 +237,7 @@ internal fun SakinahSettingsPage(
 
         // 10. Geofence behavior
         item {
-            MawaqeetCard {
+            SakinahCard {
                 Text("10. سلوك النطاقات الجغرافية المتداخلة", style = MaterialTheme.typography.titleSmall)
                 Text("تُدمج قوائم الحظر بالاتحاد عند تداخل أكثر من نطاق جغرافي، ويُحتفظ بالسجل لمدة 7 أيام فقط.", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
             }
@@ -246,7 +245,7 @@ internal fun SakinahSettingsPage(
 
         // 11. Daily Limit reset rule
         item {
-            MawaqeetCard {
+            SakinahCard {
                 Text("11. تصفير الحدود اليومية", style = MaterialTheme.typography.titleSmall)
                 Text("يتم التصفير تلقائياً عند الساعة 00:00 حسب المنطقة الزمنية (${settings.timeZoneId}).", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
             }
@@ -254,12 +253,13 @@ internal fun SakinahSettingsPage(
 
         // 12. Battery & Honest limitation note
         item {
-            MawaqeetCard {
+            SakinahCard {
                 Text("12. تحسين البطارية والقيود التقنية (قفل الجهاز الكامل)", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "لضمان ثبات الجداول قد تحتاج لاستثناء التطبيق من توفير البطارية. " +
-                        "يدعم أندرويد حظر التطبيقات عبر خدمة إمكانية الوصول وبيانات الاستخدام فقط؛ " +
-                        "أما قفل الجهاز بالكامل أو منع إلغاء التثبيت فيتطلب صلاحيات مالك الجهاز (Device Owner/MDM) غير المتاحة للتطبيقات العادية.",
+                    "لضمان ثبات الجلسات قد تحتاج لاستثناء التطبيق من توفير البطارية. " +
+                        "في وضع «تقييد الهاتف بالكامل»، تستخدم سكينة خدمة إمكانية الوصول وخدمة الحارس لإعادة عرض شاشة القفل عند محاولة فتح أي تطبيق أو العودة للرئيسية. " +
+                        "تظل مكالمات الطوارئ وإعدادات النظام وإلغاء التثبيت متاحة دائماً للسلامة. " +
+                        (if (permStatus.deviceOwnerActive) "حالة مالك الجهاز (Device Owner): مفعّلة." else "حالة مالك الجهاز (Device Owner): غير مفعّلة (تطبيق عادي)."),
                     style = MaterialTheme.typography.bodySmall,
                     color = tokens.secondaryText
                 )

@@ -16,40 +16,106 @@ data class SakinahBlockDecision(
     val title: String = "",
     val message: String = "",
     val strict: Boolean = false,
-    val reasonType: String = ""
+    val fullPhone: Boolean = false,
+    val reasonType: String = "",
+    val endEpochMillis: Long? = null,
+    val sessionId: Long = 0L
 )
 
 /**
  * Pure + Android-integrated evaluation engine for Sakinah:
+ * - Supports both SELECTED_APPS and FULL_PHONE (Keep-Me-Out-style) restriction scopes
  * - Reads real daily foreground usage from UsageStatsManager (when permission is granted)
  * - Unions blocked packages across active immediate sessions, scheduled sessions, geofences, and daily limits
- * - Never blocks system settings, package installer, dialer, emergency, launchers, or MAWAQEET itself
+ * - NEVER blocks emergency calling, emergency services, critical OS permission/recovery flows,
+ *   Accessibility recovery, or MAWAQEET itself.
+ * - During FULL_PHONE sessions, Home launcher & ordinary non-essential apps are flagged for restriction.
  */
 object SakinahUsageMonitor {
 
-    private val NEVER_BLOCK_EXACT = setOf(
+    const val SCOPE_SELECTED_APPS = "SELECTED_APPS"
+    const val SCOPE_FULL_PHONE = "FULL_PHONE"
+
+    /** Packages that must NEVER be blocked under any circumstance (safety & OS integrity). */
+    private val EMERGENCY_AND_CRITICAL_SYSTEM = setOf(
         "com.android.settings",
         "com.android.packageinstaller",
         "com.google.android.packageinstaller",
         "com.android.permissioncontroller",
         "com.google.android.permissioncontroller",
-        "com.android.systemui",
         "com.android.emergency",
+        "com.google.android.apps.safetyhub",
         "com.android.phone",
+        "com.android.server.telecom",
+        "com.android.incallui",
+        "com.samsung.android.incallui",
         "com.android.dialer",
-        "com.google.android.dialer"
+        "com.google.android.dialer",
+        "com.samsung.android.dialer",
+        "com.android.cellbroadcastreceiver",
+        "com.google.android.cellbroadcastreceiver",
+        "com.android.inputmethod.latin",
+        "com.google.android.inputmethod.latin",
+        "com.samsung.android.honeyboard"
     )
 
-    fun isProtectedSystemPackage(context: Context, pkg: String): Boolean {
-        if (pkg.isBlank()) return true
-        if (pkg == context.packageName) return true
-        if (pkg in NEVER_BLOCK_EXACT) return true
+    private val KNOWN_SYSTEM_UI_PACKAGES = setOf(
+        "com.android.systemui"
+    )
+
+    fun isHomeLauncherPackage(context: Context, pkg: String): Boolean {
+        if (pkg.isBlank()) return false
         val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        val launcherPkg = runCatching {
+        val resolveInfo = runCatching {
             context.packageManager.resolveActivity(homeIntent, 0)?.activityInfo?.packageName
         }.getOrNull()
-        if (pkg == launcherPkg) return true
+        if (pkg == resolveInfo) return true
+        // Also recognize multiple launchers (e.g. OEM + default)
+        val allHome = runCatching {
+            context.packageManager.queryIntentActivities(homeIntent, 0)
+                .mapNotNull { it.activityInfo?.packageName }
+                .toSet()
+        }.getOrDefault(emptySet())
+        return pkg in allHome
+    }
+
+    /**
+     * Packages that are ALWAYS safe and protected regardless of FULL_PHONE mode:
+     * MAWAQEET itself, emergency calling/dialer, telecom, permission controller,
+     * package installer, Settings recovery, and IME keyboards.
+     */
+    fun isCriticalSafetyPackage(context: Context, pkg: String): Boolean {
+        if (pkg.isBlank()) return true
+        if (pkg == context.packageName) return true
+        if (pkg in EMERGENCY_AND_CRITICAL_SYSTEM) return true
+        if (pkg.endsWith(".dialer") || pkg.endsWith(".telecom") || pkg.contains("emergency")) return true
         return false
+    }
+
+    /**
+     * Legacy helper kept for callers/tests checking protected packages in SELECTED_APPS mode.
+     * For FULL_PHONE sessions, callers should use [isCriticalSafetyPackage] so Home launcher
+     * transitions trigger the Sakinah restriction screen.
+     */
+    fun isProtectedSystemPackage(context: Context, pkg: String): Boolean {
+        if (isCriticalSafetyPackage(context, pkg)) return true
+        if (pkg in KNOWN_SYSTEM_UI_PACKAGES) return true
+        if (isHomeLauncherPackage(context, pkg)) return true
+        return false
+    }
+
+    /** True if any active unexpired session uses FULL_PHONE restriction scope. */
+    fun hasActiveFullPhoneSession(sessions: List<SakinahActiveSessionEntity>, nowMillis: Long): Boolean =
+        sessions.any { it.isActive && it.restrictionScope == SCOPE_FULL_PHONE && (it.endEpochMillis == null || it.endEpochMillis > nowMillis) }
+
+    /** Returns the highest-priority currently live session (preferring FULL_PHONE + STRICT). */
+    fun primaryActiveSession(sessions: List<SakinahActiveSessionEntity>, nowMillis: Long): SakinahActiveSessionEntity? {
+        val live = sessions.filter { it.isActive && (it.endEpochMillis == null || it.endEpochMillis > nowMillis) }
+        return live.sortedWith(
+            compareByDescending<SakinahActiveSessionEntity> { it.restrictionScope == SCOPE_FULL_PHONE }
+                .thenByDescending { it.mode == "STRICT" }
+                .thenBy { it.endEpochMillis ?: Long.MAX_VALUE }
+        ).firstOrNull()
     }
 
     /** Haversine distance in meters between two WGS-84 coordinates. */
@@ -93,7 +159,6 @@ object SakinahUsageMonitor {
                     }
                 }
             }
-            // Account for currently foreground app still open
             openSince.forEach { (pkg, started) ->
                 val delta = (nowMillis - started).coerceAtLeast(0L)
                 totals[pkg] = (totals[pkg] ?: 0L) + delta
@@ -104,10 +169,11 @@ object SakinahUsageMonitor {
 
     /**
      * Evaluates whether [foregroundPkg] should be blocked right now based on:
-     * 1. Active sessions (immediate/scheduled/geofence)
-     * 2. Active weekly schedules matching current minute-of-day & weekday
-     * 3. Active geofences where lastConfirmedInside == true (union of overlapping lists)
-     * 4. Daily usage limits locked or reached today
+     * 1. Active FULL_PHONE sessions (blocks Home launcher + all non-safety apps except explicit allowlist)
+     * 2. Active SELECTED_APPS sessions (immediate, scheduled, geofence extensions)
+     * 3. Active weekly schedules matching current minute-of-day & weekday
+     * 4. Active geofences where lastConfirmedInside == true (union of overlapping lists)
+     * 5. Daily usage limits locked or reached today
      */
     fun evaluatePackage(
         foregroundPkg: String,
@@ -118,7 +184,8 @@ object SakinahUsageMonitor {
         geofences: List<SakinahGeofenceEntity>,
         dailyLimits: List<SakinahDailyLimitEntity>,
         nowMillis: Long,
-        timeZoneId: String
+        timeZoneId: String,
+        isLauncherOrHome: Boolean = false
     ): SakinahBlockDecision {
         if (!settings.sakinahEnabled) return SakinahBlockDecision(false)
 
@@ -126,9 +193,33 @@ object SakinahUsageMonitor {
         val generalAllowed = appLists.filter { it.listScope == "GENERAL_ALLOWED" }.map { it.packageName }.toSet()
         val phrase = settings.sakinahBlockPhrase.ifBlank { "توقف قليلاً وركّز على ما ينفعك" }
 
-        // 1. Active sessions (immediate, scheduled, geofence extensions)
         val liveSessions = activeSessions.filter { it.isActive && (it.endEpochMillis == null || it.endEpochMillis > nowMillis) }
-        for (sess in liveSessions) {
+
+        // 1a. Priority check: active FULL_PHONE sessions restrict Home + every ordinary app
+        val fullPhoneSessions = liveSessions.filter { it.restrictionScope == SCOPE_FULL_PHONE }
+        for (sess in fullPhoneSessions) {
+            if (foregroundPkg in KNOWN_SYSTEM_UI_PACKAGES) continue
+            val allowed = csvSet(sess.allowedPackagesCsv) + generalAllowed
+            if (!isLauncherOrHome && foregroundPkg in allowed) continue
+            return SakinahBlockDecision(
+                shouldBlock = true,
+                title = sess.title.ifBlank { "قفل سكينة الكامل" },
+                message = sess.customMessage.ifBlank { phrase },
+                strict = sess.mode == "STRICT",
+                fullPhone = true,
+                reasonType = sess.sourceType,
+                endEpochMillis = sess.endEpochMillis,
+                sessionId = sess.id
+            )
+        }
+
+        // System launcher is not blocked outside FULL_PHONE mode
+        if (isLauncherOrHome || foregroundPkg in KNOWN_SYSTEM_UI_PACKAGES) {
+            return SakinahBlockDecision(false)
+        }
+
+        // 1b. Active SELECTED_APPS sessions
+        for (sess in liveSessions.filter { it.restrictionScope != SCOPE_FULL_PHONE }) {
             val allowed = csvSet(sess.allowedPackagesCsv) + generalAllowed
             if (foregroundPkg in allowed) continue
             val blocked = csvSet(sess.blockedPackagesCsv).ifEmpty { generalBlocked }
@@ -138,7 +229,10 @@ object SakinahUsageMonitor {
                     title = sess.title,
                     message = sess.customMessage.ifBlank { phrase },
                     strict = sess.mode == "STRICT",
-                    reasonType = sess.sourceType
+                    fullPhone = false,
+                    reasonType = sess.sourceType,
+                    endEpochMillis = sess.endEpochMillis,
+                    sessionId = sess.id
                 )
             }
         }
@@ -243,6 +337,19 @@ object SakinahUsageMonitor {
                 )
             }
         }
+    }
+
+    /** Computes remaining anti-loop launch cooldown: shorter when switching to a different app. */
+    fun shouldLaunchBlockScreen(
+        targetPkg: String,
+        lastBlockedPkg: String,
+        lastLaunchedAtMs: Long,
+        blockScreenCurrentlyVisible: Boolean,
+        nowMs: Long
+    ): Boolean {
+        if (blockScreenCurrentlyVisible && nowMs - lastLaunchedAtMs < 600L) return false
+        val cooldownMs = if (targetPkg == lastBlockedPkg) 1_100L else 350L
+        return nowMs - lastLaunchedAtMs >= cooldownMs
     }
 
     private fun csvSet(csv: String): Set<String> =

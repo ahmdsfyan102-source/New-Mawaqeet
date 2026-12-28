@@ -40,6 +40,7 @@ object NoteSecurity {
             put("checklistJson", note.checklistJson)
             put("tableJson", note.tableJson)
             put("richSpansJson", note.richSpansJson)
+            put("drawingJson", note.drawingJson)
         }.toString()
     }
 
@@ -62,6 +63,7 @@ object NoteSecurity {
             checklistJson = "",
             tableJson = "",
             richSpansJson = "",
+            drawingJson = "",
             isLocked = true,
             lockMethod = method,
             passwordSalt = salt,
@@ -88,7 +90,8 @@ object NoteSecurity {
                 noteType = obj.optString("noteType", locked.noteType),
                 checklistJson = obj.optString("checklistJson", ""),
                 tableJson = obj.optString("tableJson", ""),
-                richSpansJson = obj.optString("richSpansJson", "")
+                richSpansJson = obj.optString("richSpansJson", ""),
+                drawingJson = obj.optString("drawingJson", "")
             )
         }.getOrElse {
             // Backwards compatibility with older v7 notes that only encrypted raw content text

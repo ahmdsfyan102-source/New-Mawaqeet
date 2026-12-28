@@ -16,8 +16,10 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import android.widget.RemoteViews
+import androidx.annotation.FontRes
 import androidx.annotation.LayoutRes
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.content.res.ResourcesCompat
 import com.example.MainActivity
 import com.example.MawaqeetApp
 import com.example.R
@@ -28,9 +30,15 @@ import com.example.domain.format.FormatUtils
 import com.example.domain.prayer.PrayerCalculator
 import com.example.domain.prayer.PrayerKey
 import com.example.ui.theme.ContrastUtils
+import com.example.ui.theme.HighContrastDarkCard
+import com.example.ui.theme.HighContrastDarkText
+import com.example.ui.theme.HighContrastLightCard
+import com.example.ui.theme.HighContrastLightText
 import com.example.ui.theme.MutedGoldTextDay
+import com.example.ui.theme.NightCard
 import com.example.ui.theme.NightGoldText
 import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.WarmIvoryCard
 import com.example.ui.theme.accentColorByKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -82,6 +90,16 @@ object MawaqeetWidgetRenderer {
         }
     }
 
+    @FontRes
+    fun resolveFontResId(fontKey: String): Int = when (fontKey) {
+        "CAIRO" -> R.font.cairo_bold
+        "TAJAWAL" -> R.font.tajawal_bold
+        "IBM_PLEX" -> R.font.ibm_plex_sans_arabic_bold
+        "ALMARAI" -> R.font.almarai_bold
+        "AMIRI" -> R.font.amiri_bold
+        else -> R.font.thmanyah_sans_bold
+    }
+
     /**
      * Pure RemoteViews builder used both by AppWidgetProvider updates and Robolectric
      * inflation/action-application regression tests.
@@ -117,8 +135,18 @@ object MawaqeetWidgetRenderer {
                 Configuration.UI_MODE_NIGHT_YES
         }
 
-        val bgBaseRgb = parseWidgetBackground(settings.appBgMode, settings.appBgColorHex)
-            ?: if (isDark) Color.rgb(0x28, 0x20, 0x1B) else Color.rgb(0xEE, 0xE7, 0xDC)
+        val isHighContrast = settings.highContrast
+        val defaultCardArgb = when {
+            isHighContrast && isDark -> HighContrastDarkCard.toArgb()
+            isHighContrast && !isDark -> HighContrastLightCard.toArgb()
+            isDark -> NightCard.toArgb()
+            else -> WarmIvoryCard.toArgb()
+        }
+        val bgBaseRgb = if (isHighContrast) {
+            defaultCardArgb
+        } else {
+            parseWidgetBackground(settings.appBgMode, settings.appBgColorHex) ?: defaultCardArgb
+        }
         val surfaceCompose = androidx.compose.ui.graphics.Color(bgBaseRgb)
         val surfaceIsDark = ContrastUtils.relativeLuminance(surfaceCompose) < 0.35
 
@@ -127,25 +155,46 @@ object MawaqeetWidgetRenderer {
         } else {
             accentColorByKey(settings.widgetAccentKey).resolve(surfaceIsDark)
         }
-        val readableAccent = ContrastUtils.ensureReadableText(accentCompose, surfaceCompose, surfaceIsDark, 4.5).toArgb()
+        val minTextRatio = if (isHighContrast) 7.0 else 4.5
+        val readableAccent = ContrastUtils.ensureReadableText(accentCompose, surfaceCompose, surfaceIsDark, minTextRatio).toArgb()
         val primaryTxt = ContrastUtils.onColor(
             surfaceCompose,
-            darkText = androidx.compose.ui.graphics.Color(0xFF2B130C),
-            lightText = androidx.compose.ui.graphics.Color(0xFFF5EEE5)
+            darkText = if (isHighContrast) HighContrastLightText else androidx.compose.ui.graphics.Color(0xFF2B130C),
+            lightText = if (isHighContrast) HighContrastDarkText else androidx.compose.ui.graphics.Color(0xFFF5EEE5)
         ).toArgb()
 
-        val glassMode = settings.cardStyle == "GLASSMORPHISM"
-        val transparency = settings.widgetTransparency.coerceIn(0.50f, 1.0f) * if (glassMode) 0.84f else 1f
+        val glassMode = settings.cardStyle == "GLASSMORPHISM" && !isHighContrast
+        val transparency = if (isHighContrast) {
+            settings.widgetTransparency.coerceIn(0.90f, 1.0f)
+        } else {
+            settings.widgetTransparency.coerceIn(0.50f, 1.0f) * if (glassMode) 0.84f else 1f
+        }
         val bgAlpha = (transparency.coerceIn(0.40f, 1.0f) * 255).toInt()
-        val borderRgb = if (surfaceIsDark) Color.argb(if (glassMode) 190 else 140, 0xC6, 0x91, 0x36)
-        else Color.argb(if (glassMode) 155 else 110, 0xC6, 0x91, 0x36)
+        val borderAlpha = when {
+            isHighContrast -> 240
+            glassMode && surfaceIsDark -> 190
+            glassMode -> 155
+            surfaceIsDark -> 140
+            else -> 115
+        }
+        val borderRgb = if (isHighContrast) {
+            if (surfaceIsDark) Color.argb(borderAlpha, 0xEE, 0xC8, 0x78) else Color.argb(borderAlpha, 0x3C, 0x18, 0x10)
+        } else {
+            Color.argb(borderAlpha, 0xC6, 0x91, 0x36)
+        }
 
+        val (bgW, bgH) = when (style) {
+            Style.CLASSIC -> 480 to 240
+            Style.MINIMAL -> 460 to 140
+            Style.SCHEDULE -> 600 to 280
+        }
         val roundedBg = drawRoundedBackground(
-            width = 480,
-            height = 220,
+            width = bgW,
+            height = bgH,
             radiusPx = settings.cornerRadiusDp.coerceIn(4f, 32f) * 2.2f,
             fillColor = Color.argb(bgAlpha, Color.red(bgBaseRgb), Color.green(bgBaseRgb), Color.blue(bgBaseRgb)),
-            borderColor = borderRgb
+            borderColor = borderRgb,
+            strokeWidthPx = if (isHighContrast) 4.5f else 3f
         )
 
         val openPrayersPi = PendingIntent.getActivity(
@@ -233,7 +282,7 @@ object MawaqeetWidgetRenderer {
                 }
             }
             Style.CLASSIC -> {
-                val ringBitmap = drawProgressRing(progress, surfaceIsDark, readableAccent, primaryTxt)
+                val ringBitmap = drawProgressRing(context, progress, surfaceIsDark, readableAccent, primaryTxt, settings.fontKey)
                 RemoteViews(context.packageName, layoutRes).apply {
                     setImageViewBitmap(R.id.widget_bg_image, roundedBg)
                     setTextViewText(R.id.widget_current_time, "$nowTime • ${hijri.day} ${hijri.monthNameAr}")
@@ -341,11 +390,13 @@ object MawaqeetWidgetRenderer {
         height: Int,
         radiusPx: Float,
         fillColor: Int,
-        borderColor: Int
+        borderColor: Int,
+        strokeWidthPx: Float = 3f
     ): Bitmap {
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        val rect = RectF(2f, 2f, width - 2f, height - 2f)
+        val inset = (strokeWidthPx / 2f) + 1f
+        val rect = RectF(inset, inset, width - inset, height - inset)
         val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = fillColor
             style = Paint.Style.FILL
@@ -353,14 +404,21 @@ object MawaqeetWidgetRenderer {
         val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = borderColor
             style = Paint.Style.STROKE
-            strokeWidth = 3f
+            strokeWidth = strokeWidthPx
         }
         canvas.drawRoundRect(rect, radiusPx, radiusPx, fill)
         canvas.drawRoundRect(rect, radiusPx, radiusPx, stroke)
         return bmp
     }
 
-    private fun drawProgressRing(progress: Float, isDark: Boolean, activeColor: Int, textColor: Int): Bitmap {
+    private fun drawProgressRing(
+        context: Context,
+        progress: Float,
+        isDark: Boolean,
+        activeColor: Int,
+        textColor: Int,
+        fontKey: String
+    ): Bitmap {
         val size = 200
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -378,11 +436,18 @@ object MawaqeetWidgetRenderer {
             color = activeColor
             strokeCap = Paint.Cap.ROUND
         }
+        val customTypeface = runCatching {
+            ResourcesCompat.getFont(context, resolveFontResId(fontKey))
+        }.getOrNull()
         val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = textColor
             textSize = 36f
             textAlign = Paint.Align.CENTER
-            isFakeBoldText = true
+            if (customTypeface != null) {
+                typeface = customTypeface
+            } else {
+                isFakeBoldText = true
+            }
         }
         canvas.drawArc(rect, 0f, 360f, false, trackPaint)
         canvas.drawArc(rect, -90f, progress.coerceIn(0f, 1f) * 360f, false, activePaint)

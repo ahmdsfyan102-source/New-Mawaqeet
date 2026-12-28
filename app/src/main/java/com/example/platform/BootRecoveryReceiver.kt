@@ -6,6 +6,7 @@ import android.content.Intent
 import com.example.MawaqeetApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -40,6 +41,16 @@ class BootRecoveryReceiver : BroadcastReceiver() {
                 SakinahGeofenceManager.reconcileGeofences(context.applicationContext)
                 SakinahScheduler.ensurePeriodicSync(context.applicationContext)
                 SakinahScheduler.runImmediateSync(context.applicationContext)
+                // Restore SakinahGuardService immediately if an active session survived reboot
+                runCatching {
+                    val now = System.currentTimeMillis()
+                    val sessions = app.container.database.sakinahDao().observeSessions().first()
+                    sessions.filter { it.isActive && it.endEpochMillis != null && it.endEpochMillis <= now }
+                        .forEach { app.container.database.sakinahDao().finishSession(it.id, "REBOOT_EXPIRED", now) }
+                    if (settings.sakinahEnabled && SakinahUsageMonitor.primaryActiveSession(sessions, now) != null) {
+                        SakinahGuardService.ensureRunning(context.applicationContext)
+                    }
+                }
                 MawaqeetPrayerWidget.requestRefresh(app)
             } finally {
                 pendingResult.finish()

@@ -13,12 +13,16 @@ import com.example.domain.home.UpcomingCarouselItem
 import com.example.platform.FloatingDhikrService
 import com.example.platform.LocalMediaStorage
 import com.example.platform.MawaqeetPrayerWidget
+import com.example.platform.MawaqeetWidgetRenderer
 import com.example.platform.LocationAcquisitionResult
 import com.example.platform.LocationTrackingManager
 import com.example.platform.PrayerCountdownNotifier
 import com.example.platform.ReminderReconciler
 import com.example.platform.SakinahGeofenceManager
+import com.example.platform.SakinahGuardService
 import com.example.platform.SakinahScheduler
+import com.example.platform.SakinahUsageMonitor
+import com.example.platform.StartupAppearanceCache
 import android.util.Log
 import com.example.domain.location.OfflineTimeZoneResolver
 import com.example.domain.recurrence.RecurrenceScope
@@ -38,6 +42,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isLoaded = MutableStateFlow(false)
     val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
 
+    private val _initError = MutableStateFlow<String?>(null)
+    val initError: StateFlow<String?> = _initError.asStateFlow()
+
     private val _nowMillis = MutableStateFlow(System.currentTimeMillis())
     val nowMillis: StateFlow<Long> = _nowMillis.asStateFlow()
 
@@ -45,6 +52,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isImportingGeoNames: StateFlow<Boolean> = GeoNamesStore.isPreparing
     val geoImportedCount: StateFlow<Int> = GeoNamesStore.availableCount
 
+    // Hydrate Frame-1 visual appearance from SharedPreferences before Room emits.
+    private val initialCachedSettings = StartupAppearanceCache.applyTo(app, AppSettingsEntity())
     // Optimistic in-memory copy so theme, background, font, and corner radius apply on the very next frame.
     private val _optimisticSettings = MutableStateFlow<AppSettingsEntity?>(null)
     val settings: StateFlow<AppSettingsEntity> = combine(
@@ -52,7 +61,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _optimisticSettings
     ) { dbSettings, optimistic ->
         optimistic ?: dbSettings
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettingsEntity())
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, initialCachedSettings)
 
     val prayerConfigs: StateFlow<List<PrayerConfigEntity>> = repository.prayerConfigsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -234,15 +243,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
-        viewModelScope.launch {
-            repository.ensureInitialized()
-            extRepository.ensureDefaults()
-            val s = repository.getSettingsOnce()
-            repository.checkSunnahDayRollover(s.timeZoneId)
-            repository.checkSalawatDayRollover(s.timeZoneId)
-            _isLoaded.value = true
-            reschedulePrayers()
-        }
+        initializeApp()
         // Root ticker aligns to ~15s intervals so the entire NavHost never recomposes every second.
         // Leaf composables (Home live clock/countdown) run their own isolated 1-second ticker.
         viewModelScope.launch {
@@ -251,6 +252,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _nowMillis.value = now
                 val msToNextQuarterMin = 15_000L - (now % 15_000L)
                 delay(msToNextQuarterMin.coerceAtLeast(1_000L))
+            }
+        }
+    }
+
+    fun retryInitialization() {
+        _initError.value = null
+        initializeApp()
+    }
+
+    private fun initializeApp() {
+        viewModelScope.launch {
+            try {
+                repository.ensureInitialized()
+                extRepository.ensureDefaults()
+                val s = repository.getSettingsOnce()
+                StartupAppearanceCache.save(app, s)
+                repository.checkSunnahDayRollover(s.timeZoneId)
+                repository.checkSalawatDayRollover(s.timeZoneId)
+                _initError.value = null
+                _isLoaded.value = true
+                reschedulePrayers()
+                val sessions = app.container.database.sakinahDao().observeSessions().first()
+                if (s.sakinahEnabled && SakinahUsageMonitor.primaryActiveSession(sessions, System.currentTimeMillis()) != null) {
+                    SakinahGuardService.ensureRunning(app)
+                }
+            } catch (error: Exception) {
+                Log.e("MawaqeetInit", "Startup initialization failed", error)
+                _initError.value = error.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "حدث خطأ غير متوقع أثناء تجهيز قاعدة البيانات المحلية."
             }
         }
     }
@@ -288,11 +318,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val optimisticBase = _optimisticSettings.value ?: settings.value
         val optimisticNext = transform(optimisticBase)
         _optimisticSettings.value = optimisticNext
+        StartupAppearanceCache.save(app, optimisticNext)
 
         viewModelScope.launch {
             val previousSettings = repository.getSettingsOnce()
             repository.updateSettings(transform)
             val updatedSettings = repository.getSettingsOnce()
+            StartupAppearanceCache.save(app, updatedSettings)
             _optimisticSettings.value = null
             LocationTrackingManager.reconcile(app.applicationContext, updatedSettings)
 
@@ -319,7 +351,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ReminderReconciler.reconcileAll(app.applicationContext)
             }
             reschedulePrayers()
-            MawaqeetPrayerWidget.requestRefresh(app)
+            MawaqeetWidgetRenderer.updateAllWidgetsSuspend(app)
         }
     }
 
@@ -360,20 +392,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Font changes now apply IMMEDIATELY without restarting the app (Prompt 2 override). */
     fun selectFontImmediate(fontKey: String) {
         val base = _optimisticSettings.value ?: settings.value
-        _optimisticSettings.value = base.copy(fontKey = fontKey)
+        val next = base.copy(fontKey = fontKey)
+        _optimisticSettings.value = next
+        StartupAppearanceCache.save(app, next)
         viewModelScope.launch {
             repository.updateSettings { it.copy(fontKey = fontKey) }
+            StartupAppearanceCache.save(app, repository.getSettingsOnce())
             _optimisticSettings.value = null
-            MawaqeetPrayerWidget.requestRefresh(app)
+            MawaqeetWidgetRenderer.updateAllWidgetsSuspend(app)
         }
     }
 
     fun completeOnboarding() {
         viewModelScope.launch {
             repository.updateSettings { it.copy(onboardingCompleted = true, onboardingStep = 4) }
-            LocationTrackingManager.reconcile(app.applicationContext, repository.getSettingsOnce())
+            val updated = repository.getSettingsOnce()
+            StartupAppearanceCache.save(app, updated)
+            LocationTrackingManager.reconcile(app.applicationContext, updated)
             reschedulePrayers()
-            MawaqeetPrayerWidget.requestRefresh(app)
+            MawaqeetWidgetRenderer.updateAllWidgetsSuspend(app)
         }
     }
 
@@ -381,7 +418,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.upsertPrayerConfig(config)
             reschedulePrayers()
-            MawaqeetPrayerWidget.requestRefresh(app)
+            MawaqeetWidgetRenderer.updateAllWidgetsSuspend(app)
         }
     }
 
@@ -706,9 +743,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Notes
     fun upsertNote(note: NoteEntity) = viewModelScope.launch {
+        upsertNoteReturningId(note)
+    }
+    suspend fun upsertNoteReturningId(note: NoteEntity): Long = withContext(Dispatchers.IO) {
         val id = repository.upsertNote(note)
-        val saved = note.copy(id = if (note.id == 0L) id else note.id)
-        ReminderReconciler.scheduleNote(scheduler, saved)
+        val finalId = if (note.id == 0L) id else note.id
+        ReminderReconciler.scheduleNote(scheduler, note.copy(id = finalId))
+        finalId
     }
     fun deleteNotePermanent(note: NoteEntity) = viewModelScope.launch {
         ReminderReconciler.cancelNote(scheduler, note.id)
@@ -767,9 +808,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteSakinahSchedule(s: SakinahScheduleEntity) = viewModelScope.launch { extRepository.deleteSakinahSchedule(s) }
     fun startSakinahSession(s: SakinahActiveSessionEntity) = viewModelScope.launch {
         extRepository.startSakinahSession(s)
+        SakinahGuardService.ensureRunning(app)
         SakinahScheduler.runImmediateSync(app.applicationContext)
     }
-    fun stopSakinahSession(id: Long, reason: String) = viewModelScope.launch { extRepository.stopSakinahSession(id, reason) }
+    fun stopSakinahSession(id: Long, reason: String) = viewModelScope.launch {
+        extRepository.stopSakinahSession(id, reason)
+        val remaining = app.container.database.sakinahDao().observeSessions().first()
+        if (SakinahUsageMonitor.primaryActiveSession(remaining, System.currentTimeMillis()) == null) {
+            SakinahGuardService.stop(app)
+        }
+    }
     fun upsertSakinahGeofence(g: SakinahGeofenceEntity) = viewModelScope.launch {
         extRepository.upsertSakinahGeofence(g)
         SakinahGeofenceManager.reconcileGeofences(app.applicationContext)

@@ -22,10 +22,16 @@ class SakinahSyncWorker(
             val settings = db.settingsDao().getSettingsOnce() ?: return Result.success()
             val now = System.currentTimeMillis()
 
-            // 1. Expire finished sessions
+            // 1. Expire finished sessions & synchronize guard foreground service
             val sessions = db.sakinahDao().observeSessions().first()
             sessions.filter { it.isActive && it.endEpochMillis != null && it.endEpochMillis <= now }
                 .forEach { db.sakinahDao().finishSession(it.id, "COMPLETED", now) }
+            val hasLiveSession = SakinahUsageMonitor.primaryActiveSession(sessions, now) != null
+            if (settings.sakinahEnabled && hasLiveSession) {
+                SakinahGuardService.ensureRunning(applicationContext)
+            } else {
+                SakinahGuardService.stop(applicationContext)
+            }
 
             // 2. Sync daily usage limits from UsageStatsManager (respecting 00:00 reset)
             SakinahUsageMonitor.syncDailyLimitsWithUsageStats(applicationContext, db, settings.timeZoneId)

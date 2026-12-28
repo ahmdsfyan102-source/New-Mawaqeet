@@ -309,6 +309,7 @@ data class SakinahPresetEntity(
     val hapticEnabled: Boolean = true,
     val blockedPackagesCsv: String = "",
     val allowedPackagesCsv: String = "",
+    val restrictionScope: String = "SELECTED_APPS", // SELECTED_APPS | FULL_PHONE
     val sortOrder: Int = 0
 )
 
@@ -341,6 +342,7 @@ data class SakinahActiveSessionEntity(
     val linkedEventId: Long? = null,
     val blockedPackagesCsv: String = "",
     val allowedPackagesCsv: String = "",
+    val restrictionScope: String = "SELECTED_APPS", // SELECTED_APPS | FULL_PHONE
     val customMessage: String = "توقف قليلاً وركّز على ما ينفعك"
 )
 
@@ -360,7 +362,11 @@ data class SakinahGeofenceEntity(
     val blockedPackagesCsv: String = "",
     val allowedPackagesCsv: String = "",
     val isEnabled: Boolean = true,
-    val lastConfirmedInside: Boolean = false
+    val lastConfirmedInside: Boolean = false,
+    val addressLabel: String = "",
+    val pendingState: String = "UNKNOWN", // UNKNOWN | INSIDE | OUTSIDE
+    val pendingCount: Int = 0,
+    val lastFixMillis: Long? = null
 )
 
 @Entity(tableName = "sakinah_geofence_logs", indices = [Index("timestampMillis")])

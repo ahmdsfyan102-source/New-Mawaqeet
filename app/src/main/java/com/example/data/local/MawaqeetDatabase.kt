@@ -73,7 +73,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MedicationReminderEntity::class,
         TripPrepTaskEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class MawaqeetDatabase : RoomDatabase() {
@@ -957,6 +957,21 @@ abstract class MawaqeetDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v8 -> v9: Adds full-phone Sakinah restriction scope and multi-reading geofence
+         * hysteresis/address metadata without altering or dropping any existing user row.
+         */
+        val MIGRATION_8_9: Migration = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sakinah_presets ADD COLUMN restrictionScope TEXT NOT NULL DEFAULT 'SELECTED_APPS'")
+                db.execSQL("ALTER TABLE sakinah_active_sessions ADD COLUMN restrictionScope TEXT NOT NULL DEFAULT 'SELECTED_APPS'")
+                db.execSQL("ALTER TABLE sakinah_geofences ADD COLUMN addressLabel TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE sakinah_geofences ADD COLUMN pendingState TEXT NOT NULL DEFAULT 'UNKNOWN'")
+                db.execSQL("ALTER TABLE sakinah_geofences ADD COLUMN pendingCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sakinah_geofences ADD COLUMN lastFixMillis INTEGER")
+            }
+        }
+
         @Volatile
         private var INSTANCE: MawaqeetDatabase? = null
 
@@ -974,7 +989,8 @@ abstract class MawaqeetDatabase : RoomDatabase() {
                         MIGRATION_4_5,
                         MIGRATION_5_6,
                         MIGRATION_6_7,
-                        MIGRATION_7_8
+                        MIGRATION_7_8,
+                        MIGRATION_8_9
                     )
                     .build()
                     .also { INSTANCE = it }

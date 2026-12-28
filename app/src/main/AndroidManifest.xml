@@ -9,6 +9,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Used ONLY for optional OpenStreetMap map tiles & street search inside Sakinah location picker.
+         All user data and saved locations remain strictly local on the device. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Optional runtime / special permissions requested ONLY after user explanation -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -144,7 +148,18 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTop"
+            android:showWhenLocked="true"
             android:theme="@style/Theme.Mawaqeet" />
+
+        <!-- Sakinah Active Session Guard Service (runs ONLY during an active Sakinah session) -->
+        <service
+            android:name=".platform.SakinahGuardService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-initiated active Sakinah focus restriction session monitor" />
+        </service>
 
         <!-- Sakinah Independent Geofence Receiver -->
         <receiver
