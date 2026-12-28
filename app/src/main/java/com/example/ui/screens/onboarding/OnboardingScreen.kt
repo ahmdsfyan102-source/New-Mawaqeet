@@ -117,7 +117,7 @@ fun OnboardingScreen(
                                 cityNameAr = nearest.arabicName.ifBlank { nearest.name },
                                 cityNameEn = nearest.asciiName,
                                 countryNameAr = nearest.countryName,
-                                countryNameEn = java.util.Locale("", nearest.countryIso).getDisplayCountry(java.util.Locale.ENGLISH),
+                                countryNameEn = java.util.Locale.Builder().setRegion(nearest.countryIso).build().getDisplayCountry(java.util.Locale.ENGLISH),
                                 adminRegion = nearest.admin1,
                                 geoNameId = nearest.geoNameId,
                                 latitude = location.latitude,
