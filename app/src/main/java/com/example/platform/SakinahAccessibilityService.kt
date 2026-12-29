@@ -333,7 +333,7 @@ class SakinahAccessibilityService : AccessibilityService() {
         // When split-screen / pop-up / PiP bypass happens, return to Home first AND raise full-screen overlay
         if (isMultiWindowBypass) {
             runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
-            SakinahOverlayEnforcer.show(this, decision)
+            SakinahOverlayEnforcer.show(this, decision, settings)
         } else if (decision.fullPhone) {
             // Avoid stacking a translucent system overlay over the full-screen Activity.
             SakinahOverlayEnforcer.dismiss()
