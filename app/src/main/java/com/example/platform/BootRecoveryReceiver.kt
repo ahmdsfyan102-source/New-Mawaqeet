@@ -66,6 +66,9 @@ class BootRecoveryReceiver : BroadcastReceiver() {
                     SakinahDirectBootStore.readMirror(appContext).pendingRebootReconcile
 
                 val repo = app.container.repository
+                // Wait for shared seed transactions before reading credential-protected settings.
+                repo.ensureInitialized()
+                app.container.extendedRepository.ensureDefaults()
                 val settings = repo.getSettingsOnce()
                 val configs = repo.getAllPrayerConfigsOnce()
 

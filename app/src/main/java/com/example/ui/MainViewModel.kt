@@ -888,6 +888,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun resetSettingsOnly() = viewModelScope.launch { extRepository.resetSettingsOnlyKeepingData() }
     fun fullResetPreservingBackups() = viewModelScope.launch {
         extRepository.fullResetPreservingGeoNamesAndExternalBackups()
+        repository.invalidateInitialization()
         repository.ensureInitialized()
         extRepository.ensureDefaults()
     }

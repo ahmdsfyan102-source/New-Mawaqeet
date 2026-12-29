@@ -470,10 +470,14 @@ object ReminderReconciler {
     suspend fun reconcileAllAfterRestore(context: Context) {
         val appContext = context.applicationContext
         val app = appContext as? MawaqeetApp ?: return
-        runCatching { app.container.repository.ensureInitialized() }
-            .onFailure { android.util.Log.e("ReminderReconciler", "Post-restore ensureInitialized failed", it) }
-        runCatching { app.container.extendedRepository.ensureDefaults() }
-            .onFailure { android.util.Log.e("ReminderReconciler", "Post-restore ensureDefaults failed", it) }
+        runCatching {
+            app.container.repository.invalidateInitialization()
+            app.container.repository.ensureInitialized()
+        }.onFailure { android.util.Log.e("ReminderReconciler", "Post-restore ensureInitialized failed", it) }
+        runCatching {
+            app.container.extendedRepository.invalidateDefaultsInitialization()
+            app.container.extendedRepository.ensureDefaults()
+        }.onFailure { android.util.Log.e("ReminderReconciler", "Post-restore ensureDefaults failed", it) }
         val settings = runCatching { app.container.repository.getSettingsOnce() }.getOrNull()
         val configs = runCatching { app.container.repository.getAllPrayerConfigsOnce() }.getOrDefault(emptyList())
         runCatching { reconcileAll(appContext) }

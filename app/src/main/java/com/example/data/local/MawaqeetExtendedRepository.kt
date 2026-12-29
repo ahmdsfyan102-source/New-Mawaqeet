@@ -25,6 +25,7 @@ class MawaqeetExtendedRepository(
     private val settingsDao = db.settingsDao()
     private val occasionAttDao = db.occasionAttachmentDao()
     private val ballighooDao = db.ballighooDao()
+    private val defaultsInitializationGate = SuspendOnceGate()
 
     // Streams
     val studySubjectsFlow: Flow<List<StudySubjectEntity>> = studyDao.observeSubjects()
@@ -65,34 +66,39 @@ class MawaqeetExtendedRepository(
     val occasionAttachmentsFlow: Flow<List<OccasionAttachmentEntity>> = occasionAttDao.observeAll()
     val ballighooItemsFlow: Flow<List<BallighooItemEntity>> = ballighooDao.observeAll()
 
-    suspend fun ensureDefaults() {
-        val defaultGroups = listOf(
-            NotificationGroupEntity("PRAYER", "الصلاة والأذان"),
-            NotificationGroupEntity("ADHKAR", "الأذكار وواذكروا الله"),
-            NotificationGroupEntity("APPOINTMENTS", "المواعيد العادية"),
-            NotificationGroupEntity("OCCASIONS", "المناسبات"),
-            NotificationGroupEntity("MEDICATION", "الأدوية والجرعات"),
-            NotificationGroupEntity("FINANCIAL", "الالتزامات المالية"),
-            NotificationGroupEntity("STUDY", "الدراسة والاختبارات"),
-            NotificationGroupEntity("TRAVEL", "السفر والرحلات"),
-            NotificationGroupEntity("TASKS", "المهام"),
-            NotificationGroupEntity("NOTES", "الملاحظات"),
-            NotificationGroupEntity("SAKINAH", "سكينة والتركيز")
-        )
-        sysDao.insertDefaultGroupsIgnore(defaultGroups)
-        // Seed only authentic universal short adhkar words already approved in the base app;
-        // zero fabricated verses, hadith, or scholarly attributions.
-        if (ballighooDao.count() == 0) {
-            val baseItems = listOf(
-                BallighooItemEntity(text = "سبحان الله وبحمده، سبحان الله العظيم", sourceLabel = "ذكر مأثور عام", sortOrder = 0),
-                BallighooItemEntity(text = "لا إله إلا الله وحده لا شريك له، له الملك وله الحمد وهو على كل شيء قدير", sourceLabel = "ذكر مأثور عام", sortOrder = 1),
-                BallighooItemEntity(text = "لا حول ولا قوة إلا بالله", sourceLabel = "ذكر مأثور عام", sortOrder = 2),
-                BallighooItemEntity(text = "أستغفر الله العظيم وأتوب إليه", sourceLabel = "استغفار عام", sortOrder = 3),
-                BallighooItemEntity(text = "سبحان الله، والحمد لله، ولا إله إلا الله، والله أكبر", sourceLabel = "الباقيات الصالحات", sortOrder = 4)
+    suspend fun ensureDefaults() = defaultsInitializationGate.run {
+        db.withTransaction {
+            val defaultGroups = listOf(
+                NotificationGroupEntity("PRAYER", "الصلاة والأذان"),
+                NotificationGroupEntity("ADHKAR", "الأذكار وواذكروا الله"),
+                NotificationGroupEntity("APPOINTMENTS", "المواعيد العادية"),
+                NotificationGroupEntity("OCCASIONS", "المناسبات"),
+                NotificationGroupEntity("MEDICATION", "الأدوية والجرعات"),
+                NotificationGroupEntity("FINANCIAL", "الالتزامات المالية"),
+                NotificationGroupEntity("STUDY", "الدراسة والاختبارات"),
+                NotificationGroupEntity("TRAVEL", "السفر والرحلات"),
+                NotificationGroupEntity("TASKS", "المهام"),
+                NotificationGroupEntity("NOTES", "الملاحظات"),
+                NotificationGroupEntity("SAKINAH", "سكينة والتركيز")
             )
-            ballighooDao.insertAllIgnore(baseItems)
+            sysDao.insertDefaultGroupsIgnore(defaultGroups)
+
+            // Seed only authentic universal short adhkar words already approved in the base app;
+            // zero fabricated verses, hadith, or scholarly attributions.
+            if (ballighooDao.count() == 0) {
+                val baseItems = listOf(
+                    BallighooItemEntity(text = "سبحان الله وبحمده، سبحان الله العظيم", sourceLabel = "ذكر مأثور عام", sortOrder = 0),
+                    BallighooItemEntity(text = "لا إله إلا الله وحده لا شريك له، له الملك وله الحمد وهو على كل شيء قدير", sourceLabel = "ذكر مأثور عام", sortOrder = 1),
+                    BallighooItemEntity(text = "لا حول ولا قوة إلا بالله", sourceLabel = "ذكر مأثور عام", sortOrder = 2),
+                    BallighooItemEntity(text = "أستغفر الله العظيم وأتوب إليه", sourceLabel = "استغفار عام", sortOrder = 3),
+                    BallighooItemEntity(text = "سبحان الله، والحمد لله، ولا إله إلا الله، والله أكبر", sourceLabel = "الباقيات الصالحات", sortOrder = 4)
+                )
+                ballighooDao.insertAllIgnore(baseItems)
+            }
         }
     }
+
+    suspend fun invalidateDefaultsInitialization() = defaultsInitializationGate.invalidate()
 
     suspend fun runDailyMaintenance(timeZoneId: String) {
         val today = MawaqeetRepository.todayIso(timeZoneId)
@@ -475,6 +481,7 @@ class MawaqeetExtendedRepository(
             tables.forEach { sdb.execSQL("DELETE FROM $it") }
             settingsDao.upsertSettings(AppSettingsEntity())
         }
+        defaultsInitializationGate.invalidate()
     }
 
     companion object {
