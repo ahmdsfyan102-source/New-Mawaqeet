@@ -296,8 +296,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val previousSettings = repository.getSettingsOnce()
                 repository.updateSettings(transform)
                 val updatedSettings = repository.getSettingsOnce()
-                StartupAppearanceCache.save(app, updatedSettings)
                 if (settingsWriteGeneration.get() == generation) {
+                    StartupAppearanceCache.save(app, updatedSettings)
                     _optimisticSettings.value = null
                 }
 
@@ -338,6 +338,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     previousSettings.quietHoursEnabled != updatedSettings.quietHoursEnabled ||
                     previousSettings.quietHoursStart != updatedSettings.quietHoursStart ||
                     previousSettings.quietHoursEnd != updatedSettings.quietHoursEnd ||
+                    previousSettings.quietHoursExemptCsv != updatedSettings.quietHoursExemptCsv ||
                     previousSettings.prayerSnoozeEnabled != updatedSettings.prayerSnoozeEnabled ||
                     previousSettings.defaultSnoozeMinutes != updatedSettings.defaultSnoozeMinutes ||
                     previousSettings.persistentPrayerNotifEnabled != updatedSettings.persistentPrayerNotifEnabled
