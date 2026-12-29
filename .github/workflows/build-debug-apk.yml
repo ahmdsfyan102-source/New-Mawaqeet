@@ -82,7 +82,7 @@ jobs:
               exit 0
             fi
 
-            if grep -Eqi 'status code 429|HTTP 429|Too Many Requests' "$log_file" && [ "$attempt" -lt "$max_attempts" ]; then
+            if grep -Eqi '(status|response) code:?[[:space:]]*429|HTTP[/[:space:]]+429|Too Many Requests|\b429[[:space:]]+Too Many Requests' "$log_file" && [ "$attempt" -lt "$max_attempts" ]; then
               delay=$((attempt * 120))
               echo "::warning::Maven Central rate-limited this build (HTTP 429). Retrying after ${delay}s; tests remain enabled."
               rm -f "$log_file"
