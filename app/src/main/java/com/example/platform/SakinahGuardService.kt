@@ -132,7 +132,8 @@ class SakinahGuardService : Service() {
             !SakinahBlockActivity.isInForeground
         ) {
             val decision = decisionFromSession(primary, settings.sakinahBlockPhrase, reason)
-            SakinahOverlayEnforcer.show(this, decision)
+            // The Activity is the single primary blocking surface in normal full-phone mode.
+            SakinahOverlayEnforcer.dismiss()
             runCatching { startActivity(SakinahBlockActivity.createIntent(this, decision)) }
         }
         return true
