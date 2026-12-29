@@ -130,6 +130,38 @@ class CriticalFixesRegressionTest {
     }
 
     @Test
+    fun `past reminders are rejected and future reminders are actually registered`() {
+        val scheduler = ReminderScheduler(context)
+        val code = 70_000_123
+        scheduler.cancelAlarmAndNotification(code)
+        val now = System.currentTimeMillis()
+        assertFalse(scheduler.scheduleSingleReminder(
+            requestCode = code, triggerMillis = now - 60_000L,
+            section = "TASK", title = "مهمة", subtitle = "اختبار"
+        ))
+        assertFalse(code in scheduler.getRegisteredRequestCodes())
+        assertTrue(scheduler.scheduleSingleReminder(
+            requestCode = code, triggerMillis = now + 300_000L,
+            section = "TASK", title = "مهمة", subtitle = "اختبار"
+        ))
+        assertTrue(code in scheduler.getRegisteredRequestCodes())
+        val alarm = context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+        val pending = android.app.PendingIntent.getBroadcast(
+            context,
+            code,
+            Intent(context, ReminderReceiver::class.java).apply {
+                action = ReminderScheduler.ACTION_TRIGGER_ALARM
+                data = android.net.Uri.parse("mawaqeet://alarm/$code")
+            },
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_NO_CREATE
+        )
+        assertNotNull(pending)
+        assertTrue(Shadows.shadowOf(alarm).scheduledAlarms.isNotEmpty())
+        scheduler.cancelAlarmAndNotification(code)
+        assertFalse(code in scheduler.getRegisteredRequestCodes())
+    }
+
+    @Test
     fun `pruneOrphanedAlarms preserves active snooze request codes`() {
         val scheduler = ReminderScheduler(context)
         val triggerAt = System.currentTimeMillis() + 3_600_000L
