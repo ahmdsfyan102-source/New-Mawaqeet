@@ -66,6 +66,19 @@ import com.example.ui.screens.tasks.TasksScreen
 import com.example.ui.theme.*
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
+
+/**
+ * Collect a screen's Room-backed flow only while its destination is active.
+ * The latest value is retained as the initial value when the destination is revisited.
+ */
+@Composable
+private fun <T> Flow<T>.collectAsStateWhen(
+    active: Boolean,
+    initialValue: T
+): State<T> = produceState(initialValue = initialValue, key1 = this, key2 = active) {
+    if (active) collect { value = it }
+}
 
 class MainActivity : FragmentActivity() {
     private val pendingRouteState = mutableStateOf<String?>(null)
@@ -310,14 +323,8 @@ private fun MawaqeetRootApp(
         active = route == "sakinah",
         initialValue = vm.sakinahSessions.value
     )
-    val sakinahGeofences by vm.sakinahGeofences.collectAsStateWhen(
-        active = route == "sakinah",
-        initialValue = vm.sakinahGeofences.value
-    )
-    val sakinahGeofenceLogs by vm.sakinahGeofenceLogs.collectAsStateWhen(
-        active = route == "sakinah",
-        initialValue = vm.sakinahGeofenceLogs.value
-    )
+    val sakinahBlockedWebsites by vm.sakinahBlockedWebsites.collectAsStateWithLifecycle()
+    val sakinahAuthorityState by vm.sakinahAuthorityState.collectAsStateWithLifecycle()
     val sakinahDailyLimits by vm.sakinahDailyLimits.collectAsStateWhen(
         active = route == "sakinah",
         initialValue = vm.sakinahDailyLimits.value
@@ -640,7 +647,7 @@ private fun MawaqeetRootApp(
                             settings = settings,
                             events = eventsForExpansion,
                             categories = categories,
-                            tasks = tasks.filter { it.trashDeletedAtMillis == null },
+                            tasks = tasks,
                             customSounds = customSounds,
                             onUpdateSettings = vm::updateSettings,
                             onUpsertEvent = vm::upsertEvent,
