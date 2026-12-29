@@ -76,9 +76,12 @@ class MawaqeetApp : Application() {
 
             // Defer heavy non-critical startup tasks so first frame renders immediately
             delay(1_200L)
-            container.extendedRepository.runDailyMaintenance(settings.timeZoneId)
-            LocationTrackingManager.reconcile(applicationContext, settings)
+            runCatching { container.extendedRepository.runDailyMaintenance(settings.timeZoneId) }
+                .onFailure { Log.e("Mawaqeet", "Daily maintenance failed; continuing reminder setup.", it) }
             runCatching { com.example.platform.ReminderReconciler.reconcileAll(applicationContext) }
+                .onFailure { Log.e("Mawaqeet", "Reminder reconciliation failed at startup.", it) }
+            runCatching { LocationTrackingManager.reconcile(applicationContext, settings) }
+                .onFailure { Log.e("Mawaqeet", "Location reconciliation failed.", it) }
             runCatching { com.example.platform.SakinahScheduler.ensurePeriodicSync(applicationContext) }
                 .onFailure { Log.w("Mawaqeet", "Sakinah periodic sync skipped: WorkManager unavailable.", it) }
             runCatching { com.example.platform.SakinahScheduler.runImmediateSync(applicationContext) }

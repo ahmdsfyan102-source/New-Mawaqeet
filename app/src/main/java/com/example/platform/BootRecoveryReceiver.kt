@@ -83,9 +83,12 @@ class BootRecoveryReceiver : BroadcastReceiver() {
                     SakinahAccessibilityService.instance?.enforceIfSessionActive(action)
                 }
 
-                LocationTrackingManager.reconcile(appContext, settings)
-                ReminderReconciler.reconcileAll(appContext)
-                PrayerCountdownNotifier.update(appContext, settings, configs)
+                runCatching { ReminderReconciler.reconcileAll(appContext) }
+                    .onFailure { android.util.Log.e("BootRecovery", "Reminder recovery failed after $action", it) }
+                runCatching { LocationTrackingManager.reconcile(appContext, settings) }
+                    .onFailure { android.util.Log.e("BootRecovery", "Location recovery failed after $action", it) }
+                runCatching { PrayerCountdownNotifier.update(appContext, settings, configs) }
+                    .onFailure { android.util.Log.e("BootRecovery", "Prayer countdown recovery failed after $action", it) }
                 if (settings.overlayEnabled && android.provider.Settings.canDrawOverlays(appContext)) {
                     runCatching {
                         val svcIntent = Intent(appContext, FloatingDhikrService::class.java)

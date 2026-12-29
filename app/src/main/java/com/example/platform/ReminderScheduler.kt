@@ -132,6 +132,7 @@ class ReminderScheduler(private val context: Context) {
         val usageCategory = AudioUsageCategory.forSection(section)
         val baseName = when (section) {
             "PRAYER" -> context.getString(R.string.notif_channel_prayer)
+            "ADHKAR" -> context.getString(R.string.notif_channel_adhkar)
             "MEDICATION" -> context.getString(R.string.notif_channel_medication)
             "OCCASION" -> context.getString(R.string.notif_channel_occasions)
             "FINANCIAL" -> context.getString(R.string.notif_channel_financial)
@@ -275,7 +276,7 @@ class ReminderScheduler(private val context: Context) {
                             "AFTER" -> "مضى ${n.offsetMinutes} دقيقة على الأذان"
                             else -> "حسب إعدادات الحساب المحلية"
                         }
-                        setAlarm(
+                        if (setAlarm(
                             requestCode = reqCode,
                             triggerMillis = triggerMillis,
                             section = "PRAYER",
@@ -291,13 +292,12 @@ class ReminderScheduler(private val context: Context) {
                             soundUri = n.soundUri,
                             volume = n.volume,
                             entityId = n.id
-                        )
-                        activeCodes += reqCode
+                        )) activeCodes += reqCode
                     }
                 }
             } else {
                 if (cfg.adhanEnabled && p.adjustedEpochMillis > now) {
-                    setAlarm(
+                    if (setAlarm(
                         requestCode = baseReqCode,
                         triggerMillis = p.adjustedEpochMillis,
                         section = "PRAYER",
@@ -312,13 +312,12 @@ class ReminderScheduler(private val context: Context) {
                         soundKey = cfg.adhanSoundKey,
                         soundUri = cfg.adhanSoundUri,
                         volume = cfg.adhanVolume
-                    )
-                    activeCodes += baseReqCode
+                    )) activeCodes += baseReqCode
                 }
                 if (cfg.preReminderEnabled) {
                     val preMillis = p.adjustedEpochMillis - cfg.preReminderMinutes * 60_000L
                     if (preMillis > now) {
-                        setAlarm(
+                        if (setAlarm(
                             requestCode = baseReqCode + 1,
                             triggerMillis = preMillis,
                             section = "PRAYER",
@@ -331,14 +330,13 @@ class ReminderScheduler(private val context: Context) {
                             soundKey = cfg.preReminderSoundKey,
                             soundUri = cfg.preReminderSoundUri,
                             volume = cfg.adhanVolume
-                        )
-                        activeCodes += (baseReqCode + 1)
+                        )) activeCodes += (baseReqCode + 1)
                     }
                 }
                 if (cfg.postReminderEnabled) {
                     val postMillis = p.adjustedEpochMillis + cfg.postReminderMinutes * 60_000L
                     if (postMillis > now) {
-                        setAlarm(
+                        if (setAlarm(
                             requestCode = baseReqCode + 2,
                             triggerMillis = postMillis,
                             section = "PRAYER",
@@ -351,8 +349,7 @@ class ReminderScheduler(private val context: Context) {
                             soundKey = cfg.postReminderSoundKey,
                             soundUri = cfg.postReminderSoundUri,
                             volume = cfg.adhanVolume
-                        )
-                        activeCodes += (baseReqCode + 2)
+                        )) activeCodes += (baseReqCode + 2)
                     }
                 }
             }
@@ -379,7 +376,7 @@ class ReminderScheduler(private val context: Context) {
         occurrenceDateIso: String? = null
     ): Boolean {
         if (triggerMillis <= System.currentTimeMillis()) return false
-        setAlarm(
+        return setAlarm(
             requestCode = requestCode,
             triggerMillis = triggerMillis,
             section = section,
@@ -397,7 +394,6 @@ class ReminderScheduler(private val context: Context) {
             entityId = entityId,
             occurrenceDateIso = occurrenceDateIso
         )
-        return true
     }
 
     fun cancelNotification(requestCode: Int) {
@@ -451,7 +447,7 @@ class ReminderScheduler(private val context: Context) {
         volume: Float,
         entityId: Long = 0L,
         occurrenceDateIso: String? = null
-    ) {
+    ): Boolean {
         val intent = Intent(context, ReminderReceiver::class.java).apply {
             action = ACTION_TRIGGER_ALARM
             data = android.net.Uri.parse("mawaqeet://alarm/$requestCode")
@@ -490,12 +486,20 @@ class ReminderScheduler(private val context: Context) {
             }
             registerRequestCode(requestCode)
             android.util.Log.i(TAG, "Scheduled alarm req=$requestCode section=$section exact=$canExact trigger=$triggerMillis entity=$entityId")
+            return true
         } catch (se: SecurityException) {
-            android.util.Log.w(TAG, "SecurityException scheduling exact alarm req=$requestCode; falling back to inexact", se)
-            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
-            registerRequestCode(requestCode)
+            android.util.Log.w(TAG, "SecurityException scheduling alarm req=$requestCode; falling back to inexact", se)
+            return try {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
+                registerRequestCode(requestCode)
+                true
+            } catch (e: Exception) {
+                android.util.Log.e(TAG, "Inexact fallback failed req=$requestCode section=$section", e)
+                false
+            }
         } catch (e: Exception) {
             android.util.Log.e(TAG, "Failed scheduling alarm req=$requestCode section=$section", e)
+            return false
         }
     }
 
