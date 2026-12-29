@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.os.Build
 import androidx.core.content.ContextCompat
+import androidx.core.app.NotificationManagerCompat
 import com.example.R
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.PrayerConfigEntity
@@ -37,6 +38,7 @@ object NotificationChannels {
     const val TASKS = "ch_tasks"
     const val SAKINAH = "ch_sakinah"
     const val NOTES = "ch_notes"
+    const val ALARMS = "ch_alarms"
 
     fun baseChannelForSection(section: String): String = when (section) {
         "PRAYER" -> PRAYER
@@ -48,6 +50,8 @@ object NotificationChannels {
         "TASK" -> TASKS
         "SAKINAH" -> SAKINAH
         "NOTE" -> NOTES
+        "ADHKAR" -> ADHKAR
+        "ALARM" -> ALARMS
         else -> APPOINTMENTS
     }
 
@@ -82,7 +86,7 @@ class ReminderScheduler(private val context: Context) {
         val exactOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             alarmManager.canScheduleExactAlarms()
         } else true
-        return AlarmPermissionStatus(notificationsGranted = notifOk, exactAlarmsGranted = exactOk)
+        return AlarmPermissionStatus(notificationsGranted = notifOk && NotificationManagerCompat.from(context).areNotificationsEnabled(), exactAlarmsGranted = exactOk)
     }
 
     fun ensureNotificationChannels() {
@@ -99,7 +103,8 @@ class ReminderScheduler(private val context: Context) {
             NotificationChannel(NotificationChannels.TRAVEL, context.getString(R.string.notif_channel_travel), NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel(NotificationChannels.TASKS, context.getString(R.string.notif_channel_tasks), NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel(NotificationChannels.SAKINAH, context.getString(R.string.notif_channel_sakinah), NotificationManager.IMPORTANCE_DEFAULT),
-            NotificationChannel(NotificationChannels.NOTES, "تذكيرات الملاحظات", NotificationManager.IMPORTANCE_HIGH)
+            NotificationChannel(NotificationChannels.NOTES, "تذكيرات الملاحظات", NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel(NotificationChannels.ALARMS, "المنبّه", NotificationManager.IMPORTANCE_HIGH)
         )
         channels.forEach { nm.createNotificationChannel(it) }
     }
@@ -133,12 +138,11 @@ class ReminderScheduler(private val context: Context) {
             "TASK" -> context.getString(R.string.notif_channel_tasks)
             "SAKINAH" -> context.getString(R.string.notif_channel_sakinah)
             "NOTE" -> "تذكيرات الملاحظات"
+            "ADHKAR" -> "تذكيرات الأذكار"
+            "ALARM" -> "المنبّه"
             else -> context.getString(R.string.notif_channel_appointments)
         }
-        val importance = when (section) {
-            "ADHKAR" -> NotificationManager.IMPORTANCE_LOW
-            else -> NotificationManager.IMPORTANCE_HIGH
-        }
+        val importance = NotificationManager.IMPORTANCE_HIGH
 
         val soundLabel = when {
             silentForActivity -> "تنبيه مرئي"
@@ -172,30 +176,32 @@ class ReminderScheduler(private val context: Context) {
             .toSet()
 
     private fun registerRequestCode(requestCode: Int) {
-        val current = registryPrefs.getStringSet(KEY_ACTIVE_CODES, emptySet()).orEmpty().toMutableSet()
-        if (current.add(requestCode.toString())) {
-            registryPrefs.edit().putStringSet(KEY_ACTIVE_CODES, current).apply()
+        synchronized(registryLock) {
+            val current = registryPrefs.getStringSet(KEY_ACTIVE_CODES, emptySet()).orEmpty().toMutableSet()
+            if (current.add(requestCode.toString())) registryPrefs.edit().putStringSet(KEY_ACTIVE_CODES, current).apply()
         }
     }
 
     private fun unregisterRequestCode(requestCode: Int) {
-        val current = registryPrefs.getStringSet(KEY_ACTIVE_CODES, emptySet()).orEmpty().toMutableSet()
-        if (current.remove(requestCode.toString())) {
-            registryPrefs.edit().putStringSet(KEY_ACTIVE_CODES, current).apply()
+        synchronized(registryLock) {
+            val current = registryPrefs.getStringSet(KEY_ACTIVE_CODES, emptySet()).orEmpty().toMutableSet()
+            if (current.remove(requestCode.toString())) registryPrefs.edit().putStringSet(KEY_ACTIVE_CODES, current).apply()
         }
     }
+
+    // Delivery removes only the pending registration, never the visible notification.
+    fun markDelivered(requestCode: Int) = unregisterRequestCode(requestCode)
 
     /**
      * Cancels any previously scheduled alarms and delivered notifications whose request codes
      * are not present in [activeRequestCodes] (e.g. deleted events or truncated series).
      */
-    fun pruneOrphanedAlarms(activeRequestCodes: Set<Int>) {
+    fun pruneOrphanedAlarms(activeRequestCodes: Set<Int>) = synchronized(registryLock) {
         val registered = getRegisteredRequestCodes()
         val orphaned = registered - activeRequestCodes
         orphaned.forEach { code ->
             cancelAlarmAndNotification(code)
         }
-        registryPrefs.edit().putStringSet(KEY_ACTIVE_CODES, activeRequestCodes.map { it.toString() }.toSet()).apply()
     }
 
     fun schedulePrayerReminders(
@@ -450,7 +456,12 @@ class ReminderScheduler(private val context: Context) {
         } else true
 
         if (canExact) {
-            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
+            try {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
+            } catch (_: SecurityException) {
+                // Permission may be revoked between the check and the call.
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
+            }
         } else {
             alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
         }
@@ -458,6 +469,7 @@ class ReminderScheduler(private val context: Context) {
     }
 
     companion object {
+        private val registryLock = Any()
         private const val PREFS_NAME = "mawaqeet_alarm_registry"
         private const val KEY_ACTIVE_CODES = "active_request_codes"
     }

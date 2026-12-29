@@ -76,6 +76,8 @@ class MawaqeetExtendedRepository(
             NotificationGroupEntity("STUDY", "الدراسة والاختبارات"),
             NotificationGroupEntity("TRAVEL", "السفر والرحلات"),
             NotificationGroupEntity("TASKS", "المهام"),
+            NotificationGroupEntity("NOTES", "الملاحظات"),
+            NotificationGroupEntity("ALARMS", "المنبّه"),
             NotificationGroupEntity("SAKINAH", "سكينة والتركيز")
         )
         sysDao.insertDefaultGroupsIgnore(defaultGroups)

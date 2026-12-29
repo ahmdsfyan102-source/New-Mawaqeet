@@ -1587,7 +1587,8 @@ private fun TimeBlockEditorDialog(
                         title = title.trim(),
                         startEpochMillis = sMs,
                         endEpochMillis = eMs,
-                        isTimeBlock = true
+                        isTimeBlock = true,
+                        reminderMinutesBefore = 0
                     )).copy(
                         title = title.trim(),
                         startEpochMillis = sMs,

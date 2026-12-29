@@ -326,6 +326,21 @@ class RegressionRepairRobolectricTest {
     }
 
     @Test
+    fun deliveredReminderIsNotPrunedAsOrphanOnColdStart() {
+        val ctx = context()
+        val scheduler = ReminderScheduler(ctx)
+        val code = ReminderReconciler.noteRequestCode(432L)
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val ch = scheduler.ensureSoundChannel("NOTE", BuiltInSounds.KEY_DEFAULT, null)
+        assertTrue(scheduler.scheduleSingleReminder(code, System.currentTimeMillis() + 60_000L, "NOTE", "Note", ""))
+        scheduler.markDelivered(code)
+        nm.notify(code, androidx.core.app.NotificationCompat.Builder(ctx, ch).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Note").build())
+        scheduler.pruneOrphanedAlarms(emptySet())
+        assertTrue(Shadows.shadowOf(nm).allNotifications.any { it.extras.getCharSequence(android.app.Notification.EXTRA_TITLE) == "Note" })
+        nm.cancel(code)
+    }
+
+    @Test
     fun reminderSchedulerCreatesDistinctDynamicSoundChannelsAndSilentForActivity() {
         val ctx = context()
         val scheduler = ReminderScheduler(ctx)

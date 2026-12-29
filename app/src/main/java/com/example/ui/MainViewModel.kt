@@ -666,6 +666,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteMedicationReminder(reminder: MedicationReminderEntity) = viewModelScope.launch {
         ReminderReconciler.cancelMedicationReminder(scheduler, reminder.id)
         repository.deleteMedicationReminder(reminder)
+        ReminderReconciler.reconcileAll(app.applicationContext)
     }
     fun recordDoseAction(log: MedicationDoseLogEntity, status: String) =
         viewModelScope.launch { repository.recordDoseAction(log, status) }
@@ -783,6 +784,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun restoreNotes(ids: List<Long>) = viewModelScope.launch {
         extRepository.restoreNotes(ids)
+        ReminderReconciler.reconcileAll(app.applicationContext)
         com.example.platform.MawaqeetNotesWidget.requestRefresh(getApplication())
     }
     fun upsertNoteFolder(f: NoteFolderEntity) = viewModelScope.launch { extRepository.upsertNoteFolder(f) }
@@ -817,10 +819,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             ReminderReconciler.cancelTask(scheduler, task.id)
             extRepository.deleteParentTask(task, policy, softTrash)
+            ReminderReconciler.reconcileAll(app.applicationContext)
             com.example.platform.MawaqeetTasksWidget.requestRefresh(getApplication())
         }
     fun restoreTask(task: TaskEntity) = viewModelScope.launch {
         extRepository.restoreTask(task)
+        ReminderReconciler.reconcileAll(app.applicationContext)
         com.example.platform.MawaqeetTasksWidget.requestRefresh(getApplication())
     }
     fun upsertTaskFolder(f: TaskFolderEntity) = viewModelScope.launch { extRepository.upsertTaskFolder(f) }

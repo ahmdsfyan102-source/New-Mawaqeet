@@ -1036,6 +1036,7 @@ private fun NotificationsSubPage(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item { SubPageHeader("الإشعارات والتنبيهات", onBack) }
+        item { com.example.ui.components.DailyReminderCard(com.example.platform.DailyReminderPreferences.alarm, "منبّه يومي") }
         item {
             MawaqeetCard {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {

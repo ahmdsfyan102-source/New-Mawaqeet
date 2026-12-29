@@ -74,6 +74,8 @@ fun AdhkarHubScreen(
         contentPadding = PaddingValues(top = 8.dp, bottom = mawaqeetBottomClearance(extra = 12.dp)),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.itemGap)
     ) {
+        item { DailyReminderCard(com.example.platform.DailyReminderPreferences.morning, "تذكير أذكار الصباح") }
+        item { DailyReminderCard(com.example.platform.DailyReminderPreferences.evening, "تذكير أذكار المساء") }
         items(AdhkarSections) { sec ->
             val sectionItems = remember(allDhikrs, sec.key) {
                 if (sec.key == DefaultAdhkarCatalog.KEY_MOSQUE) {

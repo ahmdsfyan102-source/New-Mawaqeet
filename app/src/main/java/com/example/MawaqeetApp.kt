@@ -78,13 +78,28 @@ class MawaqeetApp : Application() {
             delay(1_200L)
             container.extendedRepository.runDailyMaintenance(settings.timeZoneId)
             LocationTrackingManager.reconcile(applicationContext, settings)
-            runCatching { com.example.platform.ReminderReconciler.reconcileAll(applicationContext) }
             runCatching { com.example.platform.SakinahScheduler.ensurePeriodicSync(applicationContext) }
                 .onFailure { Log.w("Mawaqeet", "Sakinah periodic sync skipped: WorkManager unavailable.", it) }
             runCatching { com.example.platform.SakinahScheduler.runImmediateSync(applicationContext) }
                 .onFailure { Log.w("Mawaqeet", "Sakinah immediate sync skipped: WorkManager unavailable.", it) }
             runCatching { com.example.platform.AutoBackupWorker.reconcile(applicationContext, settings.autoBackupEnabled, settings.autoBackupFreq) }
                 .onFailure { Log.w("Mawaqeet", "AutoBackup reconcile skipped: WorkManager unavailable.", it) }
+        }
+
+        // Ordinary reminders have a separate startup job: no dependency on maintenance or location.
+        appScope.launch {
+            delay(1_200L)
+            runCatching {
+                container.repository.ensureInitialized()
+                container.extendedRepository.ensureDefaults()
+                com.example.platform.ReminderReconciler.reconcileAll(applicationContext)
+            }.onFailure { Log.e("Mawaqeet", "Reminder reconciliation failed", it) }
+        }
+
+        // Completion notifications only; this observer never starts or enforces a restriction.
+        appScope.launch {
+            runCatching { com.example.platform.SakinahCompletionNotifier.observe(this@MawaqeetApp) }
+                .onFailure { Log.e("Mawaqeet", "Completion notification observer stopped", it) }
         }
 
         // Heavy reference catalogues start slightly after first-frame UI work settles

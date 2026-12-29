@@ -84,7 +84,6 @@ class BootRecoveryReceiver : BroadcastReceiver() {
                 }
 
                 LocationTrackingManager.reconcile(appContext, settings)
-                ReminderReconciler.reconcileAll(appContext)
                 PrayerCountdownNotifier.update(appContext, settings, configs)
                 SakinahScheduler.ensurePeriodicSync(appContext)
                 SakinahScheduler.runImmediateSync(appContext)

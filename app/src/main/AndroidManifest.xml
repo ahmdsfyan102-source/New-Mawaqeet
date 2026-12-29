@@ -70,6 +70,18 @@
             android:name=".platform.ReminderReceiver"
             android:exported="false" />
 
+        <!-- Ordinary reminder restoration independent of other background services. -->
+        <receiver android:name=".platform.ReminderRecoveryReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Throttled background location updates used only when the user enables smart city updates. -->
         <receiver
             android:name=".platform.LocationChangeReceiver"

@@ -7,6 +7,8 @@ import com.example.domain.recurrence.RecurrenceEngine
 import com.example.domain.recurrence.RecurrenceRule
 import com.example.domain.recurrence.RecurrenceType
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -20,6 +22,7 @@ import java.time.ZonedDateTime
  * and honoring each alert's independent soundKey/soundUri.
  */
 object ReminderReconciler {
+    private val reconcileMutex = Mutex()
     private const val EVENT_REQ_BASE = 10_000_000
     private const val OCCASION_REQ_BASE = 20_000_000
     private const val MED_REQ_BASE = 30_000_000
@@ -43,6 +46,8 @@ object ReminderReconciler {
     fun studyRequestCode(studyItemId: Long): Int = STUDY_REQ_BASE + (studyItemId.toInt().and(0xFFFFF))
     fun financialRequestCode(obligationId: Long, slot: Int): Int =
         FINANCIAL_REQ_BASE + ((obligationId.toInt().and(0x7FFFF)) * 10) + slot.coerceIn(0, MAX_FINANCIAL_SLOTS - 1)
+    fun isCustomMedicationCode(code: Int): Boolean = code in MED_REM_REQ_BASE until TRIP_PREP_REQ_BASE
+    fun isTravelEventCode(code: Int): Boolean = code in EVENT_REQ_BASE until OCCASION_REQ_BASE
     fun taskRequestCode(taskId: Long): Int = TASK_REQ_BASE + (taskId.toInt().and(0xFFFFF))
     fun noteRequestCode(noteId: Long): Int = NOTE_REQ_BASE + (noteId.toInt().and(0xFFFFF))
     fun medicationReminderRequestCode(reminderId: Long): Int = MED_REM_REQ_BASE + (reminderId.toInt().and(0xFFFFF))
@@ -56,8 +61,8 @@ object ReminderReconciler {
         allEvents: List<CalendarEventEntity> = emptyList()
     ): Int? {
         val reqCode = eventRequestCode(event.id)
-        scheduler.cancelAlarmAndNotification(reqCode)
-        scheduler.cancelAlarmAndNotification(40000 + event.id.toInt())
+        scheduler.cancelAlarm(reqCode)
+        scheduler.cancelAlarm(40000 + event.id.toInt())
         if (!event.reminderEnabled || event.isDeletedOccurrence) return null
 
         val next = computeNextEventOccurrence(event, allEvents, nowMillis, timeZoneId) ?: return null
@@ -91,7 +96,7 @@ object ReminderReconciler {
     }
 
     fun scheduleOccasion(scheduler: ReminderScheduler, occasion: OccasionEntity, timeZoneId: String, nowMillis: Long = System.currentTimeMillis()): Set<Int> {
-        cancelOccasion(scheduler, occasion.id)
+        for (slot in 0 until MAX_OCCASION_SLOTS) scheduler.cancelAlarm(occasionRequestCode(occasion.id, slot))
         val activeCodes = mutableSetOf<Int>()
         val triggers = computeNextOccasionTriggers(occasion, nowMillis, timeZoneId)
         triggers.take(MAX_OCCASION_SLOTS).forEachIndexed { slot, (offsetMinutes, triggerMs) ->
@@ -128,7 +133,7 @@ object ReminderReconciler {
     }
 
     fun scheduleFinancial(scheduler: ReminderScheduler, ob: FinancialObligationEntity, timeZoneId: String, nowMillis: Long = System.currentTimeMillis()): Set<Int> {
-        cancelFinancial(scheduler, ob.id)
+        for (slot in 0 until MAX_FINANCIAL_SLOTS) scheduler.cancelAlarm(financialRequestCode(ob.id, slot))
         if (ob.isSettled || !ob.isEnabled) return emptySet()
         val activeCodes = mutableSetOf<Int>()
         val triggers = computeNextFinancialTriggers(ob, nowMillis, timeZoneId)
@@ -167,8 +172,8 @@ object ReminderReconciler {
 
     fun scheduleTask(scheduler: ReminderScheduler, task: TaskEntity, timeZoneId: String, nowMillis: Long = System.currentTimeMillis()): Int? {
         val reqCode = taskRequestCode(task.id)
-        scheduler.cancelAlarmAndNotification(reqCode)
-        if (!task.reminderEnabled || task.isCompleted || task.trashDeletedAtMillis != null) return null
+        scheduler.cancelAlarm(reqCode)
+        if (!task.reminderEnabled || task.isCompleted || task.status == "CANCELLED" || task.trashDeletedAtMillis != null) return null
         val trigger = computeNextTaskTrigger(task, nowMillis, timeZoneId) ?: return null
         val ok = scheduler.scheduleSingleReminder(
             requestCode = reqCode,
@@ -190,7 +195,7 @@ object ReminderReconciler {
     }
 
     fun scheduleMedication(scheduler: ReminderScheduler, med: MedicationEntity, timeZoneId: String, nowMillis: Long = System.currentTimeMillis()): Set<Int> {
-        cancelMedication(scheduler, med.id)
+        for (slot in 0 until MAX_MED_SLOTS) scheduler.cancelAlarm(medicationRequestCode(med.id, slot))
         val activeCodes = mutableSetOf<Int>()
         val triggers = computeNextMedicationTriggers(med, nowMillis, timeZoneId)
         triggers.take(MAX_MED_SLOTS).forEachIndexed { slot, triggerMs ->
@@ -229,7 +234,7 @@ object ReminderReconciler {
         nowMillis: Long = System.currentTimeMillis()
     ): Int? {
         val reqCode = medicationReminderRequestCode(reminder.id)
-        scheduler.cancelAlarmAndNotification(reqCode)
+        scheduler.cancelAlarm(reqCode)
         if (!reminder.isEnabled) return null
         if (med.pausedUntilEpochMillis != null && med.pausedUntilEpochMillis > nowMillis) return null
         val trigger = computeNextMedicationReminderTrigger(reminder, nowMillis, timeZoneId) ?: return null
@@ -259,7 +264,7 @@ object ReminderReconciler {
         nowMillis: Long = System.currentTimeMillis()
     ): Int? {
         val reqCode = noteRequestCode(note.id)
-        scheduler.cancelAlarmAndNotification(reqCode)
+        scheduler.cancelAlarm(reqCode)
         if (!note.reminderEnabled || note.isArchived || note.trashDeletedAtMillis != null) return null
         val trigger = note.reminderEpochMillis ?: return null
         if (trigger <= nowMillis) return null
@@ -285,7 +290,7 @@ object ReminderReconciler {
 
     fun scheduleTripReminder(scheduler: ReminderScheduler, reminder: TripReminderEntity, trip: TripEntity, nowMillis: Long = System.currentTimeMillis()): Int? {
         val reqCode = tripReminderRequestCode(reminder.id)
-        scheduler.cancelAlarmAndNotification(reqCode)
+        scheduler.cancelAlarm(reqCode)
         if (!reminder.isEnabled || trip.trashDeletedAtMillis != null || trip.isArchived) return null
         val trigger = reminder.triggerEpochMillis ?: (trip.startEpochMillis - reminder.minutesBefore.toLong() * 60_000L)
         if (trigger <= nowMillis) return null
@@ -315,7 +320,7 @@ object ReminderReconciler {
         nowMillis: Long = System.currentTimeMillis()
     ): Int? {
         val reqCode = tripPrepTaskRequestCode(prepTask.id)
-        scheduler.cancelAlarmAndNotification(reqCode)
+        scheduler.cancelAlarm(reqCode)
         if (!prepTask.reminderEnabled || prepTask.isCompleted || trip.trashDeletedAtMillis != null || trip.isArchived) return null
         val trigger = prepTask.dueEpochMillis ?: return null
         if (trigger <= nowMillis) return null
@@ -340,7 +345,7 @@ object ReminderReconciler {
 
     fun scheduleStudyItem(scheduler: ReminderScheduler, item: StudyItemEntity, timeZoneId: String = ZoneId.systemDefault().id, nowMillis: Long = System.currentTimeMillis()): Int? {
         val reqCode = studyRequestCode(item.id)
-        scheduler.cancelAlarmAndNotification(reqCode)
+        scheduler.cancelAlarm(reqCode)
         if (item.status == "COMPLETED" || item.status == "CANCELLED") return null
         val trigger = computeNextStudyTrigger(item, nowMillis, timeZoneId) ?: return null
         val prefix = when (item.itemType) {
@@ -370,8 +375,8 @@ object ReminderReconciler {
     }
 
     /** Rebuilds ALL domain reminders cleanly and prunes orphaned alarms/notifications for deleted items. */
-    suspend fun reconcileAll(context: Context) {
-        val app = context.applicationContext as? MawaqeetApp ?: return
+    suspend fun reconcileAll(context: Context) = reconcileMutex.withLock {
+        val app = context.applicationContext as? MawaqeetApp ?: return@withLock
         val repo = app.container.repository
         val db = app.container.database
         val scheduler = app.container.reminderScheduler
@@ -457,6 +462,8 @@ object ReminderReconciler {
         db.studyDao().getItemsOnce().forEach {
             scheduleStudyItem(scheduler, it, tz, now)?.let { code -> activeRequestCodes += code }
         }
+
+        activeRequestCodes += DailyReminderPreferences.reconcile(context, scheduler)
 
         // Cancel any previously scheduled alarms & notifications whose records no longer exist or are disabled
         scheduler.pruneOrphanedAlarms(activeRequestCodes)
