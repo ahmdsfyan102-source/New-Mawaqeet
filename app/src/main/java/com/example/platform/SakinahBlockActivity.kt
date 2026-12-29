@@ -54,6 +54,7 @@ class SakinahBlockActivity : ComponentActivity() {
     private var fallbackEndEpochState = mutableStateOf<Long?>(null)
     private var fallbackSessionIdState = mutableLongStateOf(0L)
     private var isMultiWindowState = mutableStateOf(false)
+    @Volatile private var overlaySettings = com.example.data.local.AppSettingsEntity()
 
     override fun onStart() {
         super.onStart()
@@ -76,7 +77,7 @@ class SakinahBlockActivity : ComponentActivity() {
             val snap = SakinahSessionAuthority.state.value
             if (snap.hasActiveSession) {
                 val decision = buildCurrentDecision(snap)
-                SakinahOverlayEnforcer.show(this, decision)
+                SakinahOverlayEnforcer.show(this, decision, overlaySettings)
                 SakinahAccessibilityService.instance?.enforceIfSessionActive("MULTI_WINDOW_DETECTED")
             }
         }
@@ -88,7 +89,7 @@ class SakinahBlockActivity : ComponentActivity() {
         if (isInPictureInPictureMode) {
             val snap = SakinahSessionAuthority.state.value
             if (snap.hasActiveSession) {
-                SakinahOverlayEnforcer.show(this, buildCurrentDecision(snap))
+                SakinahOverlayEnforcer.show(this, buildCurrentDecision(snap), overlaySettings)
             }
         }
     }
@@ -104,6 +105,12 @@ class SakinahBlockActivity : ComponentActivity() {
             this,
             com.example.data.local.AppSettingsEntity()
         )
+        overlaySettings = cachedAppearance
+        lifecycleScope.launch {
+            runCatching {
+                app?.container?.database?.settingsDao()?.getSettingsOnce()
+            }.getOrNull()?.let { overlaySettings = it }
+        }
 
         setContent {
             val authority by SakinahSessionAuthority.state.collectAsStateWithLifecycle()
