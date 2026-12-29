@@ -133,7 +133,7 @@
         <!-- Interactive Home Screen Widgets: Tasks, Privacy-Safe Notes, Tasbih -->
         <receiver
             android:name=".platform.MawaqeetTasksWidget"
-            android:exported="true"
+            android:exported="false"
             android:label="مواقيت — المهام">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -147,7 +147,7 @@
 
         <receiver
             android:name=".platform.MawaqeetNotesWidget"
-            android:exported="true"
+            android:exported="false"
             android:label="مواقيت — الملاحظات المثبتة">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -170,7 +170,7 @@
 
         <receiver
             android:name=".platform.MawaqeetTasbihWidget"
-            android:exported="true"
+            android:exported="false"
             android:label="مواقيت — السبحة">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

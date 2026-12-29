@@ -7,6 +7,7 @@ on:
       - "fix/geonames-*"
       - "fix/location-*"
       - "fix/unified-location-*"
+  workflow_dispatch:
 
 permissions:
   contents: read

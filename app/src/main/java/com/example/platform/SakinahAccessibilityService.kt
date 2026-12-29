@@ -64,6 +64,12 @@ class SakinahAccessibilityService : AccessibilityService() {
         }
 
         val interactiveSnapshot = snapshotInteractiveWindows()
+        if (eventPkg == "com.android.systemui" ||
+            SakinahUsageMonitor.isCriticalSafetyPackage(this, eventPkg) && eventPkg != packageName && eventPkg.isNotBlank() ||
+            hasProtectedFocusedWindow(interactiveSnapshot)) {
+            SakinahOverlayEnforcer.dismiss()
+            return
+        }
 
         serviceScope.launch {
             runCatching {
@@ -173,8 +179,7 @@ class SakinahAccessibilityService : AccessibilityService() {
                                     nowMs = now
                                 )
                             ) {
-                                // Step back inside browser before overlaying so the blocked tab doesn't stay active
-                                runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
+                                // Never navigate globally on behalf of the user.
                                 enforceBlock(key, webDecision, now, isMultiWindowBypass = true)
                             }
                             return@launch
@@ -184,6 +189,9 @@ class SakinahAccessibilityService : AccessibilityService() {
             }
         }
     }
+
+    private fun hasProtectedFocusedWindow(snapshot: List<InteractiveWindowDescriptor>): Boolean =
+        snapshot.any { (it.isFocused || it.isActive) && it.isCriticalSafety && it.packageName != packageName }
 
     private fun buildBrowserCandidates(
         eventPkg: String,
@@ -274,10 +282,14 @@ class SakinahAccessibilityService : AccessibilityService() {
                 if (!settings.sakinahEnabled) return@launch
 
                 val auth = SakinahSessionAuthority.reconcile(this@SakinahAccessibilityService, reason)
-                val primary = auth.primarySession ?: return@launch
+                if (auth.primarySession == null) return@launch
 
                 // Always inspect visible windows — never trust SakinahBlockActivity.isInForeground alone!
                 val snapshot = snapshotInteractiveWindows()
+                if (hasProtectedFocusedWindow(snapshot)) {
+                    SakinahOverlayEnforcer.dismiss()
+                    return@launch
+                }
                 if (snapshot.isNotEmpty()) {
                     val winDecision = SakinahUsageMonitor.evaluateInteractiveWindows(
                         windows = snapshot,
@@ -301,21 +313,8 @@ class SakinahAccessibilityService : AccessibilityService() {
                     }
                 }
 
-                if (primary.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE && !SakinahBlockActivity.isInForeground) {
-                    val decision = SakinahBlockDecision(
-                        shouldBlock = true,
-                        title = primary.title.ifBlank { "قفل سكينة الكامل" },
-                        message = primary.customMessage.ifBlank {
-                            settings.sakinahBlockPhrase.ifBlank { "توقف قليلاً وركّز على ما ينفعك" }
-                        },
-                        strict = primary.mode == "STRICT",
-                        fullPhone = true,
-                        reasonType = reason,
-                        endEpochMillis = primary.endEpochMillis,
-                        sessionId = primary.id
-                    )
-                    enforceBlock("session_restore", decision, now, isMultiWindowBypass = false)
-                }
+                // Without a confirmed restricted application/window, do not cover the device.
+                SakinahOverlayEnforcer.dismiss()
             }
         }
     }
@@ -326,15 +325,16 @@ class SakinahAccessibilityService : AccessibilityService() {
         now: Long,
         isMultiWindowBypass: Boolean
     ) {
+        if (hasProtectedFocusedWindow(snapshotInteractiveWindows())) {
+            SakinahOverlayEnforcer.dismiss()
+            return
+        }
         lastBlockedKey = key
         lastBlockedAtMs = now
         SakinahSessionAuthority.recordLastBlockEvent(decision.blockedPackage, decision.blockedDomain)
 
-        // When split-screen / pop-up / PiP bypass happens, return to Home first AND raise full-screen overlay
-        if (isMultiWindowBypass) {
-            runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
-            SakinahOverlayEnforcer.show(this, decision)
-        } else if (decision.fullPhone) {
+        // Avoid global Home/Back navigation: it can interrupt emergency and system settings flows.
+        if (isMultiWindowBypass || decision.fullPhone) {
             SakinahOverlayEnforcer.show(this, decision)
         }
 

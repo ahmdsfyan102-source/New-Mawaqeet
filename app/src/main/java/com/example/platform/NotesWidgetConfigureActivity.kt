@@ -50,7 +50,10 @@ class NotesWidgetConfigureActivity : ComponentActivity() {
             AppWidgetManager.INVALID_APPWIDGET_ID
         ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
 
-        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID ||
+            appWidgetId !in AppWidgetManager.getInstance(this).getAppWidgetIds(
+                android.content.ComponentName(this, MawaqeetNotesWidget::class.java)
+            )) {
             finish()
             return
         }

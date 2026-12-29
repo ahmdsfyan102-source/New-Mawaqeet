@@ -411,7 +411,7 @@ fun ObligatoryPrayersScreen(
 
                         // Per-prayer shake-only dismissal inheritance (INHERIT / ON / OFF)
                         Text(
-                            "الإيقاف بالهز فقط لهذه الصلاة",
+                            "الإيقاف بالهز مع خيار احتياطي لهذه الصلاة",
                             style = MaterialTheme.typography.labelLarge
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -862,7 +862,7 @@ private fun PrayerNotificationEditorDialog(
                 )
                 Text("مستوى الصوت: ${(volume * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
                 Slider(value = volume, onValueChange = { volume = it })
-                Text("الإيقاف بالهز فقط", style = MaterialTheme.typography.labelLarge)
+                Text("الإيقاف بالهز مع خيار احتياطي", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     listOf(
                         ShakePolicy.MODE_INHERIT to "الإعداد العام",

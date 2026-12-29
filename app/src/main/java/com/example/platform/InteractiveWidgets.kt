@@ -17,10 +17,13 @@ import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
+import androidx.room.withTransaction
 import com.example.MainActivity
 import com.example.R
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.MawaqeetDatabase
+import com.example.data.local.MawaqeetRepository
+import com.example.data.local.TaskHistoryEntity
 import com.example.data.local.NoteEntity
 import com.example.data.local.TasbeehEntity
 import com.example.data.local.TaskEntity
@@ -190,15 +193,25 @@ class MawaqeetTasksWidget : AppWidgetProvider() {
 
         suspend fun completeTaskAndRefresh(context: Context, taskId: Long): Boolean {
             val db = MawaqeetDatabase.getInstance(context.applicationContext)
-            val task = db.calendarDao().observeTasks().first().firstOrNull { it.id == taskId } ?: return false
-            if (task.isCompleted || task.trashDeletedAtMillis != null) return false
-            db.calendarDao().updateTask(
-                task.copy(
-                    isCompleted = true,
-                    status = "COMPLETED",
-                    completedAtMillis = System.currentTimeMillis()
+            val completed = db.withTransaction {
+                val task = db.calendarDao().observeTasks().first().firstOrNull { it.id == taskId }
+                    ?: return@withTransaction false
+                if (task.isCompleted || task.trashDeletedAtMillis != null || task.status == "CANCELLED") {
+                    return@withTransaction false
+                }
+                db.calendarDao().updateTask(
+                    task.copy(
+                        isCompleted = true,
+                        status = "COMPLETED",
+                        completedAtMillis = System.currentTimeMillis()
+                    )
                 )
-            )
+                db.tasksExtendedDao().insertHistory(
+                    TaskHistoryEntity(taskId = task.id, titleSnapshot = task.title, action = "COMPLETED")
+                )
+                true
+            }
+            if (!completed) return false
             runCatching { ReminderReconciler.cancelTask(ReminderScheduler(context), taskId) }
             val mgr = AppWidgetManager.getInstance(context)
             val ids = mgr.getAppWidgetIds(ComponentName(context, MawaqeetTasksWidget::class.java))
@@ -245,6 +258,7 @@ class MawaqeetTasksWidget : AppWidgetProvider() {
                         rv.setTextColor(checkIds[i], palette.accentText)
                         val completeIntent = Intent(context, MawaqeetTasksWidget::class.java).apply {
                             action = ACTION_COMPLETE_TASK
+                            data = android.net.Uri.parse("mawaqeet://widget/task/${item.id}")
                             putExtra(EXTRA_TASK_ID, item.id)
                         }
                         val completePi = PendingIntent.getBroadcast(
@@ -481,19 +495,11 @@ class MawaqeetTasbihWidget : AppWidgetProvider() {
 
             val db = MawaqeetDatabase.getInstance(context.applicationContext)
             val all = db.tasbeehDao().observeAll().first()
-            val targetItem = all.firstOrNull { it.id == requestedItemId } ?: all.firstOrNull()
-                ?: return false
-
-            val nextCountRaw = targetItem.currentCount + 1
-            val updated = if (targetItem.targetCount > 0 && nextCountRaw >= targetItem.targetCount) {
-                targetItem.copy(
-                    currentCount = 0,
-                    completedRounds = targetItem.completedRounds + 1
-                )
-            } else {
-                targetItem.copy(currentCount = nextCountRaw)
-            }
-            db.tasbeehDao().update(updated)
+            val targetItem = if (requestedItemId > 0L) {
+                all.firstOrNull { it.id == requestedItemId }
+            } else all.firstOrNull()
+            if (targetItem == null) return false
+            MawaqeetRepository(db).incrementTasbeeh(targetItem.id, 1)
 
             val mgr = AppWidgetManager.getInstance(context)
             val ids = mgr.getAppWidgetIds(ComponentName(context, MawaqeetTasbihWidget::class.java))

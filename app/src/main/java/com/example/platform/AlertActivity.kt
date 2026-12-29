@@ -157,8 +157,8 @@ class AlertActivity : ComponentActivity() {
                 activeFont = AppFontOption.fromKey(s.fontKey)
             ) {
                 if (effectiveShakeOnly) {
-                    // Prevent normal back-button dismissal while shake-only mode is active
-                    BackHandler(enabled = true) { /* intentionally require shake count */ }
+                    // Always allow a user to stop an alert safely, even if the sensor fails.
+                    BackHandler(enabled = true) { stopAndFinish() }
                 }
                 if (alertMode == "FULLSCREEN") {
                     FullScreenAlarmContent(
@@ -197,7 +197,7 @@ class AlertActivity : ComponentActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (effectiveShakeOnly && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
-            return true
+            return super.onKeyDown(keyCode, event)
         }
         if (snoozeAllowed && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
             performSnooze(5)
@@ -377,7 +377,7 @@ private fun FullScreenAlarmContent(
                         ) {
                             if (shakeOnlyActive) {
                                 Text(
-                                    text = "الإيقاف بالهز فقط",
+                                    text = "الإيقاف بالهز مع خيار احتياطي",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = heroFg,
                                     fontWeight = FontWeight.Bold
@@ -397,7 +397,7 @@ private fun FullScreenAlarmContent(
                             )
                             if (shakeOnlyActive) {
                                 Text(
-                                    text = "أتمّ عدد الهزات المطلوب لإيقاف التنبيه. لا يعطّل هذا الوضع إجراءات الطوارئ أو قيود نظام أندرويد.",
+                                    text = "يمكنك استخدام الهز أو زر الإيقاف اليدوي عند الحاجة.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = heroFg.copy(alpha = 0.78f),
                                     textAlign = TextAlign.Center
@@ -407,7 +407,7 @@ private fun FullScreenAlarmContent(
                     }
                 }
 
-                if (!shakeOnlyActive) {
+                run {
                     Button(
                         onClick = onDismiss,
                         colors = ButtonDefaults.buttonColors(
@@ -419,7 +419,7 @@ private fun FullScreenAlarmContent(
                     ) {
                         Icon(Icons.Rounded.StopCircle, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(if (section == "PRAYER") "تمت الصلاة / إيقاف" else "إيقاف المنبّه", fontWeight = FontWeight.Bold)
+                        Text(if (shakeOnlyActive) "إيقاف يدوي احتياطي" else if (section == "PRAYER") "تمت الصلاة / إيقاف" else "إيقاف المنبّه", fontWeight = FontWeight.Bold)
                     }
 
                     if (snoozeAllowed) {
@@ -527,7 +527,7 @@ private fun PopupAlarmContent(
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("alarm_popup_shake_progress")) {
                         if (shakeOnlyActive) {
                             Text(
-                                text = "الإيقاف بالهز فقط",
+                                text = "الإيقاف بالهز مع خيار احتياطي",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = tokens.goldText,
                                 fontWeight = FontWeight.Bold
@@ -545,7 +545,7 @@ private fun PopupAlarmContent(
                         )
                         if (shakeOnlyActive) {
                             Text(
-                                text = "أتمّ عدد الهزات المطلوب للإيقاف (لا يعطّل إجراءات الطوارئ أو قيود النظام).",
+                                text = "يمكنك استخدام الهز أو زر الإيقاف اليدوي عند الحاجة.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = tokens.secondaryText
                             )
@@ -553,7 +553,7 @@ private fun PopupAlarmContent(
                     }
                 }
 
-                if (!shakeOnlyActive) {
+                run {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         if (snoozeAllowed) {
                             OutlinedButton(
@@ -566,7 +566,7 @@ private fun PopupAlarmContent(
                             onClick = onDismiss,
                             shape = RoundedCornerShape(tokens.corners.medium),
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("alarm_popup_dismiss_btn")
-                        ) { Text(if (section == "PRAYER") "تمت الصلاة" else "إغلاق") }
+                        ) { Text(if (shakeOnlyActive) "إيقاف يدوي احتياطي" else if (section == "PRAYER") "تمت الصلاة" else "إغلاق") }
                     }
                 }
             }

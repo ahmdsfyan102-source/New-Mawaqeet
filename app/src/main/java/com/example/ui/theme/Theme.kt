@@ -161,7 +161,11 @@ data class MawaqeetTokens(
     }
 
     val goldContainer: Color get() = if (isDark) NightGoldContainer else MutedGoldContainer
-    val onGoldContainer: Color get() = if (isDark) NightTextPrimary else EspressoBrown
+    val onGoldContainer: Color get() = ContrastUtils.onColor(
+        goldContainer,
+        darkText = EspressoBrown,
+        lightText = NightTextPrimary
+    )
 
     val primaryText: Color get() = when {
         isDark && highContrast -> HighContrastDarkText
@@ -184,7 +188,11 @@ data class MawaqeetTokens(
     val infoColor: Color get() = if (isDark) StatusInfoNight else StatusInfoDay
 
     val selectedContainer: Color get() = if (isDark) Color(0xFF47351D) else Color(0xFFECDEC0)
-    val onSelectedContainer: Color get() = if (isDark) NightGoldText else EspressoBrown
+    val onSelectedContainer: Color get() = ContrastUtils.onColor(
+        selectedContainer,
+        darkText = EspressoBrown,
+        lightText = NightTextPrimary
+    )
 
     val cardSurfaceColor: Color
         get() = when {

@@ -127,13 +127,9 @@ class SakinahGuardService : Service() {
         // Delegate interactive-window inspection when Accessibility is connected
         if (SakinahAccessibilityService.instance != null && (restoreFullPhone || primary.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE)) {
             SakinahAccessibilityService.instance?.enforceIfSessionActive(reason)
-        } else if (restoreFullPhone &&
-            primary.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE &&
-            !SakinahBlockActivity.isInForeground
-        ) {
-            val decision = decisionFromSession(primary, settings.sakinahBlockPhrase, reason)
-            SakinahOverlayEnforcer.show(this, decision)
-            runCatching { startActivity(SakinahBlockActivity.createIntent(this, decision)) }
+        } else if (SakinahAccessibilityService.instance == null) {
+            // No confirmed window is available; keep the status notification and avoid covering system UI.
+            SakinahOverlayEnforcer.dismiss()
         }
         return true
     }

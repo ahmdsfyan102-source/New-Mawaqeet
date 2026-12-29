@@ -1126,7 +1126,7 @@ private fun NotificationsSubPage(
                         )
                         FilledTonalIconButton(
                             onClick = {
-                                val next = normalizedShakeCount + 1
+                                val next = if (normalizedShakeCount == Int.MAX_VALUE) normalizedShakeCount else normalizedShakeCount + 1
                                 shakeError = null
                                 shakeDraft = next.toString()
                                 onUpdateSettings { s -> s.copy(alarmShakeCountRequired = next) }
@@ -1139,9 +1139,9 @@ private fun NotificationsSubPage(
 
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("الإيقاف بالهز فقط", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text("الإيقاف بالهز مع خيار احتياطي", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             Text(
-                                if (hasAccelerometer) "عند التفعيل يُخفى الإيقاف والغفوة العاديان حتى إتمام عدد الهزات المطلوب. يمكن تخصيصه لكل صلاة أو تنبيه. لا يعطّل إجراءات الطوارئ أو قيود النظام."
+                                if (hasAccelerometer) "عند التفعيل يكون الهز خيار الإيقاف الأساسي، مع إبقاء الإيقاف اليدوي متاحاً للضرورة. يمكن تخصيصه لكل صلاة أو تنبيه."
                                 else "مستشعر التسارع غير متوفر — سيعود التطبيق تلقائياً للإيقاف اليدوي لحماية المستخدم.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = tokens.secondaryText

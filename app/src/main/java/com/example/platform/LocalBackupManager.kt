@@ -66,7 +66,7 @@ object LocalBackupManager {
         runCatching {
             val archiveBytes = buildZipArchiveBytes(context, db)
             val encrypted = !password.isNullOrBlank()
-            val finalBytes = if (encrypted) LocalCrypto.encryptBytes(archiveBytes, password!!) else archiveBytes
+            val finalBytes = if (encrypted) LocalCrypto.encryptBytes(archiveBytes, password) else archiveBytes
 
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(finalBytes)
@@ -250,7 +250,7 @@ object LocalBackupManager {
             jsonStr = String(plain, Charsets.UTF_8)
         }
 
-        val root = JSONObject(jsonStr!!)
+        val root = JSONObject(jsonStr)
         val tables = root.getJSONObject("tables")
         val storedHash = root.optString("checksumSha256", "")
         val actualHash = sha256Hex(tables.toString().toByteArray(Charsets.UTF_8))

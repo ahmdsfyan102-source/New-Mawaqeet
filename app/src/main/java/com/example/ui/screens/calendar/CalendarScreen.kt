@@ -210,7 +210,7 @@ fun CalendarScreen(
             onSave = { ev, chosenColorKey, colorChangedFromCategory ->
                 val isRecurringExisting = currentEdit != null && !currentEdit.recurrenceSeriesId.isNullOrBlank()
                 if (isRecurringExisting) {
-                    editScopePending = currentEdit!! to ev
+                    editScopePending = currentEdit to ev
                 } else if (colorChangedFromCategory && currentEdit != null && currentEdit.categoryId != null) {
                     colorScopePending = ev to chosenColorKey
                 } else {
@@ -1551,7 +1551,7 @@ private fun TimeBlockEditorDialog(
                         onRemoveCustomSound = onRemoveCustomSound,
                         testTag = "block_sound_picker"
                     )
-                    Text("الإيقاف بالهز فقط", style = MaterialTheme.typography.labelLarge)
+                    Text("الإيقاف بالهز مع خيار احتياطي", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                         listOf(
                             com.example.platform.ShakePolicy.MODE_INHERIT to "الإعداد العام",

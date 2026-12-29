@@ -75,8 +75,6 @@ class SakinahBlockActivity : ComponentActivity() {
         if (isInMultiWindowMode) {
             val snap = SakinahSessionAuthority.state.value
             if (snap.hasActiveSession) {
-                val decision = buildCurrentDecision(snap)
-                SakinahOverlayEnforcer.show(this, decision)
                 SakinahAccessibilityService.instance?.enforceIfSessionActive("MULTI_WINDOW_DETECTED")
             }
         }
@@ -88,7 +86,7 @@ class SakinahBlockActivity : ComponentActivity() {
         if (isInPictureInPictureMode) {
             val snap = SakinahSessionAuthority.state.value
             if (snap.hasActiveSession) {
-                SakinahOverlayEnforcer.show(this, buildCurrentDecision(snap))
+                SakinahAccessibilityService.instance?.enforceIfSessionActive("PIP_TRANSITION")
             }
         }
     }
@@ -154,9 +152,10 @@ class SakinahBlockActivity : ComponentActivity() {
                 }
             }
 
-            // Intercept Back press during STRICT or FULL_PHONE restriction (closing still won't stop the session)
+            // Closing the reminder must always remain possible; it does not end the focus session.
             BackHandler(enabled = strict || fullPhone) {
-                // Intentionally hold the restriction screen until session ends or emergency action
+                SakinahOverlayEnforcer.dismiss()
+                finish()
             }
 
             MawaqeetTheme(
@@ -293,7 +292,7 @@ class SakinahBlockActivity : ComponentActivity() {
                                     }
                                 }
 
-                                if (!(fullPhone && strict)) {
+                                run {
                                     TextButton(
                                         onClick = {
                                             // Closing the UI screen does NOT terminate the active session

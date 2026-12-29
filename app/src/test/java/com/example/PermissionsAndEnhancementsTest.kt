@@ -220,7 +220,7 @@ class PermissionsAndEnhancementsTest {
             assertEquals("ch_prayer_v2", NotificationChannels.PRAYER)
             assertEquals("ADHAN_MOHAMMED_ALQASSAS", PrayerConfigEntity(prayerKey = "FAJR").adhanSoundKey)
             assertEquals("ADHAN_MOHAMMED_ALQASSAS", PrayerNotificationEntity(prayerKey = "FAJR").soundKey)
-            assertTrue(context.resources.openRawResource(R.raw.adhan_mohammed_alqassas).use { it.readBytes().isNotEmpty() })
+            assertTrue(context.resources.openRawResource(R.raw.adhan_mohammed_alqassas).use { it.read() != -1 })
 
             val configs = db.settingsDao().getAllPrayerConfigsOnce().associateBy { it.prayerKey }
             assertEquals("DEFAULT", configs["SUNRISE"]?.adhanSoundKey)
