@@ -320,4 +320,16 @@ class CriticalFixesRegressionTest {
         assertEquals(2, updated.currentCount)
         singletonDb.tasbeehDao().delete(updated)
     }
+    @Test
+    fun `prayer countdown collapsed small icon resource is transparent while expanded logo remains available`() {
+        val icon = context.getDrawable(R.drawable.ic_notif_transparent)
+        assertNotNull("Android notification must retain a valid small-icon resource", icon)
+        val bitmap = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        icon!!.setBounds(0, 0, 24, 24)
+        icon.draw(canvas)
+        assertEquals("Collapsed prayer icon must not render the old crescent artwork", 0, Color.alpha(bitmap.getPixel(12, 12)))
+        assertNotNull("Expanded prayer logo must retain its rounded bitmap", NotificationIconHelper.roundedExpandedLogo(context))
+    }
+
 }
