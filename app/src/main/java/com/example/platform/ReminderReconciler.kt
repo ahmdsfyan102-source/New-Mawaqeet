@@ -70,6 +70,7 @@ object ReminderReconciler {
             subtitle = event.location.ifBlank { if (event.isTimeBlock) "كتلة زمنية" else "موعد مسجل" },
             alertMode = event.alertMode,
             shakeEnabled = event.shakeToDismiss,
+            shakeOnlyMode = event.shakeOnlyMode,
             autoVibrate = event.autoVibrate,
             snoozeAllowed = true,
             soundKey = event.alertSoundKey,
@@ -459,6 +460,40 @@ object ReminderReconciler {
 
         // Cancel any previously scheduled alarms & notifications whose records no longer exist or are disabled
         scheduler.pruneOrphanedAlarms(activeRequestCodes)
+        android.util.Log.i("ReminderReconciler", "Reconciled ${activeRequestCodes.size} active reminders across all domains")
+    }
+
+    /**
+     * Full local state recovery invoked after backup restore (Replace or Merge) so all
+     * reminders, prayer countdown, Sakinah sessions, and all 6 home-screen widgets stay in sync.
+     */
+    suspend fun reconcileAllAfterRestore(context: Context) {
+        val appContext = context.applicationContext
+        val app = appContext as? MawaqeetApp ?: return
+        runCatching { app.container.repository.ensureInitialized() }
+            .onFailure { android.util.Log.e("ReminderReconciler", "Post-restore ensureInitialized failed", it) }
+        runCatching { app.container.extendedRepository.ensureDefaults() }
+            .onFailure { android.util.Log.e("ReminderReconciler", "Post-restore ensureDefaults failed", it) }
+        val settings = runCatching { app.container.repository.getSettingsOnce() }.getOrNull()
+        val configs = runCatching { app.container.repository.getAllPrayerConfigsOnce() }.getOrDefault(emptyList())
+        runCatching { reconcileAll(appContext) }
+            .onFailure { android.util.Log.e("ReminderReconciler", "Post-restore reconcileAll failed", it) }
+        if (settings != null) {
+            runCatching { PrayerCountdownNotifier.update(appContext, settings, configs) }
+                .onFailure { android.util.Log.e("ReminderReconciler", "Post-restore countdown update failed", it) }
+            runCatching { LocationTrackingManager.reconcile(appContext, settings) }
+                .onFailure { android.util.Log.e("ReminderReconciler", "Post-restore location reconcile failed", it) }
+        }
+        runCatching { SakinahSessionAuthority.reconcile(appContext, "BACKUP_RESTORED") }
+            .onFailure { android.util.Log.e("ReminderReconciler", "Post-restore Sakinah reconcile failed", it) }
+        runCatching { SakinahScheduler.runImmediateSync(appContext) }
+        runCatching { MawaqeetWidgetRenderer.updateAllWidgetsSuspend(appContext) }
+        runCatching { MawaqeetTasksWidget.updateAllWidgetsSuspend(appContext) }
+        runCatching { MawaqeetNotesWidget.updateAllWidgetsSuspend(appContext) }
+        runCatching { MawaqeetTasbihWidget.updateAllWidgetsSuspend(appContext) }
+        runCatching { MawaqeetTasksWidget.requestRefresh(appContext) }
+        runCatching { MawaqeetNotesWidget.requestRefresh(appContext) }
+        runCatching { MawaqeetTasbihWidget.requestRefresh(appContext) }
     }
 
     // ==================== PURE TRIGGER CALCULATORS (UNIT-TESTABLE) ====================

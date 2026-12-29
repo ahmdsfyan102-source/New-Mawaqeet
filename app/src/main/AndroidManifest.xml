@@ -9,6 +9,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Used ONLY for optional OpenStreetMap map tiles & street search inside Sakinah location picker.
+         All user data and saved locations remain strictly local on the device. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Optional runtime / special permissions requested ONLY after user explanation -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -42,6 +46,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
+            android:launchMode="singleTop"
             android:resizeableActivity="true"
             android:theme="@style/Theme.Mawaqeet"
             android:windowSoftInputMode="adjustResize">
@@ -71,11 +76,14 @@
             android:name=".platform.LocationChangeReceiver"
             android:exported="false" />
 
-        <!-- Device Reboot & Time Change Recovery Receiver -->
+        <!-- Device Reboot, Direct Boot & Time Change Recovery Receiver -->
         <receiver
             android:name=".platform.BootRecoveryReceiver"
+            android:directBootAware="true"
             android:exported="true">
             <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
@@ -123,6 +131,73 @@
                 android:resource="@xml/mawaqeet_widget_schedule_info" />
         </receiver>
 
+        <!-- Interactive Home Screen Widgets: Tasks, Privacy-Safe Notes, Tasbih -->
+        <receiver
+            android:name=".platform.MawaqeetTasksWidget"
+            android:exported="false"
+            android:label="مواقيت — المهام">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.mawaqeet.app.ACTION_WIDGET_COMPLETE_TASK" />
+                <action android:name="com.mawaqeet.app.ACTION_WIDGET_REFRESH_TASKS" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/mawaqeet_widget_tasks_info" />
+        </receiver>
+
+        <receiver
+            android:name=".platform.MawaqeetNotesWidget"
+            android:exported="false"
+            android:label="مواقيت — الملاحظات المثبتة">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.mawaqeet.app.ACTION_WIDGET_REFRESH_NOTES" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/mawaqeet_widget_notes_info" />
+        </receiver>
+
+        <activity
+            android:name=".platform.NotesWidgetConfigureActivity"
+            android:exported="true"
+            android:label="تثبيت ملاحظة"
+            android:theme="@style/Theme.Mawaqeet">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".platform.MawaqeetTasbihWidget"
+            android:exported="false"
+            android:label="مواقيت — السبحة">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.mawaqeet.app.ACTION_WIDGET_INCREMENT_TASBEEH" />
+                <action android:name="com.mawaqeet.app.ACTION_WIDGET_REFRESH_TASBEEH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/mawaqeet_widget_tasbih_info" />
+        </receiver>
+
+        <!-- Optional Sakinah Device Admin Receiver (force-lock policy ONLY; does NOT block uninstall) -->
+        <receiver
+            android:name=".platform.SakinahDeviceAdminReceiver"
+            android:description="@string/app_name"
+            android:exported="true"
+            android:label="مواقيت — مسؤول الجهاز لسكينة"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin_policies" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Persistent Prayer Countdown Refresh Receiver -->
         <receiver
             android:name=".platform.PrayerCountdownRefreshReceiver"
@@ -138,20 +213,27 @@
                 android:value="User-enabled floating dhikr reminder overlay (واذكروا الله)" />
         </service>
 
-        <!-- Sakinah Focus Block Reminder Screen -->
+        <!-- Sakinah Focus Block Reminder Screen (non-resizeable to discourage split-screen bypass) -->
         <activity
             android:name=".platform.SakinahBlockActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTop"
+            android:resizeableActivity="false"
+            android:showWhenLocked="true"
             android:theme="@style/Theme.Mawaqeet" />
 
-        <!-- Sakinah Independent Geofence Receiver -->
-        <receiver
-            android:name=".platform.SakinahGeofenceReceiver"
-            android:exported="false" />
+        <!-- Sakinah Active Session Guard Service (runs ONLY during an active Sakinah session) -->
+        <service
+            android:name=".platform.SakinahGuardService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-initiated active Sakinah focus restriction session monitor" />
+        </service>
 
-        <!-- Transparent Sakinah Accessibility Service (foreground package detection only) -->
+        <!-- Transparent Sakinah Accessibility Service (window state + scoped browser address bar only) -->
         <service
             android:name=".platform.SakinahAccessibilityService"
             android:exported="false"

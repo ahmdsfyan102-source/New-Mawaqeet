@@ -59,6 +59,7 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
                 PrayerConfigEntity(
                     prayerKey = key,
                     adhanEnabled = key != "SUNRISE",
+                    adhanSoundKey = if (key == "SUNRISE") "DEFAULT" else "ADHAN_MOHAMMED_ALQASSAS",
                     autoVibrate = key != "SUNRISE"
                 )
             }
@@ -67,6 +68,15 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
             if (settingsDao.getAllPrayerNotificationsOnce().isEmpty()) {
                 val existingConfigs = settingsDao.getAllPrayerConfigsOnce()
                 existingConfigs.forEach { cfg ->
+                    val atTimeLabel = when (cfg.prayerKey) {
+                        "FAJR" -> "حان وقت صلاة الفجر"
+                        "DHUHR" -> "حان وقت صلاة الظهر"
+                        "ASR" -> "حان وقت صلاة العصر"
+                        "MAGHRIB" -> "حان وقت صلاة المغرب"
+                        "ISHA" -> "حان وقت صلاة العشاء"
+                        "SUNRISE" -> "وقت الشروق"
+                        else -> "حان وقت الصلاة"
+                    }
                     settingsDao.upsertPrayerNotification(
                         PrayerNotificationEntity(
                             prayerKey = cfg.prayerKey,
@@ -76,9 +86,10 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
                             soundKey = cfg.adhanSoundKey,
                             soundUri = cfg.adhanSoundUri,
                             alertMode = cfg.alertMode,
-                            label = if (cfg.prayerKey == "SUNRISE") "وقت الشروق" else "الأذان",
+                            label = atTimeLabel,
                             volume = cfg.adhanVolume,
                             shakeToDismiss = cfg.shakeToDismiss,
+                            shakeOnlyMode = cfg.shakeOnlyMode,
                             autoVibrate = cfg.autoVibrate,
                             sortOrder = 0
                         )

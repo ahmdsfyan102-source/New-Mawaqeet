@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
@@ -56,7 +57,13 @@ class AlertActivity : ComponentActivity() {
     private var soundUri: String? = null
     private var volume = 0.85f
 
-    private val shakeProgressState = mutableStateOf(0 to 3)
+    private var effectiveShakeOnly = false
+    private var shakeCountRequired = ShakePolicy.DEFAULT_REQUIRED_SHAKES
+    private var shakeOnlyMode = ShakePolicy.MODE_INHERIT
+    private var prayerShakeOnlyMode = ShakePolicy.MODE_INHERIT
+    private var accelerometerMissingForShakeOnly = false
+
+    private val shakeProgressState = mutableStateOf(0 to ShakePolicy.DEFAULT_REQUIRED_SHAKES)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,6 +86,8 @@ class AlertActivity : ComponentActivity() {
         subtitleText = intent.getStringExtra("subtitle") ?: ""
         alertMode = intent.getStringExtra("alert_mode") ?: "FULLSCREEN"
         val intentShakeEnabled = intent.getBooleanExtra("shake_enabled", false)
+        shakeOnlyMode = intent.getStringExtra("shake_only_mode") ?: ShakePolicy.MODE_INHERIT
+        prayerShakeOnlyMode = intent.getStringExtra("prayer_shake_only_mode") ?: ShakePolicy.MODE_INHERIT
         val autoVibrate = intent.getBooleanExtra("auto_vibrate", true)
         snoozeAllowed = intent.getBooleanExtra("snooze_allowed", true)
         soundKey = intent.getStringExtra("sound_key") ?: "SOFT_BELL"
@@ -88,14 +97,26 @@ class AlertActivity : ComponentActivity() {
         val db = MawaqeetDatabase.getInstance(applicationContext)
         val initialSettings = runCatching {
             runBlocking { db.settingsDao().observeSettings().first() }
-        }.getOrDefault(AppSettingsEntity())
+        }.getOrDefault(AppSettingsEntity()) ?: AppSettingsEntity()
 
-        val shakeEnabled = (intentShakeEnabled || initialSettings?.alarmShakeToDismissEnabled == true) &&
-            ShakeDetector.isAccelerometerAvailable(this)
+        val hasAccelerometer = ShakeDetector.isAccelerometerAvailable(this)
+        val requestedShakeOnly = ShakePolicy.resolveShakeOnly(
+            globalEnabled = initialSettings.alarmShakeOnlyGlobal,
+            prayerMode = prayerShakeOnlyMode,
+            itemMode = shakeOnlyMode
+        )
+        effectiveShakeOnly = requestedShakeOnly && hasAccelerometer
+        accelerometerMissingForShakeOnly = requestedShakeOnly && !hasAccelerometer
+        shakeCountRequired = ShakePolicy.normalizeRequiredShakes(initialSettings.alarmShakeCountRequired)
+        shakeProgressState.value = 0 to shakeCountRequired
+
+        val shakeEnabled = effectiveShakeOnly ||
+            ((intentShakeEnabled || initialSettings.alarmShakeToDismissEnabled) && hasAccelerometer)
 
         if (shakeEnabled) {
             shakeDetector = ShakeDetector(
                 context = this,
+                filter = ShakeThresholdFilter(requiredShakes = shakeCountRequired),
                 onShakeProgress = { count, target ->
                     shakeProgressState.value = count to target
                 },
@@ -135,14 +156,20 @@ class AlertActivity : ComponentActivity() {
                 appBgColorHex = s.appBgColorHex,
                 activeFont = AppFontOption.fromKey(s.fontKey)
             ) {
+                if (effectiveShakeOnly) {
+                    // Prevent normal back-button dismissal while shake-only mode is active
+                    BackHandler(enabled = true) { /* intentionally require shake count */ }
+                }
                 if (alertMode == "FULLSCREEN") {
                     FullScreenAlarmContent(
                         section = section,
                         icon = icon,
                         title = titleText,
                         subtitle = subtitleText,
-                        snoozeAllowed = snoozeAllowed,
+                        snoozeAllowed = snoozeAllowed && !effectiveShakeOnly,
                         shakeEnabled = shakeEnabled,
+                        shakeOnlyActive = effectiveShakeOnly,
+                        sensorMissingFallback = accelerometerMissingForShakeOnly,
                         shakeCount = shakeCount,
                         shakeTarget = shakeTarget,
                         onSnooze = { minutes -> performSnooze(minutes) },
@@ -154,8 +181,10 @@ class AlertActivity : ComponentActivity() {
                         icon = icon,
                         title = titleText,
                         subtitle = subtitleText,
-                        snoozeAllowed = snoozeAllowed,
+                        snoozeAllowed = snoozeAllowed && !effectiveShakeOnly,
                         shakeEnabled = shakeEnabled,
+                        shakeOnlyActive = effectiveShakeOnly,
+                        sensorMissingFallback = accelerometerMissingForShakeOnly,
                         shakeCount = shakeCount,
                         shakeTarget = shakeTarget,
                         onSnooze = { minutes -> performSnooze(minutes) },
@@ -167,6 +196,9 @@ class AlertActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (effectiveShakeOnly && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            return true
+        }
         if (snoozeAllowed && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
             performSnooze(5)
             return true
@@ -176,13 +208,15 @@ class AlertActivity : ComponentActivity() {
 
     private fun performSnooze(minutes: Int) {
         ReminderScheduler(this).scheduleSingleReminder(
-            requestCode = reqCode + 5000,
+            requestCode = ReminderScheduler.SNOOZE_REQ_BASE + (reqCode and 0xFFFFF),
             triggerMillis = System.currentTimeMillis() + minutes * 60_000L,
             section = section,
             title = titleText,
             subtitle = "تذكير مؤجّل ($minutes د)",
             alertMode = alertMode,
             shakeEnabled = false,
+            shakeOnlyMode = shakeOnlyMode,
+            prayerShakeOnlyMode = prayerShakeOnlyMode,
             autoVibrate = true,
             snoozeAllowed = snoozeAllowed,
             soundKey = soundKey,
@@ -195,6 +229,7 @@ class AlertActivity : ComponentActivity() {
     private fun stopAndFinish() {
         previewPlayer?.stop()
         shakeDetector?.stop()
+        shakeProgressState.value = 0 to shakeCountRequired
         finish()
     }
 
@@ -227,6 +262,8 @@ private fun FullScreenAlarmContent(
     subtitle: String,
     snoozeAllowed: Boolean,
     shakeEnabled: Boolean,
+    shakeOnlyActive: Boolean = false,
+    sensorMissingFallback: Boolean = false,
     shakeCount: Int,
     shakeTarget: Int,
     onSnooze: (Int) -> Unit,
@@ -311,17 +348,41 @@ private fun FullScreenAlarmContent(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (shakeEnabled) {
+                if (sensorMissingFallback) {
                     Surface(
                         color = heroFg.copy(alpha = 0.14f),
                         shape = RoundedCornerShape(tokens.corners.medium),
                         modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "مستشعر التسارع غير متوفر على هذا الجهاز؛ تم تفعيل الإيقاف اليدوي لضمان عدم بقاء المنبّه عالقاً.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NightGoldText,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                if (shakeEnabled) {
+                    Surface(
+                        color = heroFg.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(tokens.corners.medium),
+                        modifier = Modifier.fillMaxWidth().testTag("alarm_shake_progress_card")
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            if (shakeOnlyActive) {
+                                Text(
+                                    text = "الإيقاف بالهز فقط",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = heroFg,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                             Text(
                                 text = "هزّ الهاتف لإيقاف المنبّه ($shakeCount / $shakeTarget)",
                                 style = MaterialTheme.typography.labelLarge,
@@ -329,38 +390,48 @@ private fun FullScreenAlarmContent(
                                 fontWeight = FontWeight.Bold
                             )
                             LinearProgressIndicator(
-                                progress = { (shakeCount.toFloat() / shakeTarget).coerceIn(0f, 1f) },
+                                progress = { (shakeCount.toFloat() / shakeTarget.coerceAtLeast(1)).coerceIn(0f, 1f) },
                                 color = NightGoldText,
                                 trackColor = heroFg.copy(alpha = 0.22f),
                                 modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)
                             )
+                            if (shakeOnlyActive) {
+                                Text(
+                                    text = "أتمّ عدد الهزات المطلوب لإيقاف التنبيه. لا يعطّل هذا الوضع إجراءات الطوارئ أو قيود نظام أندرويد.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = heroFg.copy(alpha = 0.78f),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
                 }
 
-                Button(
-                    onClick = onDismiss,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = NightGoldText,
-                        contentColor = EspressoBrown
-                    ),
-                    shape = RoundedCornerShape(tokens.corners.medium),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("alarm_fullscreen_dismiss_btn")
-                ) {
-                    Icon(Icons.Rounded.StopCircle, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (section == "PRAYER") "تمت الصلاة / إيقاف" else "إيقاف المنبّه", fontWeight = FontWeight.Bold)
-                }
+                if (!shakeOnlyActive) {
+                    Button(
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = NightGoldText,
+                            contentColor = EspressoBrown
+                        ),
+                        shape = RoundedCornerShape(tokens.corners.medium),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("alarm_fullscreen_dismiss_btn")
+                    ) {
+                        Icon(Icons.Rounded.StopCircle, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (section == "PRAYER") "تمت الصلاة / إيقاف" else "إيقاف المنبّه", fontWeight = FontWeight.Bold)
+                    }
 
-                if (snoozeAllowed) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        listOf(5, 10, 15).forEach { m ->
-                            OutlinedButton(
-                                onClick = { onSnooze(m) },
-                                shape = RoundedCornerShape(tokens.corners.medium),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = heroFg),
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            ) { Text("غفوة $m د") }
+                    if (snoozeAllowed) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            listOf(5, 10, 15).forEach { m ->
+                                OutlinedButton(
+                                    onClick = { onSnooze(m) },
+                                    shape = RoundedCornerShape(tokens.corners.medium),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = heroFg),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                ) { Text("غفوة $m د") }
+                            }
                         }
                     }
                 }
@@ -401,6 +472,8 @@ private fun PopupAlarmContent(
     subtitle: String,
     snoozeAllowed: Boolean,
     shakeEnabled: Boolean,
+    shakeOnlyActive: Boolean = false,
+    sensorMissingFallback: Boolean = false,
     shakeCount: Int,
     shakeTarget: Int,
     onSnooze: (Int) -> Unit,
@@ -442,34 +515,59 @@ private fun PopupAlarmContent(
                     }
                 }
 
+                if (sensorMissingFallback) {
+                    Text(
+                        text = "مستشعر التسارع غير متوفر على هذا الجهاز؛ تم تفعيل الإيقاف اليدوي احتياطياً.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.warningColor
+                    )
+                }
+
                 if (shakeEnabled) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("alarm_popup_shake_progress")) {
+                        if (shakeOnlyActive) {
+                            Text(
+                                text = "الإيقاف بالهز فقط",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = tokens.goldText,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                         Text(
                             text = "هزّ الهاتف للإيقاف: $shakeCount / $shakeTarget",
                             style = MaterialTheme.typography.labelSmall,
                             color = tokens.goldText
                         )
                         LinearProgressIndicator(
-                            progress = { (shakeCount.toFloat() / shakeTarget).coerceIn(0f, 1f) },
+                            progress = { (shakeCount.toFloat() / shakeTarget.coerceAtLeast(1)).coerceIn(0f, 1f) },
                             color = tokens.gold,
                             modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape)
                         )
+                        if (shakeOnlyActive) {
+                            Text(
+                                text = "أتمّ عدد الهزات المطلوب للإيقاف (لا يعطّل إجراءات الطوارئ أو قيود النظام).",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.secondaryText
+                            )
+                        }
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    if (snoozeAllowed) {
-                        OutlinedButton(
-                            onClick = { onSnooze(5) },
+                if (!shakeOnlyActive) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        if (snoozeAllowed) {
+                            OutlinedButton(
+                                onClick = { onSnooze(5) },
+                                shape = RoundedCornerShape(tokens.corners.medium),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            ) { Text("تأجيل 5 د") }
+                        }
+                        Button(
+                            onClick = onDismiss,
                             shape = RoundedCornerShape(tokens.corners.medium),
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                        ) { Text("تأجيل 5 د") }
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("alarm_popup_dismiss_btn")
+                        ) { Text(if (section == "PRAYER") "تمت الصلاة" else "إغلاق") }
                     }
-                    Button(
-                        onClick = onDismiss,
-                        shape = RoundedCornerShape(tokens.corners.medium),
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("alarm_popup_dismiss_btn")
-                    ) { Text(if (section == "PRAYER") "تمت الصلاة" else "إغلاق") }
                 }
             }
         }

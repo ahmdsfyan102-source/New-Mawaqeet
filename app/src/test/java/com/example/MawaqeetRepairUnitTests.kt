@@ -153,39 +153,14 @@ class MawaqeetRepairUnitTests {
     }
 
     @Test
-    fun `sakinah haversine overlapping geofences and daily limits work correctly`() {
-        // Makkah to Jeddah ~70km-85km
-        val dist = SakinahUsageMonitor.distanceMeters(21.4225, 39.8262, 21.4858, 39.1925)
-        assertTrue("Expected ~66km between Makkah and Jeddah, got $dist", dist in 60_000.0..75_000.0)
-
-        val geo1 = SakinahGeofenceEntity(
-            id = 1, name = "المسجد", latitude = 21.4, longitude = 39.8,
-            isEnabled = true, lastConfirmedInside = true, blockedPackagesCsv = "com.social.a"
-        )
-        val geo2 = SakinahGeofenceEntity(
-            id = 2, name = "العمل", latitude = 21.4, longitude = 39.8,
-            isEnabled = true, lastConfirmedInside = true, blockedPackagesCsv = "com.video.b"
-        )
-        val d1 = SakinahUsageMonitor.evaluatePackage(
-            foregroundPkg = "com.social.a", settings = AppSettingsEntity(), appLists = emptyList(),
-            activeSessions = emptyList(), schedules = emptyList(), geofences = listOf(geo1, geo2),
-            dailyLimits = emptyList(), nowMillis = System.currentTimeMillis(), timeZoneId = "Asia/Riyadh"
-        )
-        val d2 = SakinahUsageMonitor.evaluatePackage(
-            foregroundPkg = "com.video.b", settings = AppSettingsEntity(), appLists = emptyList(),
-            activeSessions = emptyList(), schedules = emptyList(), geofences = listOf(geo1, geo2),
-            dailyLimits = emptyList(), nowMillis = System.currentTimeMillis(), timeZoneId = "Asia/Riyadh"
-        )
-        assertTrue(d1.shouldBlock)
-        assertTrue(d2.shouldBlock)
-
+    fun `sakinah daily limits and website blocking work independently`() {
         val limit = SakinahDailyLimitEntity(
             targetKey = "com.game.x", displayLabel = "لعبة", limitMinutes = 30,
             usedMinutesToday = 35, isEnabled = true, isLockedToday = true
         )
         val dLimit = SakinahUsageMonitor.evaluatePackage(
             foregroundPkg = "com.game.x", settings = AppSettingsEntity(), appLists = emptyList(),
-            activeSessions = emptyList(), schedules = emptyList(), geofences = emptyList(),
+            activeSessions = emptyList(), schedules = emptyList(),
             dailyLimits = listOf(limit), nowMillis = System.currentTimeMillis(), timeZoneId = "Asia/Riyadh"
         )
         assertTrue(dLimit.shouldBlock)

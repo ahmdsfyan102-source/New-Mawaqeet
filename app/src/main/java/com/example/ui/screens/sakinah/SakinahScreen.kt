@@ -32,8 +32,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.local.*
 import com.example.domain.format.FormatUtils
+import com.example.platform.SakinahAuthorityState
 import com.example.platform.SakinahPermissionHelper
-import com.example.ui.components.MawaqeetCard
+import com.example.platform.SakinahUsageMonitor
 import com.example.ui.components.mawaqeetBottomClearance
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.MawaqeetSearchField
@@ -60,8 +61,8 @@ private fun loadLaunchableApps(pm: PackageManager, selfPackage: String): List<In
 /**
  * Full Sakinah (Focus & Device Usage) module:
  * - 5-page auto-rotating summary carousel (10s interval, loops 5->1, manual swipe stops auto for session)
- * - 6 areas: Immediate Lock + Presets, Scheduled Lock (conflict detection), Geofences (7-day log),
- *   Daily Usage Limits (00:00 reset, locked once active), Statistics, and 12-card Sakinah Settings.
+ * - 6 independent tabs (no "الكل" tab): Immediate Lock + Presets, Scheduled Lock (conflict detection),
+ *   Website Blocking («قفل المواقع الإلكترونية»), Daily Usage Limits (00:00 reset), Statistics, and Settings.
  * - Uses minimal launcher <queries> intent (Play policy compliant, no QUERY_ALL_PACKAGES).
  * - Clearly documents Android OS enforcement limitations honestly.
  */
@@ -72,8 +73,8 @@ fun SakinahScreen(
     presets: List<SakinahPresetEntity>,
     schedules: List<SakinahScheduleEntity>,
     sessions: List<SakinahActiveSessionEntity>,
-    geofences: List<SakinahGeofenceEntity>,
-    geofenceLogs: List<SakinahGeofenceLogEntity>,
+    blockedWebsites: List<SakinahBlockedWebsiteEntity>,
+    authorityState: SakinahAuthorityState,
     dailyLimits: List<SakinahDailyLimitEntity>,
     nowMillis: Long,
     onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
@@ -85,8 +86,9 @@ fun SakinahScreen(
     onDeleteSchedule: (SakinahScheduleEntity) -> Unit,
     onStartSession: (SakinahActiveSessionEntity) -> Unit,
     onStopSession: (Long, String) -> Unit,
-    onUpsertGeofence: (SakinahGeofenceEntity) -> Unit,
-    onDeleteGeofence: (SakinahGeofenceEntity) -> Unit,
+    onUpsertBlockedWebsite: (SakinahBlockedWebsiteEntity) -> Unit,
+    onDeleteBlockedWebsite: (SakinahBlockedWebsiteEntity) -> Unit,
+    onToggleBlockedWebsite: (Long, Boolean) -> Unit,
     onUpsertDailyLimit: (SakinahDailyLimitEntity) -> Unit,
     onDeleteDailyLimit: (SakinahDailyLimitEntity) -> Unit
 ) {
@@ -94,9 +96,11 @@ fun SakinahScreen(
     val tokens = LocalMawaqeetTokens.current
     val installedApps = remember(context) { loadLaunchableApps(context.packageManager, context.packageName) }
 
-    var activeTab by remember { mutableIntStateOf(0) } // 0=Overview, 1=Immediate, 2=Schedule, 3=Geofence, 4=Limits, 5=Stats, 6=Settings
-    val activeSessions = remember(sessions, nowMillis) {
-        sessions.filter { it.isActive && (it.endEpochMillis == null || it.endEpochMillis > nowMillis) }
+    // Default tab is Immediate Lock (1). "الكل" tab has been removed completely.
+    var activeTab by remember { mutableIntStateOf(TAB_IMMEDIATE) }
+    val activeSessions = remember(sessions, authorityState, nowMillis) {
+        if (authorityState.isInitialized) authorityState.liveSessions
+        else sessions.filter { it.isActive && (it.endEpochMillis == null || it.endEpochMillis > nowMillis) }
     }
     val hasActiveStrict = activeSessions.any { it.mode == "STRICT" }
 
@@ -105,10 +109,13 @@ fun SakinahScreen(
     var showScheduleDialog by remember { mutableStateOf(false) }
     var editingSchedule by remember { mutableStateOf<SakinahScheduleEntity?>(null) }
     var conflictWarning by remember { mutableStateOf<Pair<SakinahScheduleEntity, SakinahScheduleEntity>?>(null) }
-    var showGeofenceDialog by remember { mutableStateOf(false) }
+    var showWebsiteDialog by remember { mutableStateOf(false) }
+    var editingWebsite by remember { mutableStateOf<SakinahBlockedWebsiteEntity?>(null) }
     var showLimitDialog by remember { mutableStateOf(false) }
     var showAppPickerForScope by remember { mutableStateOf<String?>(null) }
     var showStrictInfoDialog by remember { mutableStateOf(false) }
+    var pendingSessionStart by remember { mutableStateOf<SakinahActiveSessionEntity?>(null) }
+    var revokedNotices by remember { mutableStateOf<List<com.example.platform.RevokedPermissionNotice>>(emptyList()) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var permStatus by remember { mutableStateOf(SakinahPermissionHelper.check(context)) }
@@ -116,6 +123,8 @@ fun SakinahScreen(
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 permStatus = SakinahPermissionHelper.check(context)
+                val newRevoked = com.example.platform.PermissionManager.detectAndRecordRevocations(context)
+                if (newRevoked.isNotEmpty()) revokedNotices = newRevoked
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
@@ -129,7 +138,7 @@ fun SakinahScreen(
             activeSessions = activeSessions,
             hasActiveStrict = hasActiveStrict,
             installedApps = installedApps,
-            onBack = { activeTab = 0 },
+            onBack = { activeTab = TAB_IMMEDIATE },
             onUpdateSettings = onUpdateSettings,
             onUpsertAppEntry = onUpsertAppEntry,
             onDeleteAppEntry = onDeleteAppEntry
@@ -159,24 +168,43 @@ fun SakinahScreen(
     if (showStartDialog) {
         StartImmediateLockDialog(
             installedApps = installedApps,
-            presets = presets,
+            blockedWebsites = blockedWebsites,
             defaultPhrase = settings.sakinahBlockPhrase,
             defaultBlocked = appLists.filter { it.listScope == "GENERAL_BLOCKED" }.map { it.packageName }.toSet(),
             onDismiss = { showStartDialog = false },
-            onStart = { title, durationMin, mode, blocked, phrase ->
-                val endMs = if (durationMin <= 0) null else System.currentTimeMillis() + durationMin * 60_000L
-                onStartSession(
-                    SakinahActiveSessionEntity(
-                        title = title,
-                        sourceType = "IMMEDIATE",
-                        mode = mode,
-                        startEpochMillis = System.currentTimeMillis(),
-                        endEpochMillis = endMs,
-                        blockedPackagesCsv = blocked.joinToString(","),
-                        customMessage = phrase
-                    )
+            onStart = { title, durationMin, mode, scope, blockedApps, blockedDomains, enableApps, enableWebsites, phrase ->
+                val now = System.currentTimeMillis()
+                val endMs = if (durationMin <= 0) null else now + durationMin * 60_000L
+                pendingSessionStart = SakinahActiveSessionEntity(
+                    title = title,
+                    sourceType = "IMMEDIATE",
+                    mode = mode,
+                    restrictionScope = scope,
+                    startEpochMillis = now,
+                    endEpochMillis = endMs,
+                    blockedPackagesCsv = blockedApps.joinToString(","),
+                    blockedDomainsCsv = blockedDomains.joinToString(","),
+                    enableAppBlocking = enableApps,
+                    enableWebsiteBlocking = enableWebsites,
+                    scheduledDurationMs = endMs?.let { it - now },
+                    customMessage = phrase
                 )
                 showStartDialog = false
+            }
+        )
+    }
+
+    if (pendingSessionStart != null) {
+        val draft = pendingSessionStart!!
+        SakinahSessionPrepDialog(
+            sessionTitle = draft.title,
+            restrictionScope = draft.restrictionScope,
+            enableAppBlocking = draft.enableAppBlocking,
+            enableWebsiteBlocking = draft.enableWebsiteBlocking,
+            onDismiss = { pendingSessionStart = null },
+            onProceed = {
+                onStartSession(draft)
+                pendingSessionStart = null
             }
         )
     }
@@ -230,12 +258,16 @@ fun SakinahScreen(
         )
     }
 
-    if (showGeofenceDialog) {
-        GeofenceEditorDialog(
-            defaultLat = settings.latitude,
-            defaultLon = settings.longitude,
-            onDismiss = { showGeofenceDialog = false },
-            onSave = { onUpsertGeofence(it); showGeofenceDialog = false }
+    if (showWebsiteDialog || editingWebsite != null) {
+        BlockedWebsiteEditorDialog(
+            existing = editingWebsite,
+            existingDomains = blockedWebsites,
+            onDismiss = { showWebsiteDialog = false; editingWebsite = null },
+            onSave = { site ->
+                onUpsertBlockedWebsite(site)
+                showWebsiteDialog = false
+                editingWebsite = null
+            }
         )
     }
 
@@ -258,7 +290,7 @@ fun SakinahScreen(
         // Honest Android platform status note
         item {
             if (!settings.sakinahEnabled) {
-                MawaqeetCard(tintColor = tokens.goldContainer, borderColor = tokens.gold.copy(alpha = 0.5f)) {
+                SakinahCard(tintColor = tokens.goldContainer, borderColor = tokens.gold.copy(alpha = 0.5f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Rounded.PauseCircleOutline, contentDescription = null, tint = tokens.goldText)
                         Text("ميزة سكينة متوقفة حالياً من إعدادات سكينة.", style = MaterialTheme.typography.bodySmall)
@@ -272,24 +304,22 @@ fun SakinahScreen(
             SakinahSummaryCarousel(
                 activeSessions = activeSessions,
                 schedules = schedules,
-                geofences = geofences,
+                blockedWebsites = blockedWebsites,
                 dailyLimits = dailyLimits,
                 nowMillis = nowMillis,
-                timeZoneId = settings.timeZoneId,
                 use24Hour = settings.use24Hour
             )
         }
 
-        // Area Tabs
+        // Area Tabs («الكل» removed; «الجغرافي» replaced by «قفل المواقع الإلكترونية»)
         item {
             val tabs = listOf(
-                0 to "الكل",
-                1 to "القفل الفوري",
-                2 to "المجدول",
-                3 to "الجغرافي",
-                4 to "الحد اليومي",
-                5 to "الإحصائيات",
-                6 to "الإعدادات"
+                TAB_IMMEDIATE to "القفل الفوري",
+                TAB_SCHEDULE to "المجدول",
+                TAB_WEBSITES to "قفل المواقع الإلكترونية",
+                TAB_LIMITS to "الحد اليومي",
+                TAB_STATS to "الإحصائيات",
+                TAB_SETTINGS to "الإعدادات"
             )
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(tabs) { (idx, label) ->
@@ -303,32 +333,61 @@ fun SakinahScreen(
             }
         }
 
-        // Live permission readiness card if core monitoring permissions are missing
-        if (!permStatus.usageAccessGranted || !permStatus.accessibilityGranted) {
+        // Live permission readiness & revocation card if core monitoring permissions are missing or revoked
+        if (revokedNotices.isNotEmpty() || !permStatus.usageAccessGranted || !permStatus.accessibilityGranted || !permStatus.overlayGranted) {
             item {
-                MawaqeetCard(tintColor = tokens.goldContainer, borderColor = tokens.gold.copy(alpha = 0.5f)) {
+                var activePermDialog by remember { mutableStateOf<com.example.platform.PermissionId?>(null) }
+                if (activePermDialog != null) {
+                    com.example.ui.components.PermissionExplanationDialog(
+                        permissionId = activePermDialog!!,
+                        onDismiss = { activePermDialog = null },
+                        onResultVerified = {
+                            permStatus = SakinahPermissionHelper.check(context)
+                            revokedNotices = com.example.platform.PermissionManager.detectAndRecordRevocations(context)
+                        }
+                    )
+                }
+                SakinahCard(tintColor = tokens.goldContainer, borderColor = tokens.gold.copy(alpha = 0.5f)) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("أذونات المراقبة الاختيارية لسكينة", style = MaterialTheme.typography.titleSmall, color = tokens.onGoldContainer)
+                        Text(
+                            if (revokedNotices.isNotEmpty()) "تم سحب بعض صلاحيات سكينة" else "أذونات المراقبة والحماية لسكينة",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = tokens.onGoldContainer
+                        )
+                        if (revokedNotices.isNotEmpty()) {
+                            Text(
+                                revokedNotices.joinToString("\n") { "• سُحبت: ${it.nameAr} — تستمر الجلسات المخزنة دون إنهاء تلقائي." },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.warningColor
+                            )
+                        }
                         Text(
                             buildString {
-                                if (!permStatus.usageAccessGranted) append("• الوصول إلى بيانات الاستخدام غير مفعّل (مطلوب لحساب الحدود اليومية).\n")
-                                if (!permStatus.accessibilityGranted) append("• خدمة إمكانية الوصول غير مفعّلة (تُستخدم فقط لمعرفة اسم التطبيق المفتوح لعرض شاشة التذكير، دون قراءة أي محتوى).")
+                                if (!permStatus.usageAccessGranted) append("• بيانات الاستخدام غير مفعّلة (لحدود الاستخدام اليومي).\n")
+                                if (!permStatus.accessibilityGranted) append("• خدمة إمكانية الوصول غير مفعّلة (للتطبيقات وتقسيم الشاشة وقفل المواقع في المتصفحات المدعومة).\n")
+                                if (!permStatus.overlayGranted) append("• إذن الظهور فوق التطبيقات غير ممنوح (لتغطية النوافذ العائمة وتقسيم الشاشة).")
                             }.trim(),
                             style = MaterialTheme.typography.bodySmall,
                             color = tokens.onGoldContainer
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (!permStatus.usageAccessGranted) {
                                 OutlinedButton(
-                                    onClick = { SakinahPermissionHelper.openUsageAccessSettings(context) },
+                                    onClick = { activePermDialog = com.example.platform.PermissionId.USAGE_ACCESS },
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                ) { Text("بيانات الاستخدام") }
+                                ) { Text("الاستخدام") }
                             }
                             if (!permStatus.accessibilityGranted) {
                                 OutlinedButton(
-                                    onClick = { SakinahPermissionHelper.openAccessibilitySettings(context) },
+                                    onClick = { activePermDialog = com.example.platform.PermissionId.ACCESSIBILITY },
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                ) { Text("إمكانية الوصول") }
+                                ) { Text("الوصول") }
+                            }
+                            if (!permStatus.overlayGranted) {
+                                OutlinedButton(
+                                    onClick = { activePermDialog = com.example.platform.PermissionId.OVERLAY },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                ) { Text("النوافذ") }
                             }
                         }
                     }
@@ -336,32 +395,54 @@ fun SakinahScreen(
             }
         }
 
-        // Active sessions banner if any
-        if (activeSessions.isNotEmpty() && (activeTab == 0 || activeTab == 1)) {
+        // Active sessions banner shown on Immediate & Websites tabs so session state is always visible
+        if (activeSessions.isNotEmpty() && (activeTab == TAB_IMMEDIATE || activeTab == TAB_WEBSITES)) {
             items(activeSessions, key = { "active_${it.id}" }) { sess ->
-                val remainingMs = sess.endEpochMillis?.let { (it - nowMillis).coerceAtLeast(0L) }
-                MawaqeetCard(
+                val remainingMs = if (authorityState.primarySession?.id == sess.id && authorityState.effectiveRemainingMillis != null) {
+                    authorityState.effectiveRemainingMillis
+                } else {
+                    sess.endEpochMillis?.let { (it - nowMillis).coerceAtLeast(0L) }
+                }
+                val scopeSummary = when {
+                    sess.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE && sess.enableWebsiteBlocking -> "قفل الهاتف بالكامل + مواقع"
+                    sess.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE -> "قفل الهاتف بالكامل"
+                    sess.enableAppBlocking && sess.enableWebsiteBlocking -> "تطبيقات + مواقع إلكترونية"
+                    sess.enableWebsiteBlocking -> "قفل المواقع فقط"
+                    else -> "تطبيقات محددة"
+                }
+                SakinahCard(
                     tintColor = tokens.selectedContainer,
                     borderColor = tokens.gold,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(
-                            if (sess.mode == "STRICT") Icons.Rounded.Lock else Icons.Rounded.SelfImprovement,
+                            if (sess.mode == "STRICT") Icons.Rounded.Lock else Icons.Rounded.Shield,
                             contentDescription = null,
                             tint = tokens.goldText
                         )
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(sess.title, style = MaterialTheme.typography.titleSmall, color = tokens.onSelectedContainer)
                             Text(
-                                buildString {
-                                    append(if (sess.mode == "STRICT") "وضع صارم" else "وضع عادي")
-                                    append(" • ")
-                                    append(if (remainingMs != null) FormatUtils.formatCountdown(remainingMs) else "مفتوح المدة")
-                                },
+                                "$scopeSummary • ${if (sess.mode == "STRICT") "صارم" else "عادي"} • ${if (remainingMs != null) FormatUtils.formatCountdown(remainingMs) else "مفتوح المدة"}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tokens.secondaryText
                             )
+                            if (sess.restoredAfterReboot) {
+                                Text(
+                                    if (authorityState.accessibilityConnected) "تمت الاستعادة بعد إعادة التشغيل وفق الموعد الأصلي"
+                                    else "تمت الاستعادة بعد إعادة التشغيل — قد يتأخر ربط خدمة الوصول",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.goldText
+                                )
+                            }
+                            if (sess.clockTamperDetected || authorityState.clockTamperDetected) {
+                                Text(
+                                    "تنبيه: تم رصد تغيير في ساعة الجهاز؛ يستمر التوقيت وفق المرجع الموثوق",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.warningColor
+                                )
+                            }
                         }
                         if (sess.mode != "STRICT") {
                             OutlinedButton(
@@ -381,7 +462,7 @@ fun SakinahScreen(
         }
 
         // 1. Immediate Lock + Presets
-        if (activeTab == 0 || activeTab == 1) {
+        if (activeTab == TAB_IMMEDIATE) {
             item {
                 SakinahSectionHeader("القفل الفوري والجلسات الجاهزة", Icons.Rounded.LockClock) {
                     Button(
@@ -413,7 +494,7 @@ fun SakinahScreen(
                 }
             } else {
                 items(presets, key = { "preset_${it.id}" }) { preset ->
-                    MawaqeetCard(contentPadding = 12.dp) {
+                    SakinahCard(contentPadding = 12.dp) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Box(
                                 modifier = Modifier
@@ -422,28 +503,48 @@ fun SakinahScreen(
                                     .background(accentColorByKey(preset.colorKey).resolve(tokens.isDark).copy(alpha = 0.2f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Rounded.SelfImprovement, contentDescription = null, tint = tokens.accentTextOnCard(preset.colorKey))
+                                Icon(Icons.Rounded.Shield, contentDescription = null, tint = tokens.accentTextOnCard(preset.colorKey))
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(preset.name, style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    "${if (preset.durationMinutes == 0) "مفتوح" else "${preset.durationMinutes} دقيقة"} • ${if (preset.mode == "STRICT") "صارم" else "عادي"}",
+                                    buildString {
+                                        append(
+                                            when {
+                                                preset.restrictionScope == "FULL_PHONE" && preset.enableWebsiteBlocking -> "الهاتف بالكامل + مواقع"
+                                                preset.restrictionScope == "FULL_PHONE" -> "الهاتف بالكامل"
+                                                preset.enableAppBlocking && preset.enableWebsiteBlocking -> "تطبيقات + مواقع"
+                                                preset.enableWebsiteBlocking -> "مواقع فقط"
+                                                else -> "تطبيقات محددة"
+                                            }
+                                        )
+                                        append(" • ")
+                                        append(if (preset.durationMinutes == 0) "مفتوح" else "${preset.durationMinutes} د")
+                                        append(" • ")
+                                        append(if (preset.mode == "STRICT") "صارم" else "عادي")
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = tokens.secondaryText
                                 )
                             }
                             Button(
                                 onClick = {
-                                    val endMs = if (preset.durationMinutes <= 0) null else System.currentTimeMillis() + preset.durationMinutes * 60_000L
+                                    val now = System.currentTimeMillis()
+                                    val endMs = if (preset.durationMinutes <= 0) null else now + preset.durationMinutes * 60_000L
                                     onStartSession(
                                         SakinahActiveSessionEntity(
                                             title = preset.name,
                                             sourceType = "IMMEDIATE",
                                             mode = preset.mode,
-                                            startEpochMillis = System.currentTimeMillis(),
+                                            restrictionScope = preset.restrictionScope,
+                                            startEpochMillis = now,
                                             endEpochMillis = endMs,
                                             blockedPackagesCsv = preset.blockedPackagesCsv,
                                             allowedPackagesCsv = preset.allowedPackagesCsv,
+                                            blockedDomainsCsv = preset.blockedDomainsCsv,
+                                            enableAppBlocking = preset.enableAppBlocking,
+                                            enableWebsiteBlocking = preset.enableWebsiteBlocking,
+                                            scheduledDurationMs = endMs?.let { it - now },
                                             customMessage = preset.customMessage
                                         )
                                     )
@@ -461,7 +562,7 @@ fun SakinahScreen(
         }
 
         // 2. Scheduled Lock
-        if (activeTab == 0 || activeTab == 2) {
+        if (activeTab == TAB_SCHEDULE) {
             item {
                 SakinahSectionHeader("الجداول التلقائية", Icons.Rounded.Schedule) {
                     FilledTonalButton(
@@ -480,7 +581,7 @@ fun SakinahScreen(
                     val sM = sch.startMinutesOfDay % 60
                     val eH = sch.endMinutesOfDay / 60
                     val eM = sch.endMinutesOfDay % 60
-                    MawaqeetCard(onClick = { editingSchedule = sch }, contentPadding = 12.dp) {
+                    SakinahCard(onClick = { editingSchedule = sch }, contentPadding = 12.dp) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(sch.title, style = MaterialTheme.typography.titleSmall)
@@ -506,55 +607,21 @@ fun SakinahScreen(
             }
         }
 
-        // 3. Geofences
-        if (activeTab == 0 || activeTab == 3) {
-            item {
-                SakinahSectionHeader("النطاقات الجغرافية", Icons.Rounded.LocationOn) {
-                    FilledTonalButton(
-                        onClick = { showGeofenceDialog = true },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) { Text("+ موقع") }
-                }
-            }
-            if (geofences.isEmpty()) {
-                item {
-                    MawaqeetEmptyState(Icons.Rounded.MyLocation, "لا توجد نطاقات جغرافية", "حدد موقعاً كالمسجد أو الجامعة لتفعيل سكينة عند الدخول أو الخروج.")
-                }
-            } else {
-                items(geofences, key = { "geo_${it.id}" }) { gf ->
-                    MawaqeetCard(contentPadding = 12.dp) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(gf.name, style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    "نصف القطر ${gf.radiusMeters.toInt()} م • ${if (gf.triggerType == "ENTER") "عند الدخول" else "عند الخروج"}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = tokens.secondaryText
-                                )
-                            }
-                            Switch(checked = gf.isEnabled, onCheckedChange = { onUpsertGeofence(gf.copy(isEnabled = it)) })
-                            IconButton(onClick = { onDeleteGeofence(gf) }) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف النطاق")
-                            }
-                        }
-                    }
-                }
-            }
-            if (activeTab == 3 && geofenceLogs.isNotEmpty()) {
-                item {
-                    Text("سجل آخر 7 أيام", style = MaterialTheme.typography.titleSmall, color = tokens.goldText)
-                }
-                items(geofenceLogs.take(20), key = { "glog_${it.id}" }) { log ->
-                    MawaqeetCard(contentPadding = 10.dp) {
-                        Text("${log.geofenceName} — ${log.eventType}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                        Text(FormatUtils.formatDateShortAr(log.timestampMillis, settings.timeZoneId), style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
-                    }
-                }
-            }
+        // 3. Website Blocking («قفل المواقع الإلكترونية») — independent from App Blocking
+        if (activeTab == TAB_WEBSITES) {
+            websiteBlockingSection(
+                blockedWebsites = blockedWebsites,
+                accessibilityEnabled = permStatus.accessibilityGranted,
+                overlayEnabled = permStatus.overlayGranted,
+                onAddClick = { editingWebsite = null; showWebsiteDialog = true },
+                onEditClick = { editingWebsite = it },
+                onToggleEnabled = { site, enabled -> onToggleBlockedWebsite(site.id, enabled) },
+                onDeleteClick = onDeleteBlockedWebsite
+            )
         }
 
         // 4. Daily Usage Limits
-        if (activeTab == 0 || activeTab == 4) {
+        if (activeTab == TAB_LIMITS) {
             item {
                 SakinahSectionHeader("الحد اليومي للاستخدام", Icons.Rounded.HourglassBottom) {
                     FilledTonalButton(
@@ -577,7 +644,7 @@ fun SakinahScreen(
             } else {
                 items(dailyLimits, key = { "lim_${it.targetKey}" }) { lim ->
                     val pct = (lim.usedMinutesToday.toFloat() / lim.limitMinutes.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    MawaqeetCard(contentPadding = 12.dp) {
+                    SakinahCard(contentPadding = 12.dp) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -612,7 +679,7 @@ fun SakinahScreen(
         }
 
         // 5. Statistics
-        if (activeTab == 0 || activeTab == 5) {
+        if (activeTab == TAB_STATS) {
             item {
                 SakinahSectionHeader("إحصائيات سكينة", Icons.Rounded.BarChart) {}
             }
@@ -624,15 +691,15 @@ fun SakinahScreen(
                     ((end - s.startEpochMillis) / 60_000L).coerceAtLeast(0L)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    MawaqeetCard(modifier = Modifier.weight(1f), contentPadding = 12.dp) {
+                    SakinahCard(modifier = Modifier.weight(1f), contentPadding = 12.dp) {
                         Text(FormatUtils.ltr("$totalSessions"), style = MaterialTheme.typography.headlineSmall, color = tokens.goldText)
                         Text("إجمالي الجلسات", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
                     }
-                    MawaqeetCard(modifier = Modifier.weight(1f), contentPadding = 12.dp) {
+                    SakinahCard(modifier = Modifier.weight(1f), contentPadding = 12.dp) {
                         Text(FormatUtils.ltr("$completedSessions"), style = MaterialTheme.typography.headlineSmall, color = tokens.successColor)
                         Text("جلسات مكتملة", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
                     }
-                    MawaqeetCard(modifier = Modifier.weight(1f), contentPadding = 12.dp) {
+                    SakinahCard(modifier = Modifier.weight(1f), contentPadding = 12.dp) {
                         Text(FormatUtils.ltr("${totalMinutes}د"), style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
                         Text("زمن التركيز", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
                     }
@@ -642,7 +709,7 @@ fun SakinahScreen(
 
         // Honest Android platform limitation disclosure
         item {
-            MawaqeetCard(contentPadding = 12.dp) {
+            SakinahCard(contentPadding = 12.dp) {
                 Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.Info, contentDescription = null, tint = tokens.infoColor, modifier = Modifier.size(18.dp))
                     Text(
@@ -669,10 +736,17 @@ fun SakinahScreen(
     }
 }
 
-private fun showSettingsSubPage(tab: Int) = tab == 6
+internal const val TAB_IMMEDIATE = 1
+internal const val TAB_SCHEDULE = 2
+internal const val TAB_WEBSITES = 3
+internal const val TAB_LIMITS = 4
+internal const val TAB_STATS = 5
+internal const val TAB_SETTINGS = 6
+
+private fun showSettingsSubPage(tab: Int) = tab == TAB_SETTINGS
 
 @Composable
-private fun SakinahSectionHeader(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, trailing: @Composable () -> Unit) {
+internal fun SakinahSectionHeader(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, trailing: @Composable () -> Unit) {
     val tokens = LocalMawaqeetTokens.current
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
@@ -689,10 +763,9 @@ private fun SakinahSectionHeader(title: String, icon: androidx.compose.ui.graphi
 private fun SakinahSummaryCarousel(
     activeSessions: List<SakinahActiveSessionEntity>,
     schedules: List<SakinahScheduleEntity>,
-    geofences: List<SakinahGeofenceEntity>,
+    blockedWebsites: List<SakinahBlockedWebsiteEntity>,
     dailyLimits: List<SakinahDailyLimitEntity>,
     nowMillis: Long,
-    timeZoneId: String,
     use24Hour: Boolean
 ) {
     val tokens = LocalMawaqeetTokens.current
@@ -716,12 +789,12 @@ private fun SakinahSummaryCarousel(
     val activeSchedulesCount = schedules.count { !it.isPaused }
     val firstActive = activeSessions.firstOrNull()
     val nextSchedule = schedules.firstOrNull { !it.isPaused }
-    val activeGeos = geofences.count { it.isEnabled }
+    val activeSites = blockedWebsites.count { it.isEnabled }
     val totalFocusMins = activeSessions.sumOf { s -> ((nowMillis - s.startEpochMillis) / 60_000L).coerceAtLeast(0L) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         HorizontalPager(state = pagerState, modifier = Modifier.fillMaxWidth()) { page ->
-            MawaqeetCard(
+            SakinahCard(
                 tintColor = if (page == 0 && firstActive != null) tokens.selectedContainer else null,
                 borderColor = tokens.gold.copy(alpha = 0.4f),
                 modifier = Modifier.fillMaxWidth()
@@ -761,9 +834,9 @@ private fun SakinahSummaryCarousel(
                         )
                     }
                     else -> {
-                        Text("النطاقات والحدود اليومية", style = MaterialTheme.typography.labelMedium, color = tokens.goldText)
-                        Text("$activeGeos نطاقات • ${dailyLimits.count { it.isEnabled }} حدود يومية", style = MaterialTheme.typography.titleMedium)
-                        Text("سجل النطاقات محفوظ لآخر 7 أيام", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
+                        Text("قفل المواقع والحدود اليومية", style = MaterialTheme.typography.labelMedium, color = tokens.goldText)
+                        Text("$activeSites مواقع • ${dailyLimits.count { it.isEnabled }} حدود يومية", style = MaterialTheme.typography.titleMedium)
+                        Text("إدارة مستقلة لقفل المواقع الإلكترونية والتطبيقات", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
                     }
                 }
             }
@@ -860,20 +933,37 @@ private fun InstalledAppPickerDialog(
 @Composable
 private fun StartImmediateLockDialog(
     installedApps: List<InstalledAppInfo>,
-    presets: List<SakinahPresetEntity>,
+    blockedWebsites: List<SakinahBlockedWebsiteEntity>,
     defaultPhrase: String,
     defaultBlocked: Set<String>,
     onDismiss: () -> Unit,
-    onStart: (String, Int, String, Set<String>, String) -> Unit
+    onStart: (
+        title: String,
+        durationMin: Int,
+        mode: String,
+        scope: String,
+        blockedApps: Set<String>,
+        blockedDomains: Set<String>,
+        enableApps: Boolean,
+        enableWebsites: Boolean,
+        phrase: String
+    ) -> Unit
 ) {
     var title by remember { mutableStateOf("جلسة تركيز") }
     var duration by remember { mutableIntStateOf(30) }
     var customMin by remember { mutableStateOf("30") }
     var mode by remember { mutableStateOf("NORMAL") }
+    var scope by remember { mutableStateOf("SELECTED_APPS") }
+    var enableApps by remember { mutableStateOf(true) }
+    var enableWebsites by remember { mutableStateOf(blockedWebsites.any { it.isEnabled }) }
     var phrase by remember { mutableStateOf(defaultPhrase) }
     var showCustom by remember { mutableStateOf(false) }
 
+    val enabledDomains = remember(blockedWebsites) {
+        blockedWebsites.filter { it.isEnabled }.map { it.normalizedDomain }.toSet()
+    }
     val durations = listOf(15 to "15 د", 30 to "30 د", 45 to "45 د", 60 to "1 س", 120 to "2 س", 180 to "3 س", 300 to "5 س", 0 to "مفتوح")
+    val canStart = scope == "FULL_PHONE" || enableApps || enableWebsites
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -881,6 +971,56 @@ private fun StartImmediateLockDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("اسم الجلسة") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("نطاق التقييد", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = scope == "SELECTED_APPS",
+                        onClick = { scope = "SELECTED_APPS" },
+                        label = { Text("مخصص (تطبيقات / مواقع)") },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    )
+                    FilterChip(
+                        selected = scope == "FULL_PHONE",
+                        onClick = { scope = "FULL_PHONE" },
+                        label = { Text("الهاتف بالكامل") },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    )
+                }
+                if (scope == "SELECTED_APPS") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = enableApps,
+                            onClick = { enableApps = !enableApps },
+                            label = { Text("التطبيقات (${defaultBlocked.size})") },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        )
+                        FilterChip(
+                            selected = enableWebsites,
+                            onClick = { enableWebsites = !enableWebsites },
+                            label = { Text("المواقع (${enabledDomains.size})") },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        )
+                    }
+                    if (!enableApps && !enableWebsites) {
+                        Text(
+                            "اختر تقييد التطبيقات أو المواقع الإلكترونية أو كليهما.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = LocalMawaqeetTokens.current.errorColor
+                        )
+                    }
+                } else {
+                    Text(
+                        "يقيد الاستخدام العادي للهاتف مع بقاء مكالمات الطوارئ متاحة دائماً.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = LocalMawaqeetTokens.current.goldText
+                    )
+                    FilterChip(
+                        selected = enableWebsites,
+                        onClick = { enableWebsites = !enableWebsites },
+                        label = { Text("تفعيل قفل المواقع أيضاً (${enabledDomains.size})") },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    )
+                }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(durations) { (min, lbl) ->
                         FilterChip(selected = !showCustom && duration == min, onClick = { showCustom = false; duration = min }, label = { Text(lbl) }, modifier = Modifier.heightIn(min = 48.dp))
@@ -897,14 +1037,29 @@ private fun StartImmediateLockDialog(
                     FilterChip(selected = mode == "STRICT", onClick = { mode = "STRICT" }, label = { Text("صارم") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
                 }
                 OutlinedTextField(value = phrase, onValueChange = { phrase = it }, label = { Text("رسالة التذكير") }, maxLines = 2, modifier = Modifier.fillMaxWidth())
-                Text("التطبيقات المحظورة الحالية: ${defaultBlocked.size} (من أصل ${installedApps.size})", style = MaterialTheme.typography.labelSmall)
+                if (scope == "SELECTED_APPS" && enableApps) {
+                    Text("التطبيقات المحظورة: ${defaultBlocked.size} (من أصل ${installedApps.size})", style = MaterialTheme.typography.labelSmall)
+                }
             }
         },
         confirmButton = {
-            Button(onClick = {
-                val mins = if (showCustom) customMin.toIntOrNull() ?: 30 else duration
-                onStart(title.ifBlank { "جلسة تركيز" }, mins, mode, defaultBlocked, phrase)
-            }) { Text("بدء") }
+            Button(
+                enabled = canStart,
+                onClick = {
+                    val mins = if (showCustom) customMin.toIntOrNull() ?: 30 else duration
+                    onStart(
+                        title.ifBlank { "جلسة تركيز" },
+                        mins,
+                        mode,
+                        scope,
+                        if (enableApps || scope == "FULL_PHONE") defaultBlocked else emptySet(),
+                        if (enableWebsites) enabledDomains else emptySet(),
+                        scope == "FULL_PHONE" || enableApps,
+                        enableWebsites,
+                        phrase
+                    )
+                }
+            ) { Text("بدء") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
     )
@@ -919,6 +1074,9 @@ private fun CreatePresetDialog(
     var name by remember { mutableStateOf("") }
     var duration by remember { mutableStateOf("45") }
     var mode by remember { mutableStateOf("NORMAL") }
+    var scope by remember { mutableStateOf("SELECTED_APPS") }
+    var enableApps by remember { mutableStateOf(true) }
+    var enableWebsites by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf("وقتك أمانة — استمر في تركيزك") }
 
     AlertDialog(
@@ -929,6 +1087,23 @@ private fun CreatePresetDialog(
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("الاسم") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = duration, onValueChange = { duration = it.filter(Char::isDigit) }, label = { Text("المدة بالدقائق (0 = مفتوح)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = scope == "SELECTED_APPS", onClick = { scope = "SELECTED_APPS" }, label = { Text("مخصص") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                    FilterChip(selected = scope == "FULL_PHONE", onClick = { scope = "FULL_PHONE" }, label = { Text("الهاتف بالكامل") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                }
+                if (scope == "SELECTED_APPS") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = enableApps, onClick = { enableApps = !enableApps }, label = { Text("تطبيقات") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                        FilterChip(selected = enableWebsites, onClick = { enableWebsites = !enableWebsites }, label = { Text("مواقع") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                    }
+                } else {
+                    FilterChip(
+                        selected = enableWebsites,
+                        onClick = { enableWebsites = !enableWebsites },
+                        label = { Text("يشمل قفل المواقع الإلكترونية") },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = mode == "NORMAL", onClick = { mode = "NORMAL" }, label = { Text("عادي") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
                     FilterChip(selected = mode == "STRICT", onClick = { mode = "STRICT" }, label = { Text("صارم") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
                 }
@@ -937,8 +1112,20 @@ private fun CreatePresetDialog(
         },
         confirmButton = {
             Button(
-                enabled = name.isNotBlank(),
-                onClick = { onSave(SakinahPresetEntity(name = name.trim(), durationMinutes = duration.toIntOrNull() ?: 30, mode = mode, customMessage = msg)) }
+                enabled = name.isNotBlank() && (scope == "FULL_PHONE" || enableApps || enableWebsites),
+                onClick = {
+                    onSave(
+                        SakinahPresetEntity(
+                            name = name.trim(),
+                            durationMinutes = duration.toIntOrNull() ?: 30,
+                            mode = mode,
+                            restrictionScope = scope,
+                            enableAppBlocking = scope == "FULL_PHONE" || enableApps,
+                            enableWebsiteBlocking = enableWebsites,
+                            customMessage = msg
+                        )
+                    )
+                }
             ) { Text("حفظ") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
@@ -985,56 +1172,6 @@ private fun ScheduleEditorDialog(
                 onClick = {
                     val base = existing ?: SakinahScheduleEntity(title = title.trim(), startMinutesOfDay = startHour * 60, endMinutesOfDay = endHour * 60)
                     onSave(base.copy(title = title.trim(), startMinutesOfDay = startHour * 60, endMinutesOfDay = endHour * 60, mode = mode))
-                }
-            ) { Text("حفظ") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
-    )
-}
-
-@Composable
-private fun GeofenceEditorDialog(
-    defaultLat: Double,
-    defaultLon: Double,
-    onDismiss: () -> Unit,
-    onSave: (SakinahGeofenceEntity) -> Unit
-) {
-    var name by remember { mutableStateOf("") }
-    var radius by remember { mutableStateOf("200") }
-    var lat by remember { mutableStateOf(defaultLat.toString()) }
-    var lon by remember { mutableStateOf(defaultLon.toString()) }
-    var trigger by remember { mutableStateOf("ENTER") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("إضافة نطاق جغرافي") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("اسم الموقع (مثل: المسجد)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = radius, onValueChange = { radius = it.filter(Char::isDigit) }, label = { Text("نصف القطر بالمتر") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = lat, onValueChange = { lat = it }, label = { Text("خط العرض") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = lon, onValueChange = { lon = it }, label = { Text("خط الطول") }, singleLine = true, modifier = Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = trigger == "ENTER", onClick = { trigger = "ENTER" }, label = { Text("عند الدخول") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
-                    FilterChip(selected = trigger == "EXIT", onClick = { trigger = "EXIT" }, label = { Text("عند الخروج") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = name.isNotBlank(),
-                onClick = {
-                    onSave(
-                        SakinahGeofenceEntity(
-                            name = name.trim(),
-                            latitude = lat.toDoubleOrNull() ?: defaultLat,
-                            longitude = lon.toDoubleOrNull() ?: defaultLon,
-                            radiusMeters = (radius.toDoubleOrNull() ?: 200.0).coerceIn(50.0, 10_000.0),
-                            triggerType = trigger
-                        )
-                    )
                 }
             ) { Text("حفظ") }
         },

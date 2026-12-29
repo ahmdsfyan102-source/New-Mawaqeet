@@ -57,8 +57,7 @@ class MawaqeetExtendedRepository(
     val sakinahPresetsFlow: Flow<List<SakinahPresetEntity>> = sakinahDao.observePresets()
     val sakinahSchedulesFlow: Flow<List<SakinahScheduleEntity>> = sakinahDao.observeSchedules()
     val sakinahSessionsFlow: Flow<List<SakinahActiveSessionEntity>> = sakinahDao.observeSessions()
-    val sakinahGeofencesFlow: Flow<List<SakinahGeofenceEntity>> = sakinahDao.observeGeofences()
-    val sakinahGeofenceLogsFlow: Flow<List<SakinahGeofenceLogEntity>> = sakinahDao.observeGeofenceLogs()
+    val sakinahBlockedWebsitesFlow: Flow<List<SakinahBlockedWebsiteEntity>> = sakinahDao.observeBlockedWebsites()
     val sakinahDailyLimitsFlow: Flow<List<SakinahDailyLimitEntity>> = sakinahDao.observeDailyLimits()
 
     val notificationGroupsFlow: Flow<List<NotificationGroupEntity>> = sysDao.observeNotificationGroups()
@@ -77,6 +76,7 @@ class MawaqeetExtendedRepository(
             NotificationGroupEntity("STUDY", "الدراسة والاختبارات"),
             NotificationGroupEntity("TRAVEL", "السفر والرحلات"),
             NotificationGroupEntity("TASKS", "المهام"),
+            NotificationGroupEntity("NOTES", "الملاحظات"),
             NotificationGroupEntity("SAKINAH", "سكينة والتركيز")
         )
         sysDao.insertDefaultGroupsIgnore(defaultGroups)
@@ -99,8 +99,6 @@ class MawaqeetExtendedRepository(
         val now = System.currentTimeMillis()
         // Auto-purge 30-day expired notes Trash
         notesExtDao.purgeExpiredTrash(now - 30L * 86_400_000L)
-        // Auto-clean 7-day geofence logs
-        sakinahDao.purgeOldGeofenceLogs(now - 7L * 86_400_000L)
         // Midnight reset for Sakinah daily usage limits
         sakinahDao.resetDailyLimitsForNewDay(today)
         // Apply overdue tasks policy (ONLY move if user explicitly opted into AUTO_MOVE_NEXT_DAY)
@@ -415,11 +413,12 @@ class MawaqeetExtendedRepository(
     suspend fun deleteSakinahSchedule(sched: SakinahScheduleEntity) = sakinahDao.deleteSchedule(sched)
     suspend fun startSakinahSession(session: SakinahActiveSessionEntity): Long = sakinahDao.upsertSession(session)
     suspend fun stopSakinahSession(id: Long, reason: String) = sakinahDao.finishSession(id, reason, System.currentTimeMillis())
-    suspend fun upsertSakinahGeofence(g: SakinahGeofenceEntity) = sakinahDao.upsertGeofence(g)
-    suspend fun deleteSakinahGeofence(g: SakinahGeofenceEntity) = sakinahDao.deleteGeofence(g)
-    suspend fun logGeofenceEvent(gId: Long, name: String, type: String, details: String = "") {
-        sakinahDao.insertGeofenceLog(SakinahGeofenceLogEntity(geofenceId = gId, geofenceName = name, eventType = type, details = details))
-    }
+    suspend fun upsertBlockedWebsite(item: SakinahBlockedWebsiteEntity) = sakinahDao.upsertBlockedWebsite(item)
+    suspend fun deleteBlockedWebsite(item: SakinahBlockedWebsiteEntity) = sakinahDao.deleteBlockedWebsite(item)
+    suspend fun setBlockedWebsiteEnabled(id: Long, enabled: Boolean) =
+        sakinahDao.setBlockedWebsiteEnabled(id, enabled, System.currentTimeMillis())
+    suspend fun findBlockedWebsiteByDomain(domain: String): SakinahBlockedWebsiteEntity? =
+        sakinahDao.findBlockedWebsiteByDomain(domain)
     suspend fun upsertDailyLimit(limit: SakinahDailyLimitEntity) = sakinahDao.upsertDailyLimit(limit)
     suspend fun deleteDailyLimit(limit: SakinahDailyLimitEntity) = sakinahDao.deleteDailyLimit(limit)
 
@@ -469,7 +468,7 @@ class MawaqeetExtendedRepository(
                 "trips", "trip_stops", "trip_bookings", "trip_travelers", "trip_attachments", "trip_reminders", "trip_prep_tasks",
                 "prayer_notifications", "medication_reminders",
                 "sakinah_app_lists", "sakinah_presets", "sakinah_schedules", "sakinah_active_sessions",
-                "sakinah_geofences", "sakinah_geofence_logs", "sakinah_daily_limits",
+                "sakinah_blocked_websites", "sakinah_daily_limits",
                 "tasbeeh_items", "dhikr_items", "ballighoo_items", "notification_groups"
             )
             val sdb = db.openHelper.writableDatabase

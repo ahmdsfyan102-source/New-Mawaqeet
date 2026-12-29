@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.view.WindowManager
@@ -24,6 +25,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -33,13 +35,17 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.platform.AppLockHelper
 import com.example.platform.LocalCrypto
+import com.example.platform.MawaqeetWidgetRenderer
 import com.example.platform.PatternLockGrid
 import com.example.platform.PrayerCountdownNotifier
 import com.example.ui.MainViewModel
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetFloatingBottomBar
 import com.example.ui.components.MawaqeetScreenBackground
+import com.example.ui.components.MawaqeetStartupScreen
 import com.example.ui.components.MawaqeetTopBar
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.example.ui.screens.adhkar.AdhkarHubScreen
 import com.example.ui.screens.adhkar.AdhkarListScreen
 import com.example.ui.screens.adhkar.MosqueAdhkarHubScreen
@@ -58,8 +64,8 @@ import com.example.ui.screens.study.StudyScreen
 import com.example.ui.screens.tasbeeh.TasbeehScreen
 import com.example.ui.screens.tasks.TasksScreen
 import com.example.ui.theme.*
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.Flow
 
 class MainActivity : FragmentActivity() {
     private val pendingRouteState = mutableStateOf<String?>(null)
@@ -82,6 +88,16 @@ class MainActivity : FragmentActivity() {
         setIntent(intent)
         intent.getStringExtra(PrayerCountdownNotifier.EXTRA_OPEN_ROUTE)?.let {
             pendingRouteState.value = it
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        lifecycleScope.launch(Dispatchers.IO) {
+            MawaqeetWidgetRenderer.updateAllWidgetsSuspend(applicationContext)
+            com.example.platform.MawaqeetTasksWidget.requestRefresh(applicationContext)
+            com.example.platform.MawaqeetNotesWidget.requestRefresh(applicationContext)
+            com.example.platform.MawaqeetTasbihWidget.requestRefresh(applicationContext)
         }
     }
 }
@@ -114,6 +130,7 @@ private fun MawaqeetRootApp(
     val route = backEntry?.destination?.route ?: "home"
 
     val isLoaded by vm.isLoaded.collectAsStateWithLifecycle()
+    val initError by vm.initError.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val nowMillis by vm.nowMillis.collectAsStateWhen(
         active = route in setOf("home", "obligatory_prayers", "sakinah", "financial", "normal_appointments", "study", "travel"),
@@ -349,8 +366,9 @@ private fun MawaqeetRootApp(
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     vm.refreshLocationIfNeeded()
+                    val suppressRelock = com.example.platform.SystemIntentGuard.consumeIfSuppressed()
                     val s = currentSettings
-                    if (s.appLockEnabled && AppLockHelper.shouldRelock(
+                    if (!suppressRelock && s.appLockEnabled && AppLockHelper.shouldRelock(
                             lastBackgroundedMillis,
                             System.currentTimeMillis(),
                             s.appLockTimeoutSeconds
@@ -404,11 +422,10 @@ private fun MawaqeetRootApp(
             )
         }
         if (!isLoaded) {
-            MawaqeetScreenBackground {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            }
+            MawaqeetStartupScreen(
+                errorMessage = initError,
+                onRetry = vm::retryInitialization
+            )
             return@MawaqeetTheme
         }
 
@@ -436,11 +453,18 @@ private fun MawaqeetRootApp(
         }
 
         val isRootDestination = route in PRIMARY_TAB_ROOTS
+        var hideBottomBarForNoteEditor by remember { mutableStateOf(false) }
 
-        LaunchedEffect(pendingDeepLinkRoute) {
+        LaunchedEffect(pendingDeepLinkRoute, isLoaded) {
             val target = pendingDeepLinkRoute
-            if (!target.isNullOrBlank()) {
-                navController.navigate(target) { launchSingleTop = true }
+            if (isLoaded && !target.isNullOrBlank()) {
+                runCatching {
+                    navController.navigate(target) {
+                        popUpTo("home") { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                }
                 onDeepLinkConsumed()
             }
         }
@@ -666,6 +690,8 @@ private fun MawaqeetRootApp(
                             customSounds = customSounds,
                             onUpdateSettings = vm::updateSettings,
                             onUpsertNote = vm::upsertNote,
+                            onUpsertNoteReturningId = vm::upsertNoteReturningId,
+                            onEditorOpenChanged = { hideBottomBarForNoteEditor = it },
                             onDeleteNotePermanent = vm::deleteNotePermanent,
                             onTrashNotes = vm::trashNotes,
                             onRestoreNotes = vm::restoreNotes,
@@ -690,8 +716,8 @@ private fun MawaqeetRootApp(
                             presets = sakinahPresets,
                             schedules = sakinahSchedules,
                             sessions = sakinahSessions,
-                            geofences = sakinahGeofences,
-                            geofenceLogs = sakinahGeofenceLogs,
+                            blockedWebsites = sakinahBlockedWebsites,
+                            authorityState = sakinahAuthorityState,
                             dailyLimits = sakinahDailyLimits,
                             nowMillis = nowMillis,
                             onUpdateSettings = vm::updateSettings,
@@ -703,8 +729,9 @@ private fun MawaqeetRootApp(
                             onDeleteSchedule = vm::deleteSakinahSchedule,
                             onStartSession = vm::startSakinahSession,
                             onStopSession = vm::stopSakinahSession,
-                            onUpsertGeofence = vm::upsertSakinahGeofence,
-                            onDeleteGeofence = vm::deleteSakinahGeofence,
+                            onUpsertBlockedWebsite = vm::upsertBlockedWebsite,
+                            onDeleteBlockedWebsite = vm::deleteBlockedWebsite,
+                            onToggleBlockedWebsite = vm::toggleBlockedWebsite,
                             onUpsertDailyLimit = vm::upsertDailyLimit,
                             onDeleteDailyLimit = vm::deleteDailyLimit
                         )
@@ -892,19 +919,21 @@ private fun MawaqeetRootApp(
                 }
             }
 
-            // Customizable Floating navigation bar (4-6 items, Home fixed)
-            MawaqeetFloatingBottomBar(
-                items = bottomNavItems,
-                currentRoute = route,
-                onNavigate = { target ->
-                    if (route != target) {
-                        navController.navigate(target) {
-                            launchSingleTop = true
+            // Customizable Floating navigation bar (hidden only during full-screen Note view/edit canvas)
+            if (!(route == "notes" && hideBottomBarForNoteEditor)) {
+                MawaqeetFloatingBottomBar(
+                    items = bottomNavItems,
+                    currentRoute = route,
+                    onNavigate = { target ->
+                        if (route != target) {
+                            navController.navigate(target) {
+                                launchSingleTop = true
+                            }
                         }
-                    }
-                },
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
         }
     }
 }
@@ -1027,16 +1056,3 @@ private fun AppLockGate(
         }
     }
 }
-
-
-/**
- * Subscribe to a Room-backed state stream only while its destination is visible.
- * Inactive screens retain their last ViewModel value but do not keep DAO observers alive.
- */
-@Composable
-private fun <T> Flow<T>.collectAsStateWhen(
-    active: Boolean,
-    initialValue: T
-) = remember(this, active) {
-    if (active) this else flowOf(initialValue)
-}.collectAsStateWithLifecycle(initialValue = initialValue)

@@ -1,15 +1,17 @@
 package com.example
 
 import android.app.Application
+import android.os.UserManager
 import android.util.Log
+import com.example.data.local.GeoNamesStore
 import com.example.data.local.MawaqeetDatabase
 import com.example.data.local.MawaqeetExtendedRepository
 import com.example.data.local.MawaqeetRepository
-import com.example.data.local.GeoNamesStore
 import com.example.domain.location.OfflineTimeZoneResolver
 import com.example.platform.LocationTrackingManager
 import com.example.platform.PrayerCountdownNotifier
 import com.example.platform.ReminderScheduler
+import com.example.platform.SakinahSessionAuthority
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,9 +32,31 @@ class MawaqeetApp : Application() {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    @Volatile
+    private var unlockedStartupExecuted = false
+
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        // Guard against Direct Boot (LOCKED_BOOT_COMPLETED) where credential-protected
+        // Room storage is not yet accessible. BootRecoveryReceiver triggers reconciliation
+        // once ACTION_USER_UNLOCKED / ACTION_BOOT_COMPLETED fires.
+        if (isUserUnlockedSafely()) {
+            startUnlockedInitialization()
+        }
+    }
+
+    fun isUserUnlockedSafely(): Boolean {
+        val um = getSystemService(UserManager::class.java) ?: return true
+        return runCatching { um.isUserUnlocked }.getOrDefault(true)
+    }
+
+    fun startUnlockedInitialization() {
+        if (unlockedStartupExecuted) return
+        synchronized(this) {
+            if (unlockedStartupExecuted) return
+            unlockedStartupExecuted = true
+        }
         appScope.launch {
             // Fast critical path: Room init + notification channels + persistent prayer countdown
             container.repository.ensureInitialized()
@@ -43,12 +67,21 @@ class MawaqeetApp : Application() {
             PrayerCountdownNotifier.ensureChannel(applicationContext)
             runCatching { PrayerCountdownNotifier.update(applicationContext, settings, configs) }
 
+            // Reconcile Sakinah session authority immediately on startup/process recreation
+            runCatching {
+                SakinahSessionAuthority.reconcile(applicationContext, "APP_START")
+            }.onFailure {
+                Log.w("Mawaqeet", "Sakinah session reconcile skipped at startup.", it)
+            }
+
             // Defer heavy non-critical startup tasks so first frame renders immediately
             delay(1_200L)
-            container.extendedRepository.runDailyMaintenance(settings.timeZoneId)
-            LocationTrackingManager.reconcile(applicationContext, settings)
+            runCatching { container.extendedRepository.runDailyMaintenance(settings.timeZoneId) }
+                .onFailure { Log.e("Mawaqeet", "Daily maintenance failed; continuing reminder setup.", it) }
             runCatching { com.example.platform.ReminderReconciler.reconcileAll(applicationContext) }
-            runCatching { com.example.platform.SakinahGeofenceManager.reconcileGeofences(applicationContext) }
+                .onFailure { Log.e("Mawaqeet", "Reminder reconciliation failed at startup.", it) }
+            runCatching { LocationTrackingManager.reconcile(applicationContext, settings) }
+                .onFailure { Log.e("Mawaqeet", "Location reconciliation failed.", it) }
             runCatching { com.example.platform.SakinahScheduler.ensurePeriodicSync(applicationContext) }
                 .onFailure { Log.w("Mawaqeet", "Sakinah periodic sync skipped: WorkManager unavailable.", it) }
             runCatching { com.example.platform.SakinahScheduler.runImmediateSync(applicationContext) }

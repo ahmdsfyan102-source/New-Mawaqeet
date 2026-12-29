@@ -42,14 +42,19 @@ class FloatingDhikrService : Service() {
     private val shuffleCycle = DhikrShuffleCycle()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val notification = NotificationCompat.Builder(this, NotificationChannels.ADHKAR)
-            .setSmallIcon(R.mipmap.ic_launcher)
+        ReminderScheduler(this).ensureNotificationChannels()
+        val largeIcon = NotificationIconHelper.roundedLargeIcon(this)
+        val notification = NotificationCompat.Builder(this, NotificationChannels.ADHKAR_SERVICE)
+            .setSmallIcon(R.drawable.ic_notif_adhkar)
+            .apply { if (largeIcon != null) setLargeIcon(largeIcon) }
             .setContentTitle("واذكروا الله")
             .setContentText("تذكير الأذكار العائمة مفعّل محلياً")
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
             .setOngoing(true)
             .build()
-        startForeground(7701, notification)
+        startForeground(NOTIFICATION_ID, notification)
 
         if (!Settings.canDrawOverlays(this)) {
             stopSelf()
@@ -205,6 +210,10 @@ class FloatingDhikrService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        const val NOTIFICATION_ID = 7731
+    }
 }
 
 /**

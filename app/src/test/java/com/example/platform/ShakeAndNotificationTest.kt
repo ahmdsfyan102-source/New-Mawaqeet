@@ -21,13 +21,14 @@ import java.time.ZonedDateTime
 class ShakeAndNotificationTest {
 
     @Test
-    fun `ShakeThresholdFilter ignores walking noise and triggers on 3 strong spaced shakes`() {
+    fun `ShakeThresholdFilter ignores walking noise and enforces minimum 10 spaced shakes`() {
         val filter = ShakeThresholdFilter(
             gThreshold = 2.35f,
-            requiredShakes = 3,
+            requiredShakes = 3, // normalized up to minimum 10
             minPeakIntervalMs = 220L,
-            windowMs = 2_600L
+            idleTimeoutMs = 3_500L
         )
+        assertEquals(10, filter.requiredShakes)
         val g = SensorManager.GRAVITY_EARTH
 
         // Normal walking / holding phone (~1.1g .. 1.6g)
@@ -42,24 +43,28 @@ class ShakeAndNotificationTest {
         assertFalse(filter.onAcceleration(2.9f * g, 0f, 0f, 1_600L))
         assertEquals(1, filter.currentShakeCount(1_650L))
 
-        // Second strong shake
-        assertFalse(filter.onAcceleration(0f, 2.8f * g, 0f, 1_900L))
-        assertEquals(2, filter.currentShakeCount(1_950L))
+        // Shakes 2..9 must not confirm yet
+        var ts = 1_900L
+        for (expected in 2..9) {
+            assertFalse(filter.onAcceleration(0f, 2.8f * g, 0f, ts))
+            assertEquals(expected, filter.currentShakeCount(ts + 50L))
+            ts += 400L
+        }
 
-        // Third strong shake inside window -> CONFIRMED!
-        assertTrue(filter.onAcceleration(0f, 0f, 3.0f * g, 2_300L))
+        // 10th strong shake -> CONFIRMED!
+        assertTrue(filter.onAcceleration(0f, 0f, 3.0f * g, ts))
         // Resets immediately after confirmation
-        assertEquals(0, filter.currentShakeCount(2_310L))
+        assertEquals(0, filter.currentShakeCount(ts + 10L))
     }
 
     @Test
-    fun `ShakeThresholdFilter expires old peaks outside window`() {
-        val filter = ShakeThresholdFilter(requiredShakes = 3, windowMs = 2_000L)
+    fun `ShakeThresholdFilter resets after idle timeout`() {
+        val filter = ShakeThresholdFilter(requiredShakes = 10, idleTimeoutMs = 2_000L)
         val g = SensorManager.GRAVITY_EARTH
 
         assertFalse(filter.onAcceleration(3.0f * g, 0f, 0f, 1_000L))
         assertFalse(filter.onAcceleration(3.0f * g, 0f, 0f, 1_500L))
-        // Wait past windowMs so both prior peaks expire
+        // Wait past idleTimeoutMs so prior count resets
         assertFalse(filter.onAcceleration(3.0f * g, 0f, 0f, 4_000L))
         assertEquals(1, filter.currentShakeCount(4_010L))
     }

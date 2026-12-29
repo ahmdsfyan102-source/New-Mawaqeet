@@ -9,58 +9,131 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.flow.first
-import kotlin.math.*
 
 data class SakinahBlockDecision(
     val shouldBlock: Boolean,
     val title: String = "",
     val message: String = "",
     val strict: Boolean = false,
-    val reasonType: String = ""
+    val fullPhone: Boolean = false,
+    val reasonType: String = "",
+    val endEpochMillis: Long? = null,
+    val sessionId: Long = 0L,
+    val blockedDomain: String? = null,
+    val blockedPackage: String? = null
+)
+
+/**
+ * Snapshot of an interactive window reported by AccessibilityService.getWindows()
+ * (split-screen pane, freeform pop-up window, PiP window, or floating app overlay).
+ */
+data class InteractiveWindowDescriptor(
+    val windowId: Int,
+    val packageName: String,
+    val isFocused: Boolean = false,
+    val isActive: Boolean = false,
+    val isInPictureInPicture: Boolean = false,
+    val windowType: Int = 1, // AccessibilityWindowInfo.TYPE_APPLICATION = 1
+    val widthPx: Int = 0,
+    val heightPx: Int = 0,
+    val isHomeLauncher: Boolean = false,
+    val isCriticalSafety: Boolean = false
 )
 
 /**
  * Pure + Android-integrated evaluation engine for Sakinah:
+ * - Supports SELECTED_APPS (apps only, websites only, or both) and FULL_PHONE scopes
+ * - Evaluates all visible interactive windows (split-screen / freeform / PiP / pop-up)
+ *   so visibility of SakinahBlockActivity is NEVER treated as proof the device is locked
  * - Reads real daily foreground usage from UsageStatsManager (when permission is granted)
- * - Unions blocked packages across active immediate sessions, scheduled sessions, geofences, and daily limits
- * - Never blocks system settings, package installer, dialer, emergency, launchers, or MAWAQEET itself
+ * - NEVER blocks emergency calling, emergency services, critical OS permission/recovery flows,
+ *   Accessibility recovery, or MAWAQEET itself.
  */
 object SakinahUsageMonitor {
 
-    private val NEVER_BLOCK_EXACT = setOf(
+    const val SCOPE_SELECTED_APPS = "SELECTED_APPS"
+    const val SCOPE_FULL_PHONE = "FULL_PHONE"
+
+    /** Packages that must NEVER be blocked under any circumstance (safety & OS integrity). */
+    private val EMERGENCY_AND_CRITICAL_SYSTEM = setOf(
         "com.android.settings",
+        "com.oppo.settings",
+        "com.coloros.safecenter",
+        "com.oplus.safecenter",
+        "com.coloros.securitypermission",
+        "com.oplus.securitypermission",
+        "com.miui.securitycenter",
+        "com.samsung.android.lool",
+        "com.samsung.android.settings",
         "com.android.packageinstaller",
         "com.google.android.packageinstaller",
         "com.android.permissioncontroller",
         "com.google.android.permissioncontroller",
-        "com.android.systemui",
         "com.android.emergency",
+        "com.google.android.apps.safetyhub",
         "com.android.phone",
+        "com.android.server.telecom",
+        "com.android.incallui",
+        "com.samsung.android.incallui",
         "com.android.dialer",
-        "com.google.android.dialer"
+        "com.google.android.dialer",
+        "com.samsung.android.dialer",
+        "com.android.cellbroadcastreceiver",
+        "com.google.android.cellbroadcastreceiver",
+        "com.android.inputmethod.latin",
+        "com.google.android.inputmethod.latin",
+        "com.samsung.android.honeyboard"
     )
 
-    fun isProtectedSystemPackage(context: Context, pkg: String): Boolean {
-        if (pkg.isBlank()) return true
-        if (pkg == context.packageName) return true
-        if (pkg in NEVER_BLOCK_EXACT) return true
+    private val KNOWN_SYSTEM_UI_PACKAGES = setOf(
+        "com.android.systemui"
+    )
+
+    fun isHomeLauncherPackage(context: Context, pkg: String): Boolean {
+        if (pkg.isBlank()) return false
         val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        val launcherPkg = runCatching {
+        val resolveInfo = runCatching {
             context.packageManager.resolveActivity(homeIntent, 0)?.activityInfo?.packageName
         }.getOrNull()
-        if (pkg == launcherPkg) return true
+        if (pkg == resolveInfo) return true
+        val allHome = runCatching {
+            context.packageManager.queryIntentActivities(homeIntent, 0)
+                .mapNotNull { it.activityInfo?.packageName }
+                .toSet()
+        }.getOrDefault(emptySet())
+        return pkg in allHome
+    }
+
+    /**
+     * Packages that are ALWAYS safe and protected regardless of FULL_PHONE mode:
+     * MAWAQEET itself, emergency calling/dialer, telecom, permission controller,
+     * package installer, Settings recovery, and IME keyboards.
+     */
+    fun isCriticalSafetyPackage(context: Context, pkg: String): Boolean {
+        if (pkg.isBlank()) return true
+        if (pkg == context.packageName) return true
+        if (pkg in EMERGENCY_AND_CRITICAL_SYSTEM) return true
+        if (pkg.endsWith(".dialer") || pkg.endsWith(".telecom") || pkg.contains("emergency")) return true
         return false
     }
 
-    /** Haversine distance in meters between two WGS-84 coordinates. */
-    fun distanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-        val r = 6_371_008.8
-        val p1 = Math.toRadians(lat1)
-        val p2 = Math.toRadians(lat2)
-        val dp = Math.toRadians(lat2 - lat1)
-        val dl = Math.toRadians(lon2 - lon1)
-        val a = (sin(dp / 2.0).pow(2) + cos(p1) * cos(p2) * sin(dl / 2.0).pow(2)).coerceIn(0.0, 1.0)
-        return r * 2.0 * atan2(sqrt(a), sqrt(1.0 - a))
+    fun isProtectedSystemPackage(context: Context, pkg: String): Boolean {
+        if (isCriticalSafetyPackage(context, pkg)) return true
+        if (pkg in KNOWN_SYSTEM_UI_PACKAGES) return true
+        if (isHomeLauncherPackage(context, pkg)) return true
+        return false
+    }
+
+    fun hasActiveFullPhoneSession(sessions: List<SakinahActiveSessionEntity>, nowMillis: Long): Boolean =
+        sessions.any { it.isActive && it.restrictionScope == SCOPE_FULL_PHONE && (it.endEpochMillis == null || it.endEpochMillis > nowMillis) }
+
+    fun primaryActiveSession(sessions: List<SakinahActiveSessionEntity>, nowMillis: Long): SakinahActiveSessionEntity? {
+        val live = sessions.filter { it.isActive && (it.endEpochMillis == null || it.endEpochMillis > nowMillis) }
+        return live.sortedWith(
+            compareByDescending<SakinahActiveSessionEntity> { it.restrictionScope == SCOPE_FULL_PHONE }
+                .thenByDescending { it.mode == "STRICT" }
+                .thenBy { it.endEpochMillis ?: Long.MAX_VALUE }
+        ).firstOrNull()
     }
 
     /** Computes today's start-of-day epoch millis in the app's configured timezone. */
@@ -84,16 +157,27 @@ object SakinahUsageMonitor {
             while (events.hasNextEvent()) {
                 events.getNextEvent(ev)
                 val pkg = ev.packageName ?: continue
-                when (ev.eventType) {
-                    UsageEvents.Event.ACTIVITY_RESUMED -> openSince[pkg] = ev.timeStamp
-                    UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> {
-                        val started = openSince.remove(pkg) ?: continue
-                        val delta = (ev.timeStamp - started).coerceAtLeast(0L)
-                        totals[pkg] = (totals[pkg] ?: 0L) + delta
-                    }
+                val isForeground = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    ev.eventType == UsageEvents.Event.ACTIVITY_RESUMED
+                } else {
+                    @Suppress("DEPRECATION")
+                    ev.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+                }
+                val isBackground = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    ev.eventType == UsageEvents.Event.ACTIVITY_PAUSED ||
+                        ev.eventType == UsageEvents.Event.ACTIVITY_STOPPED
+                } else {
+                    @Suppress("DEPRECATION")
+                    ev.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND
+                }
+                if (isForeground) {
+                    openSince[pkg] = ev.timeStamp
+                } else if (isBackground) {
+                    val started = openSince.remove(pkg) ?: continue
+                    val delta = (ev.timeStamp - started).coerceAtLeast(0L)
+                    totals[pkg] = (totals[pkg] ?: 0L) + delta
                 }
             }
-            // Account for currently foreground app still open
             openSince.forEach { (pkg, started) ->
                 val delta = (nowMillis - started).coerceAtLeast(0L)
                 totals[pkg] = (totals[pkg] ?: 0L) + delta
@@ -103,10 +187,81 @@ object SakinahUsageMonitor {
     }
 
     /**
+     * Resolves the effective enabled domain blocking rules for an active session.
+     * If the session explicitly lists `blockedDomainsCsv`, those domains are intersected/matched
+     * with the saved website rules (preserving per-domain `includeSubdomains` setting).
+     * Otherwise, all globally enabled blocked websites apply when `enableWebsiteBlocking == true`.
+     */
+    fun resolveSessionDomainRules(
+        session: SakinahActiveSessionEntity,
+        allBlockedWebsites: List<SakinahBlockedWebsiteEntity>
+    ): List<BlockedDomainRule> {
+        if (!session.enableWebsiteBlocking) return emptyList()
+        val enabledByDomain = allBlockedWebsites.filter { it.isEnabled }.associateBy { it.normalizedDomain }
+        val explicitCsv = DomainBlockingEngine.parseCsv(session.blockedDomainsCsv)
+        if (explicitCsv.isEmpty()) {
+            return enabledByDomain.values.map {
+                BlockedDomainRule(
+                    normalizedDomain = it.normalizedDomain,
+                    includeSubdomains = it.includeSubdomains,
+                    isEnabled = true
+                )
+            }
+        }
+        return explicitCsv.map { domain ->
+            val saved = enabledByDomain[domain]
+            BlockedDomainRule(
+                normalizedDomain = domain,
+                includeSubdomains = saved?.includeSubdomains ?: true,
+                isEnabled = true
+            )
+        }
+    }
+
+    /**
+     * Evaluates whether a navigated browser host [browserHost] in [browserPkg] should be blocked.
+     * Works independently of app blocking (websites-only, apps+websites, or full-phone+websites).
+     */
+    fun evaluateWebsite(
+        browserPkg: String,
+        browserHost: String,
+        settings: AppSettingsEntity,
+        activeSessions: List<SakinahActiveSessionEntity>,
+        blockedWebsites: List<SakinahBlockedWebsiteEntity>,
+        nowMillis: Long
+    ): SakinahBlockDecision {
+        if (!settings.sakinahEnabled) return SakinahBlockDecision(false)
+        val phrase = settings.sakinahBlockPhrase.ifBlank { "هذا الموقع محظور أثناء جلسة سكينة" }
+        val liveSessions = activeSessions.filter { it.isActive && (it.endEpochMillis == null || it.endEpochMillis > nowMillis) }
+
+        for (sess in liveSessions) {
+            if (!sess.enableWebsiteBlocking) continue
+            val rules = resolveSessionDomainRules(sess, blockedWebsites)
+            val matched = DomainBlockingEngine.findMatchingBlockedDomain(browserHost, rules)
+            if (matched != null) {
+                return SakinahBlockDecision(
+                    shouldBlock = true,
+                    title = sess.title.ifBlank { "موقع محظور في سكينة" },
+                    message = "تم حظر الموقع ($matched) — ${sess.customMessage.ifBlank { phrase }}",
+                    strict = sess.mode == "STRICT",
+                    fullPhone = sess.restrictionScope == SCOPE_FULL_PHONE,
+                    reasonType = "WEBSITE_BLOCK",
+                    endEpochMillis = sess.endEpochMillis,
+                    sessionId = sess.id,
+                    blockedDomain = matched,
+                    blockedPackage = browserPkg
+                )
+            }
+        }
+        return SakinahBlockDecision(false)
+    }
+
+    /**
      * Evaluates whether [foregroundPkg] should be blocked right now based on:
-     * 1. Active sessions (immediate/scheduled/geofence)
-     * 2. Active weekly schedules matching current minute-of-day & weekday
-     * 3. Active geofences where lastConfirmedInside == true (union of overlapping lists)
+     * 1. Active FULL_PHONE sessions (blocks Home launcher + all non-safety apps except explicit allowlist)
+     * 2. Active SELECTED_APPS sessions where `enableAppBlocking == true`
+     *    (Sessions with `enableAppBlocking == false` and `enableWebsiteBlocking == true` do NOT block apps.)
+     * 3. Active weekly schedules matching current minute-of-day & weekday
      * 4. Daily usage limits locked or reached today
      */
     fun evaluatePackage(
@@ -115,10 +270,10 @@ object SakinahUsageMonitor {
         appLists: List<SakinahAppListEntity>,
         activeSessions: List<SakinahActiveSessionEntity>,
         schedules: List<SakinahScheduleEntity>,
-        geofences: List<SakinahGeofenceEntity>,
         dailyLimits: List<SakinahDailyLimitEntity>,
         nowMillis: Long,
-        timeZoneId: String
+        timeZoneId: String,
+        isLauncherOrHome: Boolean = false
     ): SakinahBlockDecision {
         if (!settings.sakinahEnabled) return SakinahBlockDecision(false)
 
@@ -126,9 +281,34 @@ object SakinahUsageMonitor {
         val generalAllowed = appLists.filter { it.listScope == "GENERAL_ALLOWED" }.map { it.packageName }.toSet()
         val phrase = settings.sakinahBlockPhrase.ifBlank { "توقف قليلاً وركّز على ما ينفعك" }
 
-        // 1. Active sessions (immediate, scheduled, geofence extensions)
         val liveSessions = activeSessions.filter { it.isActive && (it.endEpochMillis == null || it.endEpochMillis > nowMillis) }
-        for (sess in liveSessions) {
+
+        // 1a. Priority check: active FULL_PHONE sessions restrict Home + every ordinary app
+        val fullPhoneSessions = liveSessions.filter { it.restrictionScope == SCOPE_FULL_PHONE }
+        for (sess in fullPhoneSessions) {
+            if (foregroundPkg in KNOWN_SYSTEM_UI_PACKAGES) continue
+            val allowed = csvSet(sess.allowedPackagesCsv) + generalAllowed
+            if (!isLauncherOrHome && foregroundPkg in allowed) continue
+            return SakinahBlockDecision(
+                shouldBlock = true,
+                title = sess.title.ifBlank { "قفل سكينة الكامل" },
+                message = sess.customMessage.ifBlank { phrase },
+                strict = sess.mode == "STRICT",
+                fullPhone = true,
+                reasonType = sess.sourceType,
+                endEpochMillis = sess.endEpochMillis,
+                sessionId = sess.id,
+                blockedPackage = foregroundPkg
+            )
+        }
+
+        // System launcher is not blocked outside FULL_PHONE mode
+        if (isLauncherOrHome || foregroundPkg in KNOWN_SYSTEM_UI_PACKAGES) {
+            return SakinahBlockDecision(false)
+        }
+
+        // 1b. Active SELECTED_APPS sessions with app blocking enabled
+        for (sess in liveSessions.filter { it.restrictionScope != SCOPE_FULL_PHONE && it.enableAppBlocking }) {
             val allowed = csvSet(sess.allowedPackagesCsv) + generalAllowed
             if (foregroundPkg in allowed) continue
             val blocked = csvSet(sess.blockedPackagesCsv).ifEmpty { generalBlocked }
@@ -138,7 +318,11 @@ object SakinahUsageMonitor {
                     title = sess.title,
                     message = sess.customMessage.ifBlank { phrase },
                     strict = sess.mode == "STRICT",
-                    reasonType = sess.sourceType
+                    fullPhone = false,
+                    reasonType = sess.sourceType,
+                    endEpochMillis = sess.endEpochMillis,
+                    sessionId = sess.id,
+                    blockedPackage = foregroundPkg
                 )
             }
         }
@@ -162,28 +346,12 @@ object SakinahUsageMonitor {
                 title = activeSched.title,
                 message = phrase,
                 strict = activeSched.mode == "STRICT",
-                reasonType = "SCHEDULED"
+                reasonType = "SCHEDULED",
+                blockedPackage = foregroundPkg
             )
         }
 
-        // 3. Overlapping active Geofences (UNION of blocked lists)
-        val insideGeofences = geofences.filter { it.isEnabled && it.lastConfirmedInside }
-        if (insideGeofences.isNotEmpty()) {
-            val unionAllowed = insideGeofences.flatMap { csvSet(it.allowedPackagesCsv) }.toSet() + generalAllowed
-            val unionBlocked = insideGeofences.flatMap { csvSet(it.blockedPackagesCsv).ifEmpty { generalBlocked } }.toSet()
-            if (foregroundPkg !in unionAllowed && foregroundPkg in unionBlocked) {
-                val first = insideGeofences.first()
-                return SakinahBlockDecision(
-                    shouldBlock = true,
-                    title = "نطاق: ${first.name}",
-                    message = phrase,
-                    strict = insideGeofences.any { it.mode == "STRICT" },
-                    reasonType = "GEOFENCE"
-                )
-            }
-        }
-
-        // 4. Daily limits reached or locked today
+        // 3. Daily limits reached or locked today
         val pkgLimit = dailyLimits.firstOrNull {
             it.isEnabled && it.targetKey == foregroundPkg && (it.isLockedToday || it.usedMinutesToday >= it.limitMinutes)
         }
@@ -193,7 +361,8 @@ object SakinahUsageMonitor {
                 title = "انتهى الحد اليومي: ${pkgLimit.displayLabel}",
                 message = "بلغت الحد اليومي (${pkgLimit.limitMinutes} دقيقة). يُعاد فتح التطبيق تلقائياً عند الساعة 00:00.",
                 strict = true,
-                reasonType = "DAILY_LIMIT"
+                reasonType = "DAILY_LIMIT",
+                blockedPackage = foregroundPkg
             )
         }
 
@@ -206,10 +375,75 @@ object SakinahUsageMonitor {
                 title = "انتهى الحد اليومي العام",
                 message = "بلغت حد الاستخدام اليومي (${generalLimit.limitMinutes} دقيقة).",
                 strict = true,
-                reasonType = "DAILY_LIMIT"
+                reasonType = "DAILY_LIMIT",
+                blockedPackage = foregroundPkg
             )
         }
 
+        return SakinahBlockDecision(false)
+    }
+
+    /**
+     * Evaluates ALL visible interactive windows simultaneously so that split-screen,
+     * freeform pop-up windows, Picture-in-Picture (PiP), and floating overlays cannot
+     * bypass blocking even while SakinahBlockActivity is visible in another pane.
+     *
+     * Returns the first violating window and its decision, prioritizing PiP/pop-up
+     * and non-critical application windows.
+     */
+    fun evaluateInteractiveWindows(
+        windows: List<InteractiveWindowDescriptor>,
+        mawaqeetPackage: String,
+        settings: AppSettingsEntity,
+        appLists: List<SakinahAppListEntity>,
+        activeSessions: List<SakinahActiveSessionEntity>,
+        schedules: List<SakinahScheduleEntity>,
+        dailyLimits: List<SakinahDailyLimitEntity>,
+        nowMillis: Long,
+        timeZoneId: String
+    ): SakinahBlockDecision {
+        if (!settings.sakinahEnabled) return SakinahBlockDecision(false)
+
+        // Check every visible application window — never skip just because MAWAQEET is also visible!
+        val ordered = windows
+            .filter {
+                it.packageName.isNotBlank() &&
+                    it.packageName != mawaqeetPackage &&
+                    !it.isCriticalSafety &&
+                    it.packageName !in KNOWN_SYSTEM_UI_PACKAGES &&
+                    it.windowType == 1 // AccessibilityWindowInfo.TYPE_APPLICATION
+            }
+            .sortedWith(
+                compareByDescending<InteractiveWindowDescriptor> { it.isInPictureInPicture }
+                    .thenByDescending { it.isFocused }
+                    .thenByDescending { it.isActive }
+            )
+
+        for (win in ordered) {
+            val decision = evaluatePackage(
+                foregroundPkg = win.packageName,
+                settings = settings,
+                appLists = appLists,
+                activeSessions = activeSessions,
+                schedules = schedules,
+                dailyLimits = dailyLimits,
+                nowMillis = nowMillis,
+                timeZoneId = timeZoneId,
+                isLauncherOrHome = win.isHomeLauncher
+            )
+            if (decision.shouldBlock) {
+                val bypassTag = when {
+                    win.isInPictureInPicture -> "PIP_BLOCK"
+                    windows.count { it.windowType == 1 && it.packageName != mawaqeetPackage } > 1 -> "MULTI_WINDOW_BLOCK"
+                    windows.any { it.packageName == mawaqeetPackage && it.windowType == 1 } -> "SPLIT_SCREEN_BYPASS"
+                    else -> decision.reasonType
+                }
+                return decision.copy(
+                    reasonType = bypassTag,
+                    blockedPackage = win.packageName
+                )
+            }
+        }
         return SakinahBlockDecision(false)
     }
 
@@ -243,6 +477,31 @@ object SakinahUsageMonitor {
                 )
             }
         }
+    }
+
+    /**
+     * Anti-loop launch cooldown.
+     * Crucially: does NOT suppress enforcement merely because SakinahBlockActivity is
+     * visible in a split-screen pane when a different blocked package or multi-window
+     * bypass is detected.
+     */
+    fun shouldLaunchBlockScreen(
+        targetPkg: String,
+        lastBlockedPkg: String,
+        lastLaunchedAtMs: Long,
+        blockScreenCurrentlyVisible: Boolean,
+        isMultiWindowBypass: Boolean = false,
+        nowMs: Long
+    ): Boolean {
+        if (isMultiWindowBypass) {
+            return nowMs - lastLaunchedAtMs >= 250L
+        }
+        val cooldownMs = when {
+            blockScreenCurrentlyVisible && targetPkg == lastBlockedPkg -> 600L
+            targetPkg == lastBlockedPkg -> 800L
+            else -> 220L
+        }
+        return nowMs - lastLaunchedAtMs >= cooldownMs
     }
 
     private fun csvSet(csv: String): Set<String> =

@@ -34,6 +34,7 @@ import com.example.domain.prayer.PrayerStatus
 import com.example.platform.AudioPreviewPlayer
 import com.example.platform.AudioUsageCategory
 import com.example.platform.BuiltInSounds
+import com.example.platform.ShakePolicy
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.SoundPickerField
@@ -408,6 +409,27 @@ fun ObligatoryPrayersScreen(
                             }
                         )
 
+                        // Per-prayer shake-only dismissal inheritance (INHERIT / ON / OFF)
+                        Text(
+                            "الإيقاف بالهز فقط لهذه الصلاة",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            listOf(
+                                ShakePolicy.MODE_INHERIT to "الإعداد العام",
+                                ShakePolicy.MODE_ON to "مفعّل",
+                                ShakePolicy.MODE_OFF to "غير مفعّل"
+                            ).forEach { (modeKey, modeLabel) ->
+                                FilterChip(
+                                    selected = cfg.shakeOnlyMode.equals(modeKey, ignoreCase = true),
+                                    onClick = { onSaveConfig(cfg.copy(shakeOnlyMode = modeKey)) },
+                                    label = { Text(modeLabel, maxLines = 1) },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                        .testTag("prayer_shake_only_${prayer.key.name}_$modeKey")
+                                )
+                            }
+                        }
+
                         // Independent Pre-Adhan Reminder (legacy quick control kept synced)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -776,6 +798,7 @@ private fun PrayerNotificationEditorDialog(
     var soundKey by remember { mutableStateOf(initial.soundKey) }
     var soundUri by remember { mutableStateOf(initial.soundUri) }
     var volume by remember { mutableFloatStateOf(initial.volume.coerceIn(0.1f, 1f)) }
+    var shakeOnlyMode by remember { mutableStateOf(initial.shakeOnlyMode.ifBlank { ShakePolicy.MODE_INHERIT }) }
     var enabled by remember { mutableStateOf(initial.isEnabled) }
 
     AlertDialog(
@@ -839,6 +862,22 @@ private fun PrayerNotificationEditorDialog(
                 )
                 Text("مستوى الصوت: ${(volume * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
                 Slider(value = volume, onValueChange = { volume = it })
+                Text("الإيقاف بالهز فقط", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(
+                        ShakePolicy.MODE_INHERIT to "الإعداد العام",
+                        ShakePolicy.MODE_ON to "مفعّل",
+                        ShakePolicy.MODE_OFF to "غير مفعّل"
+                    ).forEach { (modeKey, modeLabel) ->
+                        FilterChip(
+                            selected = shakeOnlyMode.equals(modeKey, ignoreCase = true),
+                            onClick = { shakeOnlyMode = modeKey },
+                            label = { Text(modeLabel, maxLines = 1) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                .testTag("prayer_notif_shake_only_$modeKey")
+                        )
+                    }
+                }
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("مفعّل", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = enabled, onCheckedChange = { enabled = it })
@@ -857,6 +896,7 @@ private fun PrayerNotificationEditorDialog(
                             soundKey = soundKey,
                             soundUri = soundUri,
                             volume = volume,
+                            shakeOnlyMode = shakeOnlyMode,
                             isEnabled = enabled
                         )
                     )

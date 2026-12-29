@@ -40,39 +40,176 @@ import java.io.File
 internal fun PermissionsSubPage(onBack: () -> Unit) {
     val context = LocalContext.current
     val tokens = LocalMawaqeetTokens.current
-    val locGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-    val notifGranted = if (android.os.Build.VERSION.SDK_INT >= 33) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-    } else true
-    val overlayGranted = Settings.canDrawOverlays(context)
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var entries by remember { mutableStateOf(com.example.platform.PermissionManager.checkAll(context)) }
+    var revokedNotices by remember { mutableStateOf(com.example.platform.PermissionManager.detectAndRecordRevocations(context)) }
+    var activeExplanationId by remember { mutableStateOf<com.example.platform.PermissionId?>(null) }
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { SubPageHeader("الأذونات", onBack) }
-        item {
-            Text("حالة الأذونات الحالية فقط دون سجل تاريخي، وتعمل بشكل مشترك مع إعدادات سكينة.", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
+    val deviceAdminLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        entries = com.example.platform.PermissionManager.checkAll(context)
+        revokedNotices = com.example.platform.PermissionManager.detectAndRecordRevocations(context)
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                entries = com.example.platform.PermissionManager.checkAll(context)
+                val newRevoked = com.example.platform.PermissionManager.detectAndRecordRevocations(context)
+                if (newRevoked.isNotEmpty()) revokedNotices = newRevoked
+            }
         }
-        item { PermRow("الموقع الجغرافي", if (locGranted) "ممنوح" else "غير ممنوح", locGranted) {
-            runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) }
-        } }
-        item { PermRow("الإشعارات", if (notifGranted) "ممنوح" else "غير ممنوح", notifGranted) {
-            runCatching { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }
-        } }
-        item { PermRow("الظهور فوق التطبيقات", if (overlayGranted) "ممنوح" else "غير ممنوح", overlayGranted) {
-            runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))) }
-        } }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    if (activeExplanationId != null) {
+        com.example.ui.components.PermissionExplanationDialog(
+            permissionId = activeExplanationId!!,
+            onDismiss = { activeExplanationId = null },
+            onResultVerified = {
+                entries = com.example.platform.PermissionManager.checkAll(context)
+                revokedNotices = com.example.platform.PermissionManager.detectAndRecordRevocations(context)
+            }
+        )
+    }
+
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
+        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item { SubPageHeader("الصلاحيات والأذونات", onBack) }
+        item {
+            Text(
+                "يتحقق هذا القسم من حالة كل صلاحية مباشرة من نظام أندرويد دون افتراض التفعيل، مع توضيح أثر الرفض وخطوات الاستعادة.",
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.secondaryText
+            )
+        }
+        if (revokedNotices.isNotEmpty()) {
+            item {
+                MawaqeetCard(
+                    tintColor = tokens.warningColor.copy(alpha = 0.12f),
+                    borderColor = tokens.warningColor.copy(alpha = 0.55f)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "تم رصد سحب صلاحيات سابقة",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = tokens.warningColor
+                        )
+                        revokedNotices.forEach { notice ->
+                            Text(
+                                "• ${notice.nameAr}: ${notice.impactAr}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        TextButton(
+                            onClick = { activeExplanationId = revokedNotices.first().id },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) { Text("مراجعة واستعادة الصلاحية") }
+                    }
+                }
+            }
+        }
+
+        com.example.platform.PermissionSection.entries.forEach { section ->
+            item(key = "section_${section.name}") {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    section.titleAr,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = tokens.goldText,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+            val sectionItems = entries.filter { it.spec.section == section }
+            items(sectionItems, key = { it.spec.id.name }) { entry ->
+                PermissionDetailCard(
+                    entry = entry,
+                    onExplain = { activeExplanationId = entry.spec.id },
+                    onOpenSettings = {
+                        if (entry.spec.id == com.example.platform.PermissionId.DEVICE_ADMIN) {
+                            com.example.platform.SystemIntentGuard.suppressNextRelock()
+                            val intent = com.example.platform.SakinahDeviceAdminReceiver.buildActivationIntent(
+                                context,
+                                forActivityResult = true
+                            )
+                            if (com.example.platform.SakinahDeviceAdminReceiver.canResolveIntent(context, intent)) {
+                                runCatching { deviceAdminLauncher.launch(intent) }
+                                    .onFailure {
+                                        android.util.Log.e("SakinahDeviceAdmin", "Failed launching Device Admin from PermissionsSubPage", it)
+                                        com.example.platform.SakinahDeviceAdminReceiver.launchSecuritySettingsFallback(context)
+                                    }
+                            } else {
+                                com.example.platform.SakinahDeviceAdminReceiver.launchSecuritySettingsFallback(context)
+                            }
+                        } else {
+                            com.example.platform.PermissionManager.openSettingsFor(context, entry.spec.id)
+                        }
+                    }
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun PermRow(label: String, status: String, ok: Boolean, onOpen: () -> Unit) {
+private fun PermissionDetailCard(
+    entry: com.example.platform.PermissionStatusEntry,
+    onExplain: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
     val tokens = LocalMawaqeetTokens.current
-    MawaqeetCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(label, style = MaterialTheme.typography.titleSmall)
-                Text(status, style = MaterialTheme.typography.bodySmall, color = if (ok) tokens.successColor else tokens.warningColor)
+    val spec = entry.spec
+    val statusColor = when (entry.state) {
+        com.example.platform.PermissionState.GRANTED -> tokens.successColor
+        com.example.platform.PermissionState.NEEDS_REVIEW -> tokens.warningColor
+        com.example.platform.PermissionState.UNAVAILABLE -> tokens.secondaryText
+        com.example.platform.PermissionState.DENIED -> tokens.errorColor
+    }
+    val canOpenSystem = spec.mechanism != com.example.platform.PermissionGrantMechanism.NOT_REQUIRED_SAF_OR_QUERIES &&
+        spec.mechanism != com.example.platform.PermissionGrantMechanism.INSTALL_TIME_SYSTEM &&
+        entry.state != com.example.platform.PermissionState.UNAVAILABLE
+
+    MawaqeetCard(contentPadding = 14.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(spec.nameAr, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        "${if (spec.isEssential) "أساسية" else "اختيارية"} • ${entry.state.labelAr}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusColor,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                AssistChip(
+                    onClick = onExplain,
+                    label = { Text(entry.state.labelAr, maxLines = 1) },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                )
             }
-            OutlinedButton(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp)) { Text("فتح الإعداد") }
+            Text(spec.shortDescriptionAr, style = MaterialTheme.typography.bodySmall)
+            Text("الحالة: ${entry.statusDetailAr}", style = MaterialTheme.typography.labelSmall, color = statusColor)
+            Text("المزايا المعتمدة: ${spec.dependentFeaturesAr.joinToString("، ")}", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+            Text("عند الرفض: ${spec.denialImpactAr}", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = onExplain,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                ) { Text("التفاصيل والخطوات") }
+                if (canOpenSystem) {
+                    Button(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    ) { Text("فتح الإعدادات") }
+                }
+            }
         }
     }
 }
@@ -335,7 +472,10 @@ internal fun BackupSubPage(
                     inspected = null
                     scope.launch {
                         val r = LocalBackupManager.restoreFromInspection(context, db, currentInspection, replaceExisting = true)
-                        statusMsg = r.fold({ "تم استبدال البيانات واستعادة $it سجل مع المرفقات." }, { "فشلت الاستعادة: ${it.message}" })
+                        if (r.isSuccess) {
+                            com.example.platform.ReminderReconciler.reconcileAllAfterRestore(context)
+                        }
+                        statusMsg = r.fold({ "تم استبدال البيانات واستعادة $it سجل وإعادة جدولة جميع التنبيهات والودجات." }, { "فشلت الاستعادة: ${it.message}" })
                     }
                 }) { Text("استبدال") }
             },
@@ -344,7 +484,10 @@ internal fun BackupSubPage(
                     inspected = null
                     scope.launch {
                         val r = LocalBackupManager.restoreFromInspection(context, db, currentInspection, replaceExisting = false)
-                        statusMsg = r.fold({ "تم دمج $it سجل مع البيانات الحالية." }, { "فشل الدمج: ${it.message}" })
+                        if (r.isSuccess) {
+                            com.example.platform.ReminderReconciler.reconcileAllAfterRestore(context)
+                        }
+                        statusMsg = r.fold({ "تم دمج $it سجل وإعادة جدولة جميع التنبيهات والودجات." }, { "فشل الدمج: ${it.message}" })
                     }
                 }) { Text("دمج") }
             }

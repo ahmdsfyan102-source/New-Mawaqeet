@@ -5,4 +5,10 @@
     <color name="muted_gold">#FFC0903C</color>
     <color name="night_background">#FF211A17</color>
     <color name="logo_background">#FFEEE5DC</color>
+    <color name="notif_text_primary">#FF2B130C</color>
+    <color name="notif_text_secondary">#FF634136</color>
+    <color name="notif_accent">#FF785212</color>
+    <color name="notif_chip_bg">#1A3C1810</color>
+    <color name="notif_divider">#263C1810</color>
+    <color name="notif_icon_tint">#FF3C1810</color>
 </resources>

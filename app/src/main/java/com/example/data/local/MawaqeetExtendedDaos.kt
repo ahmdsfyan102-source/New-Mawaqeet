@@ -308,29 +308,53 @@ interface SakinahDao {
     @Query("SELECT * FROM sakinah_active_sessions WHERE isActive = 1 LIMIT 1")
     suspend fun getCurrentActiveSession(): SakinahActiveSessionEntity?
 
+    @Query("SELECT * FROM sakinah_active_sessions WHERE isActive = 1 ORDER BY startEpochMillis DESC")
+    suspend fun getActiveSessionsOnce(): List<SakinahActiveSessionEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSession(session: SakinahActiveSessionEntity): Long
 
     @Query("UPDATE sakinah_active_sessions SET isActive = 0, endReason = :reason, endEpochMillis = :endMs WHERE id = :id")
     suspend fun finishSession(id: Long, reason: String, endMs: Long)
 
-    @Query("SELECT * FROM sakinah_geofences ORDER BY name ASC")
-    fun observeGeofences(): Flow<List<SakinahGeofenceEntity>>
+    @Query(
+        "UPDATE sakinah_active_sessions SET " +
+            "wallClockAnchorMs = :wallClockAnchorMs, " +
+            "elapsedRealtimeAnchorMs = :elapsedRealtimeAnchorMs, " +
+            "bootCount = :bootCount, " +
+            "restoredAfterReboot = :restoredAfterReboot, " +
+            "clockTamperDetected = :clockTamperDetected " +
+            "WHERE id = :id"
+    )
+    suspend fun updateSessionRecoveryFlags(
+        id: Long,
+        wallClockAnchorMs: Long,
+        elapsedRealtimeAnchorMs: Long,
+        bootCount: Int,
+        restoredAfterReboot: Boolean,
+        clockTamperDetected: Boolean
+    )
+
+    @Query("SELECT * FROM sakinah_blocked_websites ORDER BY normalizedDomain ASC")
+    fun observeBlockedWebsites(): Flow<List<SakinahBlockedWebsiteEntity>>
+
+    @Query("SELECT * FROM sakinah_blocked_websites WHERE isEnabled = 1 ORDER BY normalizedDomain ASC")
+    suspend fun getEnabledBlockedWebsitesOnce(): List<SakinahBlockedWebsiteEntity>
+
+    @Query("SELECT * FROM sakinah_blocked_websites ORDER BY normalizedDomain ASC")
+    suspend fun getAllBlockedWebsitesOnce(): List<SakinahBlockedWebsiteEntity>
+
+    @Query("SELECT * FROM sakinah_blocked_websites WHERE normalizedDomain = :domain LIMIT 1")
+    suspend fun findBlockedWebsiteByDomain(domain: String): SakinahBlockedWebsiteEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertGeofence(item: SakinahGeofenceEntity): Long
+    suspend fun upsertBlockedWebsite(item: SakinahBlockedWebsiteEntity): Long
 
     @Delete
-    suspend fun deleteGeofence(item: SakinahGeofenceEntity)
+    suspend fun deleteBlockedWebsite(item: SakinahBlockedWebsiteEntity)
 
-    @Query("SELECT * FROM sakinah_geofence_logs ORDER BY timestampMillis DESC LIMIT 100")
-    fun observeGeofenceLogs(): Flow<List<SakinahGeofenceLogEntity>>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertGeofenceLog(log: SakinahGeofenceLogEntity): Long
-
-    @Query("DELETE FROM sakinah_geofence_logs WHERE timestampMillis < :cutoffMillis")
-    suspend fun purgeOldGeofenceLogs(cutoffMillis: Long): Int
+    @Query("UPDATE sakinah_blocked_websites SET isEnabled = :enabled, updatedAtMillis = :updatedAt WHERE id = :id")
+    suspend fun setBlockedWebsiteEnabled(id: Long, enabled: Boolean, updatedAt: Long)
 
     @Query("SELECT * FROM sakinah_daily_limits ORDER BY targetKey ASC")
     fun observeDailyLimits(): Flow<List<SakinahDailyLimitEntity>>

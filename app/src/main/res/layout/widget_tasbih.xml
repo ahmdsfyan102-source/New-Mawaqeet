@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_tasbih_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:layoutDirection="rtl">
+
+    <ImageView
+        android:id="@+id/widget_bg_image"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="fitXY" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <TextView
+            android:id="@+id/widget_tasbih_dhikr"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="@font/thmanyah_sans_bold"
+            android:gravity="center"
+            android:maxLines="2"
+            android:text="سبحان الله"
+            android:textColor="@color/muted_gold"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_tasbih_count"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginVertical="2dp"
+            android:fontFamily="@font/thmanyah_sans_bold"
+            android:text="0"
+            android:textColor="@color/espresso_brown"
+            android:textSize="32sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_tasbih_meta"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/thmanyah_sans_bold"
+            android:text="الهدف: 33 • الدورات: 0"
+            android:textColor="@color/espresso_brown"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/widget_tasbih_inc_btn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/widget_button_pill"
+            android:contentDescription="تسبيحة جديدة"
+            android:fontFamily="@font/thmanyah_sans_bold"
+            android:gravity="center"
+            android:minHeight="48dp"
+            android:text="+ تسبيح"
+            android:textColor="@color/espresso_brown"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</FrameLayout>

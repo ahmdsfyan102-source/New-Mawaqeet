@@ -25,6 +25,8 @@ class ReminderReceiver : BroadcastReceiver() {
         val subtitle = intent.getStringExtra("subtitle") ?: ""
         val alertMode = intent.getStringExtra("alert_mode") ?: "POPUP"
         val shakeEnabled = intent.getBooleanExtra("shake_enabled", false)
+        val shakeOnlyMode = intent.getStringExtra("shake_only_mode") ?: ShakePolicy.MODE_INHERIT
+        val prayerShakeOnlyMode = intent.getStringExtra("prayer_shake_only_mode") ?: ShakePolicy.MODE_INHERIT
         val autoVibrate = intent.getBooleanExtra("auto_vibrate", true)
         val snoozeAllowed = intent.getBooleanExtra("snooze_allowed", true)
         val soundKey = intent.getStringExtra("sound_key") ?: "SOFT_BELL"
@@ -41,6 +43,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 val groups = app?.container?.database?.systemMetaDao()?.observeNotificationGroups()?.first().orEmpty()
                 val groupKey = when (section) {
                     "PRAYER" -> "PRAYER"
+                    "ADHKAR" -> "ADHKAR"
                     "MEDICATION" -> "MEDICATION"
                     "OCCASION" -> "OCCASIONS"
                     "FINANCIAL" -> "FINANCIAL"
@@ -70,7 +73,7 @@ class ReminderReceiver : BroadcastReceiver() {
                         }
                         "FINANCIAL" -> {
                             val ob = db.lifeModulesDao().getObligationOnce(entityId)
-                            ob != null && !ob.isSettled
+                            ob != null && !ob.isSettled && ob.isEnabled
                         }
                         "MEDICATION" -> db.lifeModulesDao().getMedicationOnce(entityId) != null
                         "OCCASION" -> db.lifeModulesDao().getOccasionsOnce().any { it.id == entityId }
@@ -86,9 +89,19 @@ class ReminderReceiver : BroadcastReceiver() {
                             val note = db.calendarDao().observeNotes().first().firstOrNull { it.id == entityId }
                             note != null && note.reminderEnabled && !note.isArchived && note.trashDeletedAtMillis == null
                         }
+                        "TRAVEL" -> {
+                            val tripReminder = db.travelDao().observeAllReminders().first().firstOrNull { it.id == entityId }
+                            val tripPrep = db.travelDao().observeAllPrepTasks().first().firstOrNull { it.id == entityId }
+                            when {
+                                tripReminder != null -> tripReminder.isEnabled
+                                tripPrep != null -> tripPrep.reminderEnabled && !tripPrep.isCompleted
+                                else -> true
+                            }
+                        }
                         else -> true
                     }
                     if (!entityValid) {
+                        android.util.Log.i(TAG, "Skipping invalidated alarm req=$reqCode section=$section entity=$entityId")
                         app.container.reminderScheduler.cancelAlarmAndNotification(reqCode)
                     }
                 }
@@ -97,13 +110,15 @@ class ReminderReceiver : BroadcastReceiver() {
                 if (section == "PRAYER" && app != null && settings != null) {
                     val prayerConfigs = runCatching { app.container.repository.getAllPrayerConfigsOnce() }.getOrDefault(emptyList())
                     runCatching { PrayerCountdownNotifier.update(context, settings, prayerConfigs) }
+                        .onFailure { android.util.Log.e(TAG, "Failed updating prayer countdown", it) }
                     runCatching { MawaqeetPrayerWidget.requestRefresh(context) }
+                        .onFailure { android.util.Log.e(TAG, "Failed refreshing prayer widgets", it) }
                 }
 
                 // 3. ALWAYS reschedule next recurring occurrence BEFORE suppression checks so quiet hours
                 //    or temporary notification disabling NEVER terminate a recurrence chain!
                 if (app != null && settings != null && entityId > 0L) {
-                    rescheduleNextOccurrenceIfNeeded(app, settings, section, entityId)
+                    rescheduleNextOccurrenceIfNeeded(app, settings, section, entityId, reqCode)
                 }
 
                 // Abort display cleanly if the entity/occurrence was deleted or invalidated.
@@ -111,6 +126,7 @@ class ReminderReceiver : BroadcastReceiver() {
 
                 // 4. Honor user notification toggles & quiet hours for DISPLAY only.
                 if (settings != null && shouldSuppressDisplay(settings, group, groupKey)) {
+                    android.util.Log.i(TAG, "Suppressed display req=$reqCode section=$section group=$groupKey")
                     return@launch
                 }
 
@@ -129,6 +145,8 @@ class ReminderReceiver : BroadcastReceiver() {
                     putExtra("subtitle", displaySubtitle)
                     putExtra("alert_mode", alertMode)
                     putExtra("shake_enabled", shakeEnabled)
+                    putExtra("shake_only_mode", shakeOnlyMode)
+                    putExtra("prayer_shake_only_mode", prayerShakeOnlyMode)
                     putExtra("auto_vibrate", autoVibrate)
                     putExtra("snooze_allowed", snoozeAllowed)
                     putExtra("sound_key", soundKey)
@@ -160,27 +178,63 @@ class ReminderReceiver : BroadcastReceiver() {
                 }
 
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                val builder = NotificationCompat.Builder(context, channelId)
-                    .setSmallIcon(R.mipmap.ic_launcher)
+                val largeIcon = NotificationIconHelper.roundedLargeIcon(context)
+                val smallIcon = smallIconForSection(section)
+
+                fun buildNotification(targetChannelId: String) = NotificationCompat.Builder(context, targetChannelId)
+                    .setSmallIcon(smallIcon)
+                    .apply { if (largeIcon != null) setLargeIcon(largeIcon) }
                     .setContentTitle(displayTitle)
                     .setContentText(displaySubtitle)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setCategory(if (section == "PRAYER" || section == "MEDICATION") NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
                     .setAutoCancel(true)
                     .setContentIntent(fullScreenPi)
+                    .apply {
+                        if (!isStandardMode && alertMode == "FULLSCREEN") {
+                            setFullScreenIntent(fullScreenPi, true)
+                        }
+                        if (settings?.hideSensitiveNotifContent == true) {
+                            setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                        }
+                    }
+                    .build()
 
-                if (!isStandardMode && alertMode == "FULLSCREEN") {
-                    builder.setFullScreenIntent(fullScreenPi, true)
+                var posted = false
+                try {
+                    nm.notify(reqCode, buildNotification(channelId))
+                    posted = true
+                    android.util.Log.i(TAG, "Posted notification req=$reqCode section=$section channel=$channelId")
+                } catch (e: Exception) {
+                    android.util.Log.e(TAG, "Failed posting notification req=$reqCode section=$section channel=$channelId", e)
                 }
-                if (settings?.hideSensitiveNotifContent == true) {
-                    builder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-                }
-
-                runCatching { nm.notify(reqCode, builder.build()) }
 
                 if (willLaunchAlertActivity) {
-                    runCatching { context.startActivity(alertIntent) }
+                    val launched = try {
+                        context.startActivity(alertIntent)
+                        true
+                    } catch (e: Exception) {
+                        android.util.Log.e(TAG, "AlertActivity direct launch failed for req=$reqCode; posting audible fallback", e)
+                        false
+                    }
+                    if (!launched && app != null) {
+                        val audibleChannel = app.container.reminderScheduler.ensureSoundChannel(
+                            section = section,
+                            soundKey = soundKey,
+                            soundUri = soundUri,
+                            silentForActivity = false
+                        )
+                        try {
+                            nm.notify(reqCode, buildNotification(audibleChannel))
+                        } catch (e: Exception) {
+                            android.util.Log.e(TAG, "Failed posting audible fallback notification req=$reqCode", e)
+                        }
+                    }
+                } else if (!posted) {
+                    android.util.Log.e(TAG, "Notification req=$reqCode section=$section was NOT delivered")
                 }
+            } catch (e: Exception) {
+                android.util.Log.e(TAG, "Unhandled error in ReminderReceiver req=$reqCode section=$section", e)
             } finally {
                 pendingResult.finish()
             }
@@ -191,12 +245,13 @@ class ReminderReceiver : BroadcastReceiver() {
         app: MawaqeetApp,
         settings: com.example.data.local.AppSettingsEntity,
         section: String,
-        entityId: Long
+        entityId: Long,
+        reqCode: Int
     ) {
         val scheduler = app.container.reminderScheduler
         val db = app.container.database
         val nextNow = System.currentTimeMillis() + 2_000L
-        runCatching {
+        try {
             when (section) {
                 "APPOINTMENT" -> {
                     val allEvents = db.calendarDao().getAllEventsIncludingTombstonesOnce()
@@ -210,8 +265,17 @@ class ReminderReceiver : BroadcastReceiver() {
                 "FINANCIAL" -> db.lifeModulesDao().getObligationOnce(entityId)?.let {
                     ReminderReconciler.scheduleFinancial(scheduler, it, settings.timeZoneId, nextNow)
                 }
-                "MEDICATION" -> db.lifeModulesDao().getMedicationOnce(entityId)?.let {
-                    ReminderReconciler.scheduleMedication(scheduler, it, settings.timeZoneId, nextNow)
+                "MEDICATION" -> {
+                    val med = db.lifeModulesDao().getMedicationOnce(entityId) ?: return
+                    val customReminders = db.lifeModulesDao().getAllMedicationRemindersOnce()
+                        .filter { it.medicationId == entityId }
+                    if (customReminders.isNotEmpty()) {
+                        customReminders.forEach { r ->
+                            ReminderReconciler.scheduleMedicationReminder(scheduler, r, med, settings.timeZoneId, nextNow)
+                        }
+                    } else {
+                        ReminderReconciler.scheduleMedication(scheduler, med, settings.timeZoneId, nextNow)
+                    }
                 }
                 "STUDY" -> db.studyDao().getItemsOnce().firstOrNull { it.id == entityId }?.let {
                     ReminderReconciler.scheduleStudyItem(scheduler, it, settings.timeZoneId, nextNow)
@@ -219,11 +283,32 @@ class ReminderReceiver : BroadcastReceiver() {
                 "TASK" -> db.calendarDao().observeTasks().first().firstOrNull { it.id == entityId }?.let {
                     ReminderReconciler.scheduleTask(scheduler, it, settings.timeZoneId, nextNow)
                 }
+                "NOTE" -> db.calendarDao().observeNotes().first().firstOrNull { it.id == entityId }?.let {
+                    ReminderReconciler.scheduleNote(scheduler, it, nextNow)
+                }
+                "TRAVEL" -> {
+                    val tripsById = db.travelDao().observeTrips().first().associateBy { it.id }
+                    db.travelDao().observeAllReminders().first().firstOrNull { it.id == entityId }?.let { r ->
+                        tripsById[r.tripId]?.let { t -> ReminderReconciler.scheduleTripReminder(scheduler, r, t, nextNow) }
+                    }
+                }
             }
+        } catch (e: Exception) {
+            android.util.Log.e(TAG, "Failed rescheduling next occurrence req=$reqCode section=$section entity=$entityId", e)
         }
     }
 
     companion object {
+        private const val TAG = "ReminderReceiver"
+
+        fun smallIconForSection(section: String): Int = when (section) {
+            "PRAYER" -> R.drawable.ic_notif_mawaqeet
+            "ADHKAR" -> R.drawable.ic_notif_adhkar
+            "SAKINAH" -> R.drawable.ic_notif_sakinah
+            "APPOINTMENT", "OCCASION", "STUDY", "TRAVEL", "TASK", "NOTE" -> R.drawable.ic_notif_calendar
+            else -> R.drawable.ic_notif_mawaqeet
+        }
+
         fun shouldSuppressDisplay(
             settings: com.example.data.local.AppSettingsEntity,
             group: com.example.data.local.NotificationGroupEntity?,
