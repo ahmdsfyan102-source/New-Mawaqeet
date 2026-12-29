@@ -32,6 +32,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.withContext
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -39,6 +42,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val repository: MawaqeetRepository = app.container.repository
     val extRepository: MawaqeetExtendedRepository = app.container.extendedRepository
     val scheduler = app.container.reminderScheduler
+    private val settingsWriteMutex = Mutex()
+    private val settingsWriteGeneration = AtomicLong(0L)
 
     private val _isLoaded = MutableStateFlow(false)
     val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
@@ -278,47 +283,96 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var foregroundRefreshInFlight = false
 
     fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) {
-        // Apply immediately in memory for zero-frame visual updates (theme, bg, radius, font, switches)
+        // Optimistic UI remains immediate; persistence is serialized so rapid changes
+        // cannot overwrite one another with stale snapshots.
         val optimisticBase = _optimisticSettings.value ?: settings.value
         val optimisticNext = transform(optimisticBase)
+        val generation = settingsWriteGeneration.incrementAndGet()
         _optimisticSettings.value = optimisticNext
         StartupAppearanceCache.save(app, optimisticNext)
 
         viewModelScope.launch {
-            val previousSettings = repository.getSettingsOnce()
-            repository.updateSettings(transform)
-            val updatedSettings = repository.getSettingsOnce()
-            StartupAppearanceCache.save(app, updatedSettings)
-            _optimisticSettings.value = null
-            LocationTrackingManager.reconcile(app.applicationContext, updatedSettings)
+            settingsWriteMutex.withLock {
+                val previousSettings = repository.getSettingsOnce()
+                repository.updateSettings(transform)
+                val updatedSettings = repository.getSettingsOnce()
+                StartupAppearanceCache.save(app, updatedSettings)
+                if (settingsWriteGeneration.get() == generation) {
+                    _optimisticSettings.value = null
+                }
 
-            val locationControlsChanged =
-                previousSettings.gpsEnabled != updatedSettings.gpsEnabled ||
-                previousSettings.autoCityUpdateEnabled != updatedSettings.autoCityUpdateEnabled ||
-                previousSettings.locationPinned != updatedSettings.locationPinned
+                val locationControlsChanged =
+                    previousSettings.gpsEnabled != updatedSettings.gpsEnabled ||
+                    previousSettings.autoCityUpdateEnabled != updatedSettings.autoCityUpdateEnabled ||
+                    previousSettings.locationPinned != updatedSettings.locationPinned ||
+                    previousSettings.latitude != updatedSettings.latitude ||
+                    previousSettings.longitude != updatedSettings.longitude ||
+                    previousSettings.manualTimeZoneEnabled != updatedSettings.manualTimeZoneEnabled
 
-            if (locationControlsChanged &&
-                updatedSettings.gpsEnabled &&
-                !updatedSettings.locationPinned
-            ) {
-                refreshLocationIfNeeded(force = true)
+                if (locationControlsChanged) {
+                    LocationTrackingManager.reconcile(app.applicationContext, updatedSettings)
+                    if (updatedSettings.gpsEnabled && !updatedSettings.locationPinned) {
+                        refreshLocationIfNeeded(force = true)
+                    }
+                }
+
+                val notificationControlsChanged =
+                    previousSettings.globalNotifsEnabled != updatedSettings.globalNotifsEnabled ||
+                    previousSettings.quietHoursEnabled != updatedSettings.quietHoursEnabled ||
+                    previousSettings.quietHoursStart != updatedSettings.quietHoursStart ||
+                    previousSettings.quietHoursEnd != updatedSettings.quietHoursEnd ||
+                    previousSettings.quietHoursExemptCsv != updatedSettings.quietHoursExemptCsv
+
+                if (notificationControlsChanged) {
+                    ReminderReconciler.reconcileAll(app.applicationContext)
+                }
+
+                val prayerScheduleChanged =
+                    previousSettings.latitude != updatedSettings.latitude ||
+                    previousSettings.longitude != updatedSettings.longitude ||
+                    previousSettings.timeZoneId != updatedSettings.timeZoneId ||
+                    previousSettings.calculationMethod != updatedSettings.calculationMethod ||
+                    previousSettings.madhhab != updatedSettings.madhhab ||
+                    previousSettings.highLatitudeRule != updatedSettings.highLatitudeRule ||
+                    previousSettings.globalNotifsEnabled != updatedSettings.globalNotifsEnabled ||
+                    previousSettings.quietHoursEnabled != updatedSettings.quietHoursEnabled ||
+                    previousSettings.quietHoursStart != updatedSettings.quietHoursStart ||
+                    previousSettings.quietHoursEnd != updatedSettings.quietHoursEnd ||
+                    previousSettings.prayerSnoozeEnabled != updatedSettings.prayerSnoozeEnabled ||
+                    previousSettings.defaultSnoozeMinutes != updatedSettings.defaultSnoozeMinutes ||
+                    previousSettings.persistentPrayerNotifEnabled != updatedSettings.persistentPrayerNotifEnabled
+
+                if (prayerScheduleChanged) {
+                    reschedulePrayers()
+                }
+
+                val widgetAppearanceChanged =
+                    previousSettings.fontKey != updatedSettings.fontKey ||
+                    previousSettings.themeMode != updatedSettings.themeMode ||
+                    previousSettings.isDarkMode != updatedSettings.isDarkMode ||
+                    previousSettings.highContrast != updatedSettings.highContrast ||
+                    previousSettings.cardStyle != updatedSettings.cardStyle ||
+                    previousSettings.cornerRadiusDp != updatedSettings.cornerRadiusDp ||
+                    previousSettings.appBgMode != updatedSettings.appBgMode ||
+                    previousSettings.appBgColorHex != updatedSettings.appBgColorHex ||
+                    previousSettings.widgetAccentKey != updatedSettings.widgetAccentKey ||
+                    previousSettings.widgetTransparency != updatedSettings.widgetTransparency ||
+                    previousSettings.widgetDesignKey != updatedSettings.widgetDesignKey
+
+                val prayerWidgetDataChanged = prayerScheduleChanged ||
+                    previousSettings.hijriOffset != updatedSettings.hijriOffset ||
+                    previousSettings.use24Hour != updatedSettings.use24Hour ||
+                    previousSettings.cityNameAr != updatedSettings.cityNameAr
+
+                if (widgetAppearanceChanged || prayerWidgetDataChanged) {
+                    MawaqeetWidgetRenderer.updateAllWidgetsSuspend(app)
+                }
+                if (widgetAppearanceChanged) {
+                    com.example.platform.MawaqeetTasksWidget.requestRefresh(app)
+                    com.example.platform.MawaqeetNotesWidget.requestRefresh(app)
+                    com.example.platform.MawaqeetTasbihWidget.requestRefresh(app)
+                }
             }
-
-            val notificationControlsChanged =
-                (!previousSettings.globalNotifsEnabled && updatedSettings.globalNotifsEnabled) ||
-                previousSettings.quietHoursEnabled != updatedSettings.quietHoursEnabled ||
-                previousSettings.quietHoursStart != updatedSettings.quietHoursStart ||
-                previousSettings.quietHoursEnd != updatedSettings.quietHoursEnd ||
-                previousSettings.timeZoneId != updatedSettings.timeZoneId
-
-            if (notificationControlsChanged) {
-                ReminderReconciler.reconcileAll(app.applicationContext)
-            }
-            reschedulePrayers()
-            MawaqeetWidgetRenderer.updateAllWidgetsSuspend(app)
-            com.example.platform.MawaqeetTasksWidget.requestRefresh(app)
-            com.example.platform.MawaqeetNotesWidget.requestRefresh(app)
-            com.example.platform.MawaqeetTasbihWidget.requestRefresh(app)
         }
     }
 
@@ -358,16 +412,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Font changes now apply IMMEDIATELY without restarting the app (Prompt 2 override). */
     fun selectFontImmediate(fontKey: String) {
-        val base = _optimisticSettings.value ?: settings.value
-        val next = base.copy(fontKey = fontKey)
-        _optimisticSettings.value = next
-        StartupAppearanceCache.save(app, next)
-        viewModelScope.launch {
-            repository.updateSettings { it.copy(fontKey = fontKey) }
-            StartupAppearanceCache.save(app, repository.getSettingsOnce())
-            _optimisticSettings.value = null
-            MawaqeetWidgetRenderer.updateAllWidgetsSuspend(app)
-        }
+        updateSettings { it.copy(fontKey = fontKey) }
     }
 
     fun completeOnboarding() {
