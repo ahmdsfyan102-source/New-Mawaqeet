@@ -61,6 +61,7 @@ object SakinahOverlayEnforcer {
                     WindowManager.LayoutParams.MATCH_PARENT,
                     layoutType,
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                         WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
                     PixelFormat.TRANSLUCENT
                 ).apply {
@@ -95,7 +96,8 @@ object SakinahOverlayEnforcer {
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#F5101F1C"))
+            // Opaque background prevents the underlying Activity from appearing as a second layer.
+            setBackgroundColor(Color.parseColor("#FF101F1C"))
             setPadding(dp(context, 24), dp(context, 48), dp(context, 24), dp(context, 48))
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
