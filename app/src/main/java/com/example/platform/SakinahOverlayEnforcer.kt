@@ -96,7 +96,6 @@ object SakinahOverlayEnforcer {
 
     private fun buildOverlayView(context: Context, decision: SakinahBlockDecision, settings: AppSettingsEntity): View {
         val palette = resolvePalette(context, settings)
-        val cornerRadius = dp(context, (settings.cornerRadiusDp.coerceIn(0f, 32f) * 1.33f).toInt())
         val cardCornerRadius = dp(context, settings.cornerRadiusDp.coerceIn(0f, 32f).toInt())
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
