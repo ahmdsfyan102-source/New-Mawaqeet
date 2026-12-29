@@ -8,7 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.MawaqeetApp
 import com.example.data.local.*
 import com.example.domain.home.ForgottenDhikrCard
-import com.example.domain.home.UpcomingCarouselBuilder
+import com.example.domain.home.observeUpcomingCarousel
 import com.example.domain.home.UpcomingCarouselItem
 import com.example.platform.FloatingDhikrService
 import com.example.platform.LocalMediaStorage
@@ -46,8 +46,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _initError = MutableStateFlow<String?>(null)
     val initError: StateFlow<String?> = _initError.asStateFlow()
 
-    private val _nowMillis = MutableStateFlow(System.currentTimeMillis())
-    val nowMillis: StateFlow<Long> = _nowMillis.asStateFlow()
+    // No periodic UI clock work while no visible destination or carousel needs it.
+    val nowMillis: StateFlow<Long> = flow {
+        while (true) {
+            val now = System.currentTimeMillis()
+            emit(now)
+            val msToNextQuarterMin = 15_000L - (now % 15_000L)
+            delay(msToNextQuarterMin.coerceAtLeast(1_000L))
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(), System.currentTimeMillis())
 
     // The legacy progress surface now reports the one-time file preparation rather than row imports.
     val isImportingGeoNames: StateFlow<Boolean> = GeoNamesStore.isPreparing
@@ -195,65 +202,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val customSounds: StateFlow<List<CustomSoundEntity>> = repository.customSoundsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Chronological aggregator over genuinely persisted local entries for the Home carousel.
-    val upcomingCarouselItems: StateFlow<List<UpcomingCarouselItem>> = combine(
-        listOf(
-            settings,
-            nowMillis,
-            tasks,
-            calendarEvents,
-            occasions,
-            medications,
-            studyItems,
-            trips
-        )
-    ) { arr ->
-        val s = arr[0] as AppSettingsEntity
-        val now = arr[1] as Long
-        @Suppress("UNCHECKED_CAST")
-        val taskList = arr[2] as List<TaskEntity>
-        @Suppress("UNCHECKED_CAST")
-        val eventList = arr[3] as List<CalendarEventEntity>
-        @Suppress("UNCHECKED_CAST")
-        val occasionList = arr[4] as List<OccasionEntity>
-        @Suppress("UNCHECKED_CAST")
-        val medList = arr[5] as List<MedicationEntity>
-        @Suppress("UNCHECKED_CAST")
-        val studyList = arr[6] as List<StudyItemEntity>
-        @Suppress("UNCHECKED_CAST")
-        val tripList = arr[7] as List<TripEntity>
-
-        if (!s.homeCarouselEnabled) {
-            emptyList()
-        } else {
-            UpcomingCarouselBuilder.build(
-                nowMillis = now,
-                timeZoneId = s.timeZoneId,
-                enabledCategoriesCsv = s.homeCarouselCategoriesCsv,
-                maxItems = s.homeCarouselMaxItems,
-                tasks = taskList,
-                events = eventList,
-                occasions = occasionList,
-                medications = medList,
-                studyItems = studyList,
-                trips = tripList
-            )
-        }
-    }.flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    // Subscription to persisted entries exists only when Home needs the carousel,
+    // and only for categories selected by the user.
+    val upcomingCarouselItems: StateFlow<List<UpcomingCarouselItem>> = observeUpcomingCarousel(
+        settings = settings,
+        nowMillis = nowMillis,
+        tasks = tasks,
+        events = calendarEvents,
+        occasions = occasions,
+        medications = medications,
+        studyItems = studyItems,
+        trips = trips
+    ).flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), emptyList())
 
     init {
         initializeApp()
-        // Root ticker aligns to ~15s intervals so the entire NavHost never recomposes every second.
-        // Leaf composables (Home live clock/countdown) run their own isolated 1-second ticker.
-        viewModelScope.launch {
-            while (true) {
-                val now = System.currentTimeMillis()
-                _nowMillis.value = now
-                val msToNextQuarterMin = 15_000L - (now % 15_000L)
-                delay(msToNextQuarterMin.coerceAtLeast(1_000L))
-            }
-        }
     }
 
     fun retryInitialization() {
