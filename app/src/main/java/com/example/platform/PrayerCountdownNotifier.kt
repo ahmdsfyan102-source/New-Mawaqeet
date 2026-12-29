@@ -118,7 +118,6 @@ object PrayerCountdownNotifier {
         }
 
         val roundedLogo = NotificationIconHelper.roundedExpandedLogo(context)
-        val roundedLargeIcon = NotificationIconHelper.roundedLargeIcon(context)
 
         val expandedViews = RemoteViews(context.packageName, R.layout.notif_prayer_expanded).apply {
             if (roundedLogo != null) {
@@ -137,8 +136,9 @@ object PrayerCountdownNotifier {
         }
 
         val notif = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notif_mawaqeet)
-            .apply { if (roundedLargeIcon != null) setLargeIcon(roundedLargeIcon) }
+            // Android requires a valid small-icon resource; this transparent vector keeps the
+            // collapsed notification free of the old crescent-and-star artwork.
+            .setSmallIcon(R.drawable.ic_notif_transparent)
             .setContentTitle("$prayerHeadline ($nextTimeText)")
             .setContentText("المتبقي لصلاة ${next.key.labelAr}$citySuffix")
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
