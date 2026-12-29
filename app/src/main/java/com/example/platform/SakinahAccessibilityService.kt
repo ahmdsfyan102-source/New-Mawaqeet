@@ -335,7 +335,8 @@ class SakinahAccessibilityService : AccessibilityService() {
             runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
             SakinahOverlayEnforcer.show(this, decision)
         } else if (decision.fullPhone) {
-            SakinahOverlayEnforcer.show(this, decision)
+            // Avoid stacking a translucent system overlay over the full-screen Activity.
+            SakinahOverlayEnforcer.dismiss()
         }
 
         val blockIntent = SakinahBlockActivity.createIntent(this, decision)
