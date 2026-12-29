@@ -93,6 +93,9 @@ class MainActivity : FragmentActivity() {
         super.onConfigurationChanged(newConfig)
         lifecycleScope.launch(Dispatchers.IO) {
             MawaqeetWidgetRenderer.updateAllWidgetsSuspend(applicationContext)
+            com.example.platform.MawaqeetTasksWidget.requestRefresh(applicationContext)
+            com.example.platform.MawaqeetNotesWidget.requestRefresh(applicationContext)
+            com.example.platform.MawaqeetTasbihWidget.requestRefresh(applicationContext)
         }
     }
 }
@@ -202,8 +205,9 @@ private fun MawaqeetRootApp(
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     vm.refreshLocationIfNeeded()
+                    val suppressRelock = com.example.platform.SystemIntentGuard.consumeIfSuppressed()
                     val s = currentSettings
-                    if (s.appLockEnabled && AppLockHelper.shouldRelock(
+                    if (!suppressRelock && s.appLockEnabled && AppLockHelper.shouldRelock(
                             lastBackgroundedMillis,
                             System.currentTimeMillis(),
                             s.appLockTimeoutSeconds

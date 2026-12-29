@@ -530,10 +530,17 @@ object PermissionManager {
         return revoked
     }
 
-    fun openSettingsFor(context: Context, id: PermissionId) {
+    fun openSettingsFor(context: Context, id: PermissionId): Boolean {
+        SystemIntentGuard.suppressNextRelock()
+        val activity = context.findActivity()
+        val launchCtx = activity ?: context
         val pkgUri = Uri.parse("package:${context.packageName}")
+
+        if (id == PermissionId.DEVICE_ADMIN) {
+            return SakinahDeviceAdminReceiver.launchActivation(launchCtx).isSuccess
+        }
+
         val intent: Intent = when (id) {
-            PermissionId.DEVICE_ADMIN -> SakinahDeviceAdminReceiver.buildActivationIntent(context)
             PermissionId.OVERLAY -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkgUri)
             PermissionId.USAGE_ACCESS -> Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
             PermissionId.ACCESSIBILITY -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
@@ -546,20 +553,30 @@ object PermissionManager {
             PermissionId.POST_NOTIFICATIONS -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
                 putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
             }
+            PermissionId.DEVICE_ADMIN,
             PermissionId.LOCATION,
             PermissionId.BOOT_COMPLETED,
             PermissionId.FOREGROUND_SERVICE,
             PermissionId.PACKAGE_VISIBILITY,
             PermissionId.FILE_ACCESS -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
-        }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }.apply {
+            if (activity == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
 
-        val launched = runCatching { context.startActivity(intent); true }.getOrDefault(false)
-        if (!launched) {
-            runCatching {
-                context.startActivity(
-                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
+        return try {
+            launchCtx.startActivity(intent)
+            true
+        } catch (e: Exception) {
+            android.util.Log.e("PermissionManager", "Failed launching settings for $id (action=${intent.action})", e)
+            try {
+                val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri).apply {
+                    if (activity == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                launchCtx.startActivity(fallback)
+                true
+            } catch (fallbackError: Exception) {
+                android.util.Log.e("PermissionManager", "Fallback app details launch failed for $id", fallbackError)
+                false
             }
         }
     }

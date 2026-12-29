@@ -45,6 +45,13 @@ internal fun PermissionsSubPage(onBack: () -> Unit) {
     var revokedNotices by remember { mutableStateOf(com.example.platform.PermissionManager.detectAndRecordRevocations(context)) }
     var activeExplanationId by remember { mutableStateOf<com.example.platform.PermissionId?>(null) }
 
+    val deviceAdminLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        entries = com.example.platform.PermissionManager.checkAll(context)
+        revokedNotices = com.example.platform.PermissionManager.detectAndRecordRevocations(context)
+    }
+
     DisposableEffect(lifecycleOwner, context) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
@@ -125,7 +132,26 @@ internal fun PermissionsSubPage(onBack: () -> Unit) {
                 PermissionDetailCard(
                     entry = entry,
                     onExplain = { activeExplanationId = entry.spec.id },
-                    onOpenSettings = { com.example.platform.PermissionManager.openSettingsFor(context, entry.spec.id) }
+                    onOpenSettings = {
+                        if (entry.spec.id == com.example.platform.PermissionId.DEVICE_ADMIN) {
+                            com.example.platform.SystemIntentGuard.suppressNextRelock()
+                            val intent = com.example.platform.SakinahDeviceAdminReceiver.buildActivationIntent(
+                                context,
+                                forActivityResult = true
+                            )
+                            if (com.example.platform.SakinahDeviceAdminReceiver.canResolveIntent(context, intent)) {
+                                runCatching { deviceAdminLauncher.launch(intent) }
+                                    .onFailure {
+                                        android.util.Log.e("SakinahDeviceAdmin", "Failed launching Device Admin from PermissionsSubPage", it)
+                                        com.example.platform.SakinahDeviceAdminReceiver.launchSecuritySettingsFallback(context)
+                                    }
+                            } else {
+                                com.example.platform.SakinahDeviceAdminReceiver.launchSecuritySettingsFallback(context)
+                            }
+                        } else {
+                            com.example.platform.PermissionManager.openSettingsFor(context, entry.spec.id)
+                        }
+                    }
                 )
             }
         }
@@ -446,7 +472,10 @@ internal fun BackupSubPage(
                     inspected = null
                     scope.launch {
                         val r = LocalBackupManager.restoreFromInspection(context, db, currentInspection, replaceExisting = true)
-                        statusMsg = r.fold({ "تم استبدال البيانات واستعادة $it سجل مع المرفقات." }, { "فشلت الاستعادة: ${it.message}" })
+                        if (r.isSuccess) {
+                            com.example.platform.ReminderReconciler.reconcileAllAfterRestore(context)
+                        }
+                        statusMsg = r.fold({ "تم استبدال البيانات واستعادة $it سجل وإعادة جدولة جميع التنبيهات والودجات." }, { "فشلت الاستعادة: ${it.message}" })
                     }
                 }) { Text("استبدال") }
             },
@@ -455,7 +484,10 @@ internal fun BackupSubPage(
                     inspected = null
                     scope.launch {
                         val r = LocalBackupManager.restoreFromInspection(context, db, currentInspection, replaceExisting = false)
-                        statusMsg = r.fold({ "تم دمج $it سجل مع البيانات الحالية." }, { "فشل الدمج: ${it.message}" })
+                        if (r.isSuccess) {
+                            com.example.platform.ReminderReconciler.reconcileAllAfterRestore(context)
+                        }
+                        statusMsg = r.fold({ "تم دمج $it سجل وإعادة جدولة جميع التنبيهات والودجات." }, { "فشل الدمج: ${it.message}" })
                     }
                 }) { Text("دمج") }
             }

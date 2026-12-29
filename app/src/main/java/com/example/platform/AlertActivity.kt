@@ -208,7 +208,7 @@ class AlertActivity : ComponentActivity() {
 
     private fun performSnooze(minutes: Int) {
         ReminderScheduler(this).scheduleSingleReminder(
-            requestCode = reqCode + 5000,
+            requestCode = ReminderScheduler.SNOOZE_REQ_BASE + (reqCode and 0xFFFFF),
             triggerMillis = System.currentTimeMillis() + minutes * 60_000L,
             section = section,
             title = titleText,

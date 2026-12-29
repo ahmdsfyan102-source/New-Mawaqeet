@@ -1,9 +1,20 @@
 package com.example.platform
 
+import android.Manifest
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.example.MainActivity
 import com.example.MawaqeetApp
+import com.example.R
 import com.example.data.local.MawaqeetDatabase
 import com.example.data.local.SakinahActiveSessionEntity
 import com.example.data.local.SakinahBlockedWebsiteEntity
@@ -194,6 +205,8 @@ object SakinahSessionAuthority {
             if (eval.isExpired) {
                 val endReason = if (effectiveIsAfterReboot || eval.crossedReboot) "REBOOT_EXPIRED" else "COMPLETED"
                 dao.finishSession(sess.id, endReason, eval.effectiveNowWallMs)
+                runCatching { notifySessionCompleted(context, db, sess, endReason) }
+                    .onFailure { android.util.Log.e("SakinahAuthority", "Failed posting completion notification for session=${sess.id}", it) }
                 continue
             }
 
@@ -366,5 +379,67 @@ object SakinahSessionAuthority {
             recordLastBlockEvent(browserPkg, decision.blockedDomain)
         }
         return decision
+    }
+
+    private suspend fun notifySessionCompleted(
+        context: Context,
+        db: MawaqeetDatabase,
+        session: SakinahActiveSessionEntity,
+        endReason: String
+    ) {
+        val appContext = context.applicationContext
+        val settings = db.settingsDao().getSettingsOnce() ?: return
+        val groups = runCatching { db.systemMetaDao().observeNotificationGroups().first() }.getOrDefault(emptyList())
+        val sakinahGroup = groups.firstOrNull { it.groupKey == "SAKINAH" }
+        if (ReminderReceiver.shouldSuppressDisplay(settings, sakinahGroup, "SAKINAH")) {
+            Log.i("SakinahAuthority", "Suppressed completion notification for session=${session.id} due to user settings/quiet hours")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            Log.w("SakinahAuthority", "POST_NOTIFICATIONS denied; cannot post completion notification for session=${session.id}")
+            return
+        }
+
+        ReminderScheduler(appContext).ensureNotificationChannels()
+        val openIntent = Intent(appContext, MainActivity::class.java).apply {
+            action = "com.mawaqeet.app.ACTION_OPEN_SAKINAH_${session.id}"
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(PrayerCountdownNotifier.EXTRA_OPEN_ROUTE, "sakinah")
+        }
+        val notifId = 7800 + (session.id.toInt() and 0xFFF)
+        val openPi = PendingIntent.getActivity(
+            appContext,
+            notifId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val title = if (settings.hideSensitiveNotifContent) "انتهت جلسة سكينة" else "انتهت جلسة سكينة: ${session.title.ifBlank { "التركيز" }}"
+        val body = when {
+            settings.hideSensitiveNotifContent -> "افتح التطبيق للاطلاع على التفاصيل"
+            endReason == "REBOOT_EXPIRED" -> "انتهت مدة الجلسة أثناء إعادة التشغيل وأُعيد فتح الهاتف."
+            else -> "تقبّل الله طاعتك، انتهت مدة الجلسة بنجاح."
+        }
+        val largeIcon = NotificationIconHelper.roundedLargeIcon(appContext)
+        val notification = NotificationCompat.Builder(appContext, NotificationChannels.SAKINAH)
+            .setSmallIcon(R.drawable.ic_notif_sakinah)
+            .apply { if (largeIcon != null) setLargeIcon(largeIcon) }
+            .setContentTitle(title)
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(openPi)
+            .apply {
+                if (settings.hideSensitiveNotifContent) {
+                    setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                }
+            }
+            .build()
+
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(notifId, notification)
+        Log.i("SakinahAuthority", "Posted completion notification id=$notifId for session=${session.id} reason=$endReason")
     }
 }

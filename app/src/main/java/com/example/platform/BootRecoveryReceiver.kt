@@ -86,9 +86,28 @@ class BootRecoveryReceiver : BroadcastReceiver() {
                 LocationTrackingManager.reconcile(appContext, settings)
                 ReminderReconciler.reconcileAll(appContext)
                 PrayerCountdownNotifier.update(appContext, settings, configs)
+                if (settings.overlayEnabled && android.provider.Settings.canDrawOverlays(appContext)) {
+                    runCatching {
+                        val svcIntent = Intent(appContext, FloatingDhikrService::class.java)
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                            appContext.startForegroundService(svcIntent)
+                        } else {
+                            appContext.startService(svcIntent)
+                        }
+                    }.onFailure {
+                        android.util.Log.w("BootRecovery", "Could not restart FloatingDhikrService after $action", it)
+                    }
+                }
                 SakinahScheduler.ensurePeriodicSync(appContext)
                 SakinahScheduler.runImmediateSync(appContext)
+                MawaqeetWidgetRenderer.updateAllWidgetsSuspend(appContext)
+                MawaqeetTasksWidget.updateAllWidgetsSuspend(appContext)
+                MawaqeetNotesWidget.updateAllWidgetsSuspend(appContext)
+                MawaqeetTasbihWidget.updateAllWidgetsSuspend(appContext)
                 MawaqeetPrayerWidget.requestRefresh(app)
+                MawaqeetTasksWidget.requestRefresh(appContext)
+                MawaqeetNotesWidget.requestRefresh(appContext)
+                MawaqeetTasbihWidget.requestRefresh(appContext)
             } finally {
                 pendingResult.finish()
             }

@@ -12,6 +12,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
@@ -201,6 +202,8 @@ object MawaqeetWidgetRenderer {
             context,
             100 + style.ordinal,
             Intent(context, MainActivity::class.java).apply {
+                action = "com.mawaqeet.app.ACTION_OPEN_PRAYER_${style.name}"
+                data = Uri.parse("mawaqeet://widget/prayer/${style.name}/open")
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 putExtra(PrayerCountdownNotifier.EXTRA_OPEN_ROUTE, "obligatory_prayers")
             },
@@ -210,6 +213,8 @@ object MawaqeetWidgetRenderer {
             context,
             200 + style.ordinal,
             Intent(context, MainActivity::class.java).apply {
+                action = "com.mawaqeet.app.ACTION_OPEN_CALENDAR_${style.name}"
+                data = Uri.parse("mawaqeet://widget/prayer/${style.name}/calendar")
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 putExtra(PrayerCountdownNotifier.EXTRA_OPEN_ROUTE, "calendar")
             },
@@ -223,7 +228,11 @@ object MawaqeetWidgetRenderer {
         val refreshPi = PendingIntent.getBroadcast(
             context,
             300 + style.ordinal,
-            Intent(context, refreshTargetClass).apply { action = ACTION_UPDATE_WIDGET },
+            Intent(context, refreshTargetClass).apply {
+                action = ACTION_UPDATE_WIDGET
+                data = Uri.parse("mawaqeet://widget/prayer/${style.name}/refresh")
+                setPackage(context.packageName)
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -276,6 +285,7 @@ object MawaqeetWidgetRenderer {
                     }
                     setTextColor(R.id.widget_calendar_btn, readableAccent)
                     setTextColor(R.id.widget_refresh_btn, readableAccent)
+                    setOnClickPendingIntent(R.id.widget_root, openPrayersPi)
                     setOnClickPendingIntent(R.id.widget_prayer_click_area, openPrayersPi)
                     setOnClickPendingIntent(R.id.widget_calendar_btn, openCalendarPi)
                     setOnClickPendingIntent(R.id.widget_refresh_btn, refreshPi)
@@ -296,7 +306,9 @@ object MawaqeetWidgetRenderer {
                     setChronometerCountDown(R.id.widget_chronometer, true)
                     setImageViewBitmap(R.id.widget_progress_ring, ringBitmap)
                     setTextColor(R.id.widget_refresh_btn, readableAccent)
+                    setOnClickPendingIntent(R.id.widget_root, openPrayersPi)
                     setOnClickPendingIntent(R.id.widget_prayer_click_area, openPrayersPi)
+                    setOnClickPendingIntent(R.id.widget_progress_ring, openPrayersPi)
                     setOnClickPendingIntent(R.id.widget_refresh_btn, refreshPi)
                 }
             }
@@ -504,8 +516,13 @@ class MawaqeetPrayerWidget : AppWidgetProvider() {
             providers.forEach { cls ->
                 runCatching {
                     appContext.sendBroadcast(
-                        Intent(appContext, cls).apply { action = ACTION_UPDATE_WIDGET }
+                        Intent(appContext, cls).apply {
+                            action = ACTION_UPDATE_WIDGET
+                            setPackage(appContext.packageName)
+                        }
                     )
+                }.onFailure {
+                    Log.e("MawaqeetWidget", "Failed requesting refresh for ${cls.simpleName}", it)
                 }
             }
         }

@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.Manifest
 import android.os.Build
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -32,6 +33,12 @@ import com.example.ui.theme.LocalMawaqeetTokens
 /**
  * Unified A–F Permission Explanation Dialog displayed before any Android runtime dialog
  * or System Settings redirect. Re-verifies the real OS permission state on ON_RESUME.
+ *
+ * For Device Administrator (`PermissionId.DEVICE_ADMIN`):
+ * - Launches `ACTION_ADD_DEVICE_ADMIN` via `StartActivityForResult` WITHOUT
+ *   `FLAG_ACTIVITY_NEW_TASK` so Android 8+/11/ColorOS keeps the confirmation dialog alive.
+ * - Uses [SystemIntentGuard.suppressNextRelock] so returning never triggers App Lock.
+ * - Supports explicit deactivation when already active.
  */
 @Composable
 fun PermissionExplanationDialog(
@@ -46,6 +53,7 @@ fun PermissionExplanationDialog(
 
     var currentEntry by remember(permissionId) { mutableStateOf(PermissionManager.check(context, permissionId)) }
     var waitedForReturn by remember(permissionId) { mutableStateOf(false) }
+    var launchErrorMsg by remember(permissionId) { mutableStateOf<String?>(null) }
 
     val runtimeLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -53,7 +61,54 @@ fun PermissionExplanationDialog(
         val refreshed = PermissionManager.check(context, permissionId)
         currentEntry = refreshed
         waitedForReturn = true
+        launchErrorMsg = null
         onResultVerified(refreshed)
+    }
+
+    val deviceAdminLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        Log.i(
+            "SakinahDeviceAdmin",
+            "DeviceAdmin activation resultCode=${result.resultCode}, active=${SakinahDeviceAdminReceiver.isActive(context)}"
+        )
+        val refreshed = PermissionManager.check(context, permissionId)
+        currentEntry = refreshed
+        waitedForReturn = true
+        if (refreshed.state != PermissionState.GRANTED) {
+            launchErrorMsg = "لم يتم تفعيل مسؤول الجهاز. يمكنك المحاولة مرة أخرى أو تفعيله من إعدادات الأمان في النظام."
+        } else {
+            launchErrorMsg = null
+        }
+        onResultVerified(refreshed)
+    }
+
+    fun launchDeviceAdminFlow() {
+        SystemIntentGuard.suppressNextRelock()
+        launchErrorMsg = null
+        val intent = SakinahDeviceAdminReceiver.buildActivationIntent(context, forActivityResult = true)
+        if (!SakinahDeviceAdminReceiver.canResolveIntent(context, intent)) {
+            Log.e("SakinahDeviceAdmin", "Device Admin intent could not be resolved; opening security settings fallback")
+            val fallback = SakinahDeviceAdminReceiver.launchSecuritySettingsFallback(context)
+            if (fallback.isFailure) {
+                launchErrorMsg = "تعذّر فتح شاشة مسؤول الجهاز على هذا النظام."
+            } else {
+                waitedForReturn = true
+                launchErrorMsg = "تم فتح إعدادات الأمان كبديل. ابحث عن «تطبيقات مسؤول الجهاز» وفعّل «مواقيت»."
+            }
+            return
+        }
+        try {
+            waitedForReturn = true
+            Log.i(
+                "SakinahDeviceAdmin",
+                "Launching ACTION_ADD_DEVICE_ADMIN via StartActivityForResult flags=0x${intent.flags.toString(16)}"
+            )
+            deviceAdminLauncher.launch(intent)
+        } catch (e: Exception) {
+            Log.e("SakinahDeviceAdmin", "StartActivityForResult launch failed for Device Admin", e)
+            launchErrorMsg = "تعذّر فتح شاشة مسؤول الجهاز (${e.javaClass.simpleName}). جرّب التفعيل من إعدادات الأمان."
+        }
     }
 
     DisposableEffect(lifecycleOwner, permissionId) {
@@ -130,6 +185,21 @@ fun PermissionExplanationDialog(
                     }
                 }
 
+                if (!launchErrorMsg.isNullOrBlank()) {
+                    Surface(
+                        color = tokens.errorColor.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(tokens.corners.small),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = launchErrorMsg!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.errorColor,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
                 ExplanationSection("أ. لماذا نحتاجها؟", spec.whyNeededAr)
                 ExplanationSection("ب. كيف تُستخدم؟", spec.howUsedAr)
                 ExplanationSection("ج. الفائدة لك", spec.userBenefitAr)
@@ -160,6 +230,7 @@ fun PermissionExplanationDialog(
                 if (canRuntimeRequest) {
                     Button(
                         onClick = {
+                            launchErrorMsg = null
                             when (permissionId) {
                                 PermissionId.POST_NOTIFICATIONS -> {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -174,7 +245,9 @@ fun PermissionExplanationDialog(
                                 )
                                 else -> {
                                     waitedForReturn = true
-                                    PermissionManager.openSettingsFor(context, permissionId)
+                                    if (!PermissionManager.openSettingsFor(context, permissionId)) {
+                                        launchErrorMsg = "تعذّر فتح شاشة إعدادات الصلاحية."
+                                    }
                                 }
                             }
                         },
@@ -183,11 +256,20 @@ fun PermissionExplanationDialog(
                 } else {
                     Button(
                         onClick = {
-                            waitedForReturn = true
-                            PermissionManager.openSettingsFor(context, permissionId)
+                            if (permissionId == PermissionId.DEVICE_ADMIN) {
+                                launchDeviceAdminFlow()
+                            } else {
+                                waitedForReturn = true
+                                launchErrorMsg = null
+                                if (!PermissionManager.openSettingsFor(context, permissionId)) {
+                                    launchErrorMsg = "تعذّر فتح شاشة إعدادات الصلاحية."
+                                }
+                            }
                         },
                         modifier = Modifier.heightIn(min = 48.dp).testTag("perm_open_settings_btn_${permissionId.name}")
-                    ) { Text("فتح الإعدادات") }
+                    ) {
+                        Text(if (permissionId == PermissionId.DEVICE_ADMIN) "تفعيل مسؤول الجهاز" else "فتح الإعدادات")
+                    }
                 }
             } else {
                 Button(
@@ -199,11 +281,24 @@ fun PermissionExplanationDialog(
         dismissButton = {
             if (!isGranted) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (canRuntimeRequest) {
+                    if (permissionId == PermissionId.DEVICE_ADMIN) {
                         TextButton(
                             onClick = {
                                 waitedForReturn = true
-                                PermissionManager.openSettingsFor(context, permissionId)
+                                val fallback = SakinahDeviceAdminReceiver.launchSecuritySettingsFallback(context)
+                                if (fallback.isFailure) {
+                                    launchErrorMsg = "تعذّر فتح إعدادات الأمان في النظام."
+                                }
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) { Text("إعدادات الأمان") }
+                    } else if (canRuntimeRequest) {
+                        TextButton(
+                            onClick = {
+                                waitedForReturn = true
+                                if (!PermissionManager.openSettingsFor(context, permissionId)) {
+                                    launchErrorMsg = "تعذّر فتح شاشة إعدادات الصلاحية."
+                                }
                             },
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) { Text("فتح الإعدادات") }
@@ -213,6 +308,20 @@ fun PermissionExplanationDialog(
                         modifier = Modifier.heightIn(min = 48.dp).testTag("perm_not_now_btn_${permissionId.name}")
                     ) { Text("ليس الآن") }
                 }
+            } else if (permissionId == PermissionId.DEVICE_ADMIN) {
+                TextButton(
+                    onClick = {
+                        val disabled = SakinahDeviceAdminReceiver.deactivate(context)
+                        val refreshed = PermissionManager.check(context, permissionId)
+                        currentEntry = refreshed
+                        waitedForReturn = true
+                        launchErrorMsg = if (!disabled) {
+                            "تعذّر إلغاء التفعيل تلقائياً. يمكنك إيقاف الصلاحية من إعدادات الأمان."
+                        } else null
+                        onResultVerified(refreshed)
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("perm_deactivate_device_admin_btn")
+                ) { Text("إلغاء التفعيل") }
             }
         }
     )

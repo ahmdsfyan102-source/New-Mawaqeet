@@ -30,7 +30,7 @@ android {
 
   defaultConfig {
     applicationId = "com.mawaqeet.app"
-    minSdk = 29
+    minSdk = 26
     targetSdk = 37
     versionCode = 1
     versionName = "1.0"

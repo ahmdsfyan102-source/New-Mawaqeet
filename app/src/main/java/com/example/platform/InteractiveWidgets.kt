@@ -12,8 +12,10 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
@@ -113,7 +115,9 @@ private object InteractiveWidgetStyle {
 
     fun openRouteIntent(context: Context, route: String, requestCode: Int): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            action = "com.mawaqeet.app.ACTION_OPEN_$route"
+            data = Uri.parse("mawaqeet://widget/$route/$requestCode")
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(PrayerCountdownNotifier.EXTRA_OPEN_ROUTE, route)
         }
         return PendingIntent.getActivity(
@@ -225,6 +229,7 @@ class MawaqeetTasksWidget : AppWidgetProvider() {
             rv.setTextViewText(R.id.widget_tasks_count, totalPending.toString())
 
             val openTasksPi = InteractiveWidgetStyle.openRouteIntent(context, "tasks", 9201)
+            rv.setOnClickPendingIntent(R.id.widget_tasks_root, openTasksPi)
             rv.setOnClickPendingIntent(R.id.widget_tasks_header, openTasksPi)
             rv.setOnClickPendingIntent(R.id.widget_tasks_empty, openTasksPi)
 
@@ -245,6 +250,7 @@ class MawaqeetTasksWidget : AppWidgetProvider() {
                         rv.setTextColor(checkIds[i], palette.accentText)
                         val completeIntent = Intent(context, MawaqeetTasksWidget::class.java).apply {
                             action = ACTION_COMPLETE_TASK
+                            data = Uri.parse("mawaqeet://widget/task/complete/${item.id}")
                             putExtra(EXTRA_TASK_ID, item.id)
                         }
                         val completePi = PendingIntent.getBroadcast(
@@ -261,18 +267,32 @@ class MawaqeetTasksWidget : AppWidgetProvider() {
             return rv
         }
 
+        suspend fun updateAllWidgetsSuspend(context: Context) {
+            val mgr = AppWidgetManager.getInstance(context)
+            val ids = mgr.getAppWidgetIds(ComponentName(context, MawaqeetTasksWidget::class.java))
+            if (ids.isNotEmpty()) updateWidgets(context, mgr, ids)
+        }
+
         private suspend fun updateWidgets(context: Context, mgr: AppWidgetManager, ids: IntArray) {
             val db = MawaqeetDatabase.getInstance(context.applicationContext)
             val settings = runCatching { db.settingsDao().getSettingsOnce() }.getOrNull() ?: AppSettingsEntity()
             val tasks = runCatching { db.calendarDao().observeTasks().first() }.getOrDefault(emptyList())
             val rv = buildRemoteViews(context, settings, tasks)
-            ids.forEach { id -> runCatching { mgr.updateAppWidget(id, rv) } }
+            ids.forEach { id ->
+                runCatching { mgr.updateAppWidget(id, rv) }
+                    .onFailure { Log.e("MawaqeetTasksWidget", "Failed updating widget id=$id", it) }
+            }
         }
 
         fun requestRefresh(context: Context) {
             runCatching {
-                val intent = Intent(context, MawaqeetTasksWidget::class.java).apply { action = ACTION_REFRESH }
+                val intent = Intent(context, MawaqeetTasksWidget::class.java).apply {
+                    action = ACTION_REFRESH
+                    setPackage(context.packageName)
+                }
                 context.sendBroadcast(intent)
+            }.onFailure {
+                Log.e("MawaqeetTasksWidget", "Failed requesting widget refresh", it)
             }
         }
     }
@@ -342,6 +362,8 @@ class MawaqeetNotesWidget : AppWidgetProvider() {
             rv.setTextColor(R.id.widget_note_body, palette.secondaryText)
 
             val configIntent = Intent(context, NotesWidgetConfigureActivity::class.java).apply {
+                action = "com.mawaqeet.app.ACTION_CONFIGURE_NOTES_WIDGET"
+                data = Uri.parse("mawaqeet://widget/notes/config/$appWidgetId")
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
@@ -398,14 +420,25 @@ class MawaqeetNotesWidget : AppWidgetProvider() {
             runCatching { mgr.updateAppWidget(appWidgetId, rv) }
         }
 
+        suspend fun updateAllWidgetsSuspend(context: Context) {
+            val mgr = AppWidgetManager.getInstance(context)
+            val ids = mgr.getAppWidgetIds(ComponentName(context, MawaqeetNotesWidget::class.java))
+            if (ids.isNotEmpty()) updateWidgets(context, mgr, ids)
+        }
+
         private suspend fun updateWidgets(context: Context, mgr: AppWidgetManager, ids: IntArray) {
             ids.forEach { id -> updateSingleWidget(context, mgr, id) }
         }
 
         fun requestRefresh(context: Context) {
             runCatching {
-                val intent = Intent(context, MawaqeetNotesWidget::class.java).apply { action = ACTION_REFRESH }
+                val intent = Intent(context, MawaqeetNotesWidget::class.java).apply {
+                    action = ACTION_REFRESH
+                    setPackage(context.packageName)
+                }
                 context.sendBroadcast(intent)
+            }.onFailure {
+                Log.e("MawaqeetNotesWidget", "Failed requesting widget refresh", it)
             }
         }
     }
@@ -476,7 +509,7 @@ class MawaqeetTasbihWidget : AppWidgetProvider() {
         ): Boolean {
             // Atomic debounce guard prevents accidental double-increments on rapid duplicate broadcasts
             val prev = lastIncrementElapsedMs.get()
-            if (prev > 0L && nowElapsedMs - prev < DEBOUNCE_MS) return false
+            if (prev > 0L && nowElapsedMs >= prev && nowElapsedMs - prev < DEBOUNCE_MS) return false
             if (!lastIncrementElapsedMs.compareAndSet(prev, nowElapsedMs)) return false
 
             val db = MawaqeetDatabase.getInstance(context.applicationContext)
@@ -515,6 +548,7 @@ class MawaqeetTasbihWidget : AppWidgetProvider() {
             rv.setTextColor(R.id.widget_tasbih_inc_btn, palette.primaryText)
 
             val openTasbihPi = InteractiveWidgetStyle.openRouteIntent(context, "tasbeeh", 9601)
+            rv.setOnClickPendingIntent(R.id.widget_tasbih_root, openTasbihPi)
             rv.setOnClickPendingIntent(R.id.widget_tasbih_dhikr, openTasbihPi)
             rv.setOnClickPendingIntent(R.id.widget_tasbih_count, openTasbihPi)
             rv.setOnClickPendingIntent(R.id.widget_tasbih_meta, openTasbihPi)
@@ -531,6 +565,7 @@ class MawaqeetTasbihWidget : AppWidgetProvider() {
                 rv.setTextViewText(R.id.widget_tasbih_meta, "$targetLabel • الدورات: ${item.completedRounds}")
                 val incIntent = Intent(context, MawaqeetTasbihWidget::class.java).apply {
                     action = ACTION_INCREMENT
+                    data = Uri.parse("mawaqeet://widget/tasbih/inc/${item.id}")
                     putExtra(EXTRA_TASBEEH_ID, item.id)
                 }
                 val incPi = PendingIntent.getBroadcast(
@@ -544,18 +579,32 @@ class MawaqeetTasbihWidget : AppWidgetProvider() {
             return rv
         }
 
+        suspend fun updateAllWidgetsSuspend(context: Context) {
+            val mgr = AppWidgetManager.getInstance(context)
+            val ids = mgr.getAppWidgetIds(ComponentName(context, MawaqeetTasbihWidget::class.java))
+            if (ids.isNotEmpty()) updateWidgets(context, mgr, ids)
+        }
+
         private suspend fun updateWidgets(context: Context, mgr: AppWidgetManager, ids: IntArray) {
             val db = MawaqeetDatabase.getInstance(context.applicationContext)
             val settings = runCatching { db.settingsDao().getSettingsOnce() }.getOrNull() ?: AppSettingsEntity()
             val item = runCatching { db.tasbeehDao().observeAll().first().firstOrNull() }.getOrNull()
             val rv = buildRemoteViews(context, settings, item)
-            ids.forEach { id -> runCatching { mgr.updateAppWidget(id, rv) } }
+            ids.forEach { id ->
+                runCatching { mgr.updateAppWidget(id, rv) }
+                    .onFailure { Log.e("MawaqeetTasbihWidget", "Failed updating widget id=$id", it) }
+            }
         }
 
         fun requestRefresh(context: Context) {
             runCatching {
-                val intent = Intent(context, MawaqeetTasbihWidget::class.java).apply { action = ACTION_REFRESH }
+                val intent = Intent(context, MawaqeetTasbihWidget::class.java).apply {
+                    action = ACTION_REFRESH
+                    setPackage(context.packageName)
+                }
                 context.sendBroadcast(intent)
+            }.onFailure {
+                Log.e("MawaqeetTasbihWidget", "Failed requesting widget refresh", it)
             }
         }
     }

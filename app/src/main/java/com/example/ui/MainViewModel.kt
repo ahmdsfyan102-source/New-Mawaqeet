@@ -352,6 +352,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             reschedulePrayers()
             MawaqeetWidgetRenderer.updateAllWidgetsSuspend(app)
+            com.example.platform.MawaqeetTasksWidget.requestRefresh(app)
+            com.example.platform.MawaqeetNotesWidget.requestRefresh(app)
+            com.example.platform.MawaqeetTasbihWidget.requestRefresh(app)
         }
     }
 
@@ -658,9 +661,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun upsertMedicationReminder(reminder: MedicationReminderEntity) = viewModelScope.launch {
         val id = repository.upsertMedicationReminder(reminder)
         val saved = reminder.copy(id = if (reminder.id == 0L) id else reminder.id)
-        medications.value.firstOrNull { it.id == saved.medicationId }?.let { med ->
+        val med = app.container.database.lifeModulesDao().getMedicationOnce(saved.medicationId)
+            ?: medications.value.firstOrNull { it.id == saved.medicationId }
+        if (med != null) {
             ReminderReconciler.cancelMedication(scheduler, med.id)
             ReminderReconciler.scheduleMedicationReminder(scheduler, saved, med, settings.value.timeZoneId)
+        } else {
+            android.util.Log.w("MainViewModel", "Skipping medication reminder schedule: parent med=${saved.medicationId} not found yet")
         }
     }
     fun deleteMedicationReminder(reminder: MedicationReminderEntity) = viewModelScope.launch {
@@ -739,8 +746,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun upsertTripReminder(r: TripReminderEntity) = viewModelScope.launch {
         val id = extRepository.upsertTripReminder(r)
         val saved = r.copy(id = if (r.id == 0L) id else r.id)
-        trips.value.firstOrNull { it.id == saved.tripId }?.let {
-            ReminderReconciler.scheduleTripReminder(scheduler, saved, it)
+        val trip = app.container.database.travelDao().observeTrips().first().firstOrNull { it.id == saved.tripId }
+            ?: trips.value.firstOrNull { it.id == saved.tripId }
+        if (trip != null) {
+            ReminderReconciler.scheduleTripReminder(scheduler, saved, trip)
+        } else {
+            android.util.Log.w("MainViewModel", "Skipping trip reminder schedule: parent trip=${saved.tripId} not found")
         }
     }
     fun deleteTripReminder(r: TripReminderEntity) = viewModelScope.launch {
@@ -750,8 +761,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun upsertTripPrepTask(pt: TripPrepTaskEntity) = viewModelScope.launch {
         val id = extRepository.upsertTripPrepTask(pt)
         val saved = pt.copy(id = if (pt.id == 0L) id else pt.id)
-        trips.value.firstOrNull { it.id == saved.tripId }?.let {
-            ReminderReconciler.scheduleTripPrepTaskReminder(scheduler, saved, it)
+        val trip = app.container.database.travelDao().observeTrips().first().firstOrNull { it.id == saved.tripId }
+            ?: trips.value.firstOrNull { it.id == saved.tripId }
+        if (trip != null) {
+            ReminderReconciler.scheduleTripPrepTaskReminder(scheduler, saved, trip)
+        } else {
+            android.util.Log.w("MainViewModel", "Skipping trip prep reminder schedule: parent trip=${saved.tripId} not found")
         }
     }
     fun deleteTripPrepTask(pt: TripPrepTaskEntity) = viewModelScope.launch {

@@ -40,7 +40,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="@font/thmanyah_sans_bold"
-                android:minHeight="36dp"
+                android:minHeight="44dp"
                 android:gravity="center"
                 android:paddingHorizontal="6dp"
                 android:text="اختيار ملاحظة"

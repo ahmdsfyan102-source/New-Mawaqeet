@@ -57,6 +57,14 @@ object SakinahUsageMonitor {
     /** Packages that must NEVER be blocked under any circumstance (safety & OS integrity). */
     private val EMERGENCY_AND_CRITICAL_SYSTEM = setOf(
         "com.android.settings",
+        "com.oppo.settings",
+        "com.coloros.safecenter",
+        "com.oplus.safecenter",
+        "com.coloros.securitypermission",
+        "com.oplus.securitypermission",
+        "com.miui.securitycenter",
+        "com.samsung.android.lool",
+        "com.samsung.android.settings",
         "com.android.packageinstaller",
         "com.google.android.packageinstaller",
         "com.android.permissioncontroller",
@@ -149,13 +157,25 @@ object SakinahUsageMonitor {
             while (events.hasNextEvent()) {
                 events.getNextEvent(ev)
                 val pkg = ev.packageName ?: continue
-                when (ev.eventType) {
-                    UsageEvents.Event.ACTIVITY_RESUMED -> openSince[pkg] = ev.timeStamp
-                    UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> {
-                        val started = openSince.remove(pkg) ?: continue
-                        val delta = (ev.timeStamp - started).coerceAtLeast(0L)
-                        totals[pkg] = (totals[pkg] ?: 0L) + delta
-                    }
+                val isForeground = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    ev.eventType == UsageEvents.Event.ACTIVITY_RESUMED
+                } else {
+                    @Suppress("DEPRECATION")
+                    ev.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+                }
+                val isBackground = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    ev.eventType == UsageEvents.Event.ACTIVITY_PAUSED ||
+                        ev.eventType == UsageEvents.Event.ACTIVITY_STOPPED
+                } else {
+                    @Suppress("DEPRECATION")
+                    ev.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND
+                }
+                if (isForeground) {
+                    openSince[pkg] = ev.timeStamp
+                } else if (isBackground) {
+                    val started = openSince.remove(pkg) ?: continue
+                    val delta = (ev.timeStamp - started).coerceAtLeast(0L)
+                    totals[pkg] = (totals[pkg] ?: 0L) + delta
                 }
             }
             openSince.forEach { (pkg, started) ->

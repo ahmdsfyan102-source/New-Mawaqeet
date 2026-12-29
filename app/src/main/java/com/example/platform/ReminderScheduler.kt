@@ -32,6 +32,7 @@ object NotificationChannels {
     const val OCCASIONS = "ch_occasions"
     const val FINANCIAL = "ch_financial"
     const val ADHKAR = "ch_adhkar"
+    const val ADHKAR_SERVICE = "ch_adhkar_floating"
     const val STUDY = "ch_study"
     const val TRAVEL = "ch_travel"
     const val TASKS = "ch_tasks"
@@ -40,6 +41,7 @@ object NotificationChannels {
 
     fun baseChannelForSection(section: String): String = when (section) {
         "PRAYER" -> PRAYER
+        "ADHKAR" -> ADHKAR
         "MEDICATION" -> MEDICATION
         "OCCASION" -> OCCASIONS
         "FINANCIAL" -> FINANCIAL
@@ -94,11 +96,16 @@ class ReminderScheduler(private val context: Context) {
             NotificationChannel(NotificationChannels.APPOINTMENTS, context.getString(R.string.notif_channel_appointments), NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel(NotificationChannels.OCCASIONS, context.getString(R.string.notif_channel_occasions), NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel(NotificationChannels.FINANCIAL, context.getString(R.string.notif_channel_financial), NotificationManager.IMPORTANCE_HIGH),
-            NotificationChannel(NotificationChannels.ADHKAR, context.getString(R.string.notif_channel_adhkar), NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(NotificationChannels.ADHKAR, context.getString(R.string.notif_channel_adhkar), NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel(NotificationChannels.ADHKAR_SERVICE, "واذكروا الله — النافذة العائمة", NotificationManager.IMPORTANCE_LOW).apply {
+                setShowBadge(false)
+                enableVibration(false)
+                setSound(null, null)
+            },
             NotificationChannel(NotificationChannels.STUDY, context.getString(R.string.notif_channel_study), NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel(NotificationChannels.TRAVEL, context.getString(R.string.notif_channel_travel), NotificationManager.IMPORTANCE_HIGH),
-            NotificationChannel(NotificationChannels.TASKS, context.getString(R.string.notif_channel_tasks), NotificationManager.IMPORTANCE_DEFAULT),
-            NotificationChannel(NotificationChannels.SAKINAH, context.getString(R.string.notif_channel_sakinah), NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(NotificationChannels.TASKS, context.getString(R.string.notif_channel_tasks), NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel(NotificationChannels.SAKINAH, context.getString(R.string.notif_channel_sakinah), NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel(NotificationChannels.NOTES, "تذكيرات الملاحظات", NotificationManager.IMPORTANCE_HIGH)
         )
         channels.forEach { nm.createNotificationChannel(it) }
@@ -135,10 +142,7 @@ class ReminderScheduler(private val context: Context) {
             "NOTE" -> "تذكيرات الملاحظات"
             else -> context.getString(R.string.notif_channel_appointments)
         }
-        val importance = when (section) {
-            "ADHKAR" -> NotificationManager.IMPORTANCE_LOW
-            else -> NotificationManager.IMPORTANCE_HIGH
-        }
+        val importance = NotificationManager.IMPORTANCE_HIGH
 
         val soundLabel = when {
             silentForActivity -> "تنبيه مرئي"
@@ -156,46 +160,65 @@ class ReminderScheduler(private val context: Context) {
                 customUri = soundUri,
                 isAdhan = isAdhan
             )
+            val finalUri = resolvedUri ?: if (isAdhan) {
+                android.provider.Settings.System.DEFAULT_ALARM_ALERT_URI
+                    ?: android.provider.Settings.System.DEFAULT_NOTIFICATION_URI
+            } else {
+                android.provider.Settings.System.DEFAULT_NOTIFICATION_URI
+            }
             val attrs = AudioAttributes.Builder()
                 .setUsage(usageCategory.audioAttributesUsage)
                 .setContentType(if (isAdhan) AudioAttributes.CONTENT_TYPE_MUSIC else AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
-            channel.setSound(resolvedUri, attrs)
+            if (finalUri != null) {
+                channel.setSound(finalUri, attrs)
+            }
         }
-        nm.createNotificationChannel(channel)
+        runCatching { nm.createNotificationChannel(channel) }
+            .onFailure { android.util.Log.e(TAG, "Failed creating notification channel $channelId", it) }
         return channelId
     }
 
-    fun getRegisteredRequestCodes(): Set<Int> =
+    fun getRegisteredRequestCodes(): Set<Int> = synchronized(registryLock) {
         registryPrefs.getStringSet(KEY_ACTIVE_CODES, emptySet()).orEmpty()
             .mapNotNull { it.toIntOrNull() }
             .toSet()
+    }
 
     private fun registerRequestCode(requestCode: Int) {
-        val current = registryPrefs.getStringSet(KEY_ACTIVE_CODES, emptySet()).orEmpty().toMutableSet()
-        if (current.add(requestCode.toString())) {
-            registryPrefs.edit().putStringSet(KEY_ACTIVE_CODES, current).apply()
+        synchronized(registryLock) {
+            val current = registryPrefs.getStringSet(KEY_ACTIVE_CODES, emptySet()).orEmpty().toMutableSet()
+            if (current.add(requestCode.toString())) {
+                registryPrefs.edit().putStringSet(KEY_ACTIVE_CODES, current).apply()
+            }
         }
     }
 
     private fun unregisterRequestCode(requestCode: Int) {
-        val current = registryPrefs.getStringSet(KEY_ACTIVE_CODES, emptySet()).orEmpty().toMutableSet()
-        if (current.remove(requestCode.toString())) {
-            registryPrefs.edit().putStringSet(KEY_ACTIVE_CODES, current).apply()
+        synchronized(registryLock) {
+            val current = registryPrefs.getStringSet(KEY_ACTIVE_CODES, emptySet()).orEmpty().toMutableSet()
+            if (current.remove(requestCode.toString())) {
+                registryPrefs.edit().putStringSet(KEY_ACTIVE_CODES, current).apply()
+            }
         }
     }
 
     /**
      * Cancels any previously scheduled alarms and delivered notifications whose request codes
      * are not present in [activeRequestCodes] (e.g. deleted events or truncated series).
+     * Active user-triggered snooze alarms (>= [SNOOZE_REQ_BASE]) are preserved.
      */
     fun pruneOrphanedAlarms(activeRequestCodes: Set<Int>) {
         val registered = getRegisteredRequestCodes()
-        val orphaned = registered - activeRequestCodes
+        val preservedSnoozes = registered.filter { it >= SNOOZE_REQ_BASE }.toSet()
+        val keep = activeRequestCodes + preservedSnoozes
+        val orphaned = registered - keep
         orphaned.forEach { code ->
             cancelAlarmAndNotification(code)
         }
-        registryPrefs.edit().putStringSet(KEY_ACTIVE_CODES, activeRequestCodes.map { it.toString() }.toSet()).apply()
+        synchronized(registryLock) {
+            registryPrefs.edit().putStringSet(KEY_ACTIVE_CODES, keep.map { it.toString() }.toSet()).apply()
+        }
     }
 
     fun schedulePrayerReminders(
@@ -385,16 +408,23 @@ class ReminderScheduler(private val context: Context) {
     }
 
     fun cancelAlarm(requestCode: Int) {
-        val intent = Intent(context, ReminderReceiver::class.java)
-        val pi = PendingIntent.getBroadcast(
-            context,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
-        )
-        if (pi != null) {
-            alarmManager.cancel(pi)
-            pi.cancel()
+        // Cancel both URI-distinct intents and any legacy bare intents with the same requestCode
+        val taggedIntent = Intent(context, ReminderReceiver::class.java).apply {
+            action = ACTION_TRIGGER_ALARM
+            data = android.net.Uri.parse("mawaqeet://alarm/$requestCode")
+        }
+        val legacyIntent = Intent(context, ReminderReceiver::class.java)
+        listOf(taggedIntent, legacyIntent).forEach { candidate ->
+            val pi = PendingIntent.getBroadcast(
+                context,
+                requestCode,
+                candidate,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            )
+            if (pi != null) {
+                alarmManager.cancel(pi)
+                pi.cancel()
+            }
         }
         unregisterRequestCode(requestCode)
     }
@@ -423,6 +453,8 @@ class ReminderScheduler(private val context: Context) {
         occurrenceDateIso: String? = null
     ) {
         val intent = Intent(context, ReminderReceiver::class.java).apply {
+            action = ACTION_TRIGGER_ALARM
+            data = android.net.Uri.parse("mawaqeet://alarm/$requestCode")
             putExtra("req_code", requestCode)
             putExtra("section", section)
             putExtra("title", title)
@@ -449,16 +481,30 @@ class ReminderScheduler(private val context: Context) {
             alarmManager.canScheduleExactAlarms()
         } else true
 
-        if (canExact) {
-            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
-        } else {
+        try {
+            if (canExact) {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
+            } else {
+                android.util.Log.w(TAG, "Exact alarm permission denied; using setAndAllowWhileIdle for req=$requestCode section=$section")
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
+            }
+            registerRequestCode(requestCode)
+            android.util.Log.i(TAG, "Scheduled alarm req=$requestCode section=$section exact=$canExact trigger=$triggerMillis entity=$entityId")
+        } catch (se: SecurityException) {
+            android.util.Log.w(TAG, "SecurityException scheduling exact alarm req=$requestCode; falling back to inexact", se)
             alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
+            registerRequestCode(requestCode)
+        } catch (e: Exception) {
+            android.util.Log.e(TAG, "Failed scheduling alarm req=$requestCode section=$section", e)
         }
-        registerRequestCode(requestCode)
     }
 
     companion object {
+        private const val TAG = "ReminderScheduler"
+        const val ACTION_TRIGGER_ALARM = "com.mawaqeet.app.ACTION_TRIGGER_ALARM"
+        const val SNOOZE_REQ_BASE = 98_000_000
         private const val PREFS_NAME = "mawaqeet_alarm_registry"
         private const val KEY_ACTIVE_CODES = "active_request_codes"
+        private val registryLock = Any()
     }
 }

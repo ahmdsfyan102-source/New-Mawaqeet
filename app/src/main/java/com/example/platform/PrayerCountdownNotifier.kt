@@ -117,8 +117,15 @@ object PrayerCountdownNotifier {
             setChronometerCountDown(R.id.notif_collapsed_chronometer, true)
         }
 
+        val roundedLogo = NotificationIconHelper.roundedExpandedLogo(context)
+        val roundedLargeIcon = NotificationIconHelper.roundedLargeIcon(context)
+
         val expandedViews = RemoteViews(context.packageName, R.layout.notif_prayer_expanded).apply {
-            setImageViewResource(R.id.notif_logo, R.drawable.mawaqeet_logo)
+            if (roundedLogo != null) {
+                setImageViewBitmap(R.id.notif_logo, roundedLogo)
+            } else {
+                setImageViewResource(R.id.notif_logo, R.drawable.mawaqeet_logo)
+            }
             setTextViewText(R.id.notif_expanded_prayer, prayerHeadline)
             setTextViewText(R.id.notif_expanded_time, prayerMeta)
             setChronometer(R.id.notif_expanded_chronometer, chronoBase, null, true)
@@ -131,6 +138,7 @@ object PrayerCountdownNotifier {
 
         val notif = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notif_mawaqeet)
+            .apply { if (roundedLargeIcon != null) setLargeIcon(roundedLargeIcon) }
             .setContentTitle("$prayerHeadline ($nextTimeText)")
             .setContentText("المتبقي لصلاة ${next.key.labelAr}$citySuffix")
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())

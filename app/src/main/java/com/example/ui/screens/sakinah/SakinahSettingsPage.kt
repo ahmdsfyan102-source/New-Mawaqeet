@@ -214,14 +214,32 @@ internal fun SakinahSettingsPage(
         // 9. Shared Android Permissions (verified live on resume)
         item {
             var activePermDialog by remember { mutableStateOf<com.example.platform.PermissionId?>(null) }
+            var deviceAdminActive by remember {
+                mutableStateOf(com.example.platform.SakinahDeviceAdminReceiver.isActive(context))
+            }
+            DisposableEffect(lifecycleOwner, context) {
+                val obs = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        deviceAdminActive = com.example.platform.SakinahDeviceAdminReceiver.isActive(context)
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(obs)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+            }
             if (activePermDialog != null) {
                 com.example.ui.components.PermissionExplanationDialog(
                     permissionId = activePermDialog!!,
-                    onDismiss = { activePermDialog = null },
-                    onResultVerified = { permStatus = SakinahPermissionHelper.check(context) }
+                    onDismiss = {
+                        activePermDialog = null
+                        permStatus = SakinahPermissionHelper.check(context)
+                        deviceAdminActive = com.example.platform.SakinahDeviceAdminReceiver.isActive(context)
+                    },
+                    onResultVerified = {
+                        permStatus = SakinahPermissionHelper.check(context)
+                        deviceAdminActive = com.example.platform.SakinahDeviceAdminReceiver.isActive(context)
+                    }
                 )
             }
-            val deviceAdminActive = com.example.platform.SakinahDeviceAdminReceiver.isActive(context)
             SakinahCard {
                 Text("9. الأذونات المطلوبة لسكينة", style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(4.dp))
@@ -243,7 +261,9 @@ internal fun SakinahSettingsPage(
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { activePermDialog = com.example.platform.PermissionId.OVERLAY }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("الظهور فوق التطبيقات") }
-                    OutlinedButton(onClick = { activePermDialog = com.example.platform.PermissionId.DEVICE_ADMIN }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("مسؤول الجهاز") }
+                    OutlinedButton(onClick = { activePermDialog = com.example.platform.PermissionId.DEVICE_ADMIN }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                        Text(if (deviceAdminActive) "مسؤول الجهاز (مفعّل)" else "مسؤول الجهاز")
+                    }
                 }
             }
         }
