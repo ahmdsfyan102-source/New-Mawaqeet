@@ -82,15 +82,17 @@ android {
   testOptions {
     unitTests {
       isIncludeAndroidResources = true
-      all {
-        maxHeapSize = "2g"
-      }
     }
   }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
   }
+}
+
+// Keep Robolectric unit-test workers within a predictable memory budget.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+  maxHeapSize = "2g"
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
