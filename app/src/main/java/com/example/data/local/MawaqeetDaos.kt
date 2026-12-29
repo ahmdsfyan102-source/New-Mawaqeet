@@ -377,3 +377,21 @@ interface LifeModulesDao {
     @Delete
     suspend fun deleteStudyEvent(item: StudyEventEntity)
 }
+
+@Dao
+interface WidgetNotePinDao {
+    @Query("SELECT * FROM widget_note_pins WHERE appWidgetId = :widgetId LIMIT 1")
+    suspend fun getPin(widgetId: Int): WidgetNotePinEntity?
+
+    @Query("SELECT * FROM widget_note_pins")
+    suspend fun getAllPins(): List<WidgetNotePinEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPin(pin: WidgetNotePinEntity)
+
+    @Query("DELETE FROM widget_note_pins WHERE appWidgetId = :widgetId")
+    suspend fun deletePin(widgetId: Int)
+
+    @Query("DELETE FROM widget_note_pins WHERE noteId = :noteId")
+    suspend fun deletePinsForNote(noteId: Long)
+}

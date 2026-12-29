@@ -57,8 +57,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SakinahPresetEntity::class,
         SakinahScheduleEntity::class,
         SakinahActiveSessionEntity::class,
-        SakinahGeofenceEntity::class,
-        SakinahGeofenceLogEntity::class,
+        SakinahBlockedWebsiteEntity::class,
         SakinahDailyLimitEntity::class,
         // v2 Notification Groups & Local Backups
         NotificationGroupEntity::class,
@@ -71,9 +70,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         // v8 Multiple prayer/medication notifications & travel prep checklist tasks
         PrayerNotificationEntity::class,
         MedicationReminderEntity::class,
-        TripPrepTaskEntity::class
+        TripPrepTaskEntity::class,
+        // v11 Home-screen Notes widget pin mapping
+        WidgetNotePinEntity::class
     ],
-    version = 9,
+    version = 11,
     exportSchema = false
 )
 abstract class MawaqeetDatabase : RoomDatabase() {
@@ -91,6 +92,7 @@ abstract class MawaqeetDatabase : RoomDatabase() {
     abstract fun systemMetaDao(): SystemMetaDao
     abstract fun occasionAttachmentDao(): OccasionAttachmentDao
     abstract fun ballighooDao(): BallighooDao
+    abstract fun widgetNotePinDao(): WidgetNotePinDao
 
     companion object {
         const val DB_NAME = "mawaqeet_local.db"
@@ -972,6 +974,91 @@ abstract class MawaqeetDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v9 -> v10: Functionally replaces Sakinah geographic locking with website domain blocking
+         * and adds clock-tamper-safe reboot recovery anchor columns to active sessions.
+         * Preserves all existing presets, schedules, active sessions, app lists, daily limits,
+         * and unrelated MAWAQEET data.
+         */
+        val MIGRATION_9_10: Migration = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS sakinah_blocked_websites (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        rawInput TEXT NOT NULL,
+                        normalizedDomain TEXT NOT NULL,
+                        includeSubdomains INTEGER NOT NULL DEFAULT 1,
+                        label TEXT NOT NULL DEFAULT '',
+                        isEnabled INTEGER NOT NULL DEFAULT 1,
+                        createdAtMillis INTEGER NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_sakinah_blocked_websites_normalizedDomain " +
+                        "ON sakinah_blocked_websites(normalizedDomain)"
+                )
+
+                db.execSQL("ALTER TABLE sakinah_presets ADD COLUMN blockedDomainsCsv TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE sakinah_presets ADD COLUMN enableAppBlocking INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE sakinah_presets ADD COLUMN enableWebsiteBlocking INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE sakinah_active_sessions ADD COLUMN blockedDomainsCsv TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE sakinah_active_sessions ADD COLUMN enableAppBlocking INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE sakinah_active_sessions ADD COLUMN enableWebsiteBlocking INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sakinah_active_sessions ADD COLUMN scheduledDurationMs INTEGER")
+                db.execSQL("ALTER TABLE sakinah_active_sessions ADD COLUMN wallClockAnchorMs INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sakinah_active_sessions ADD COLUMN elapsedRealtimeAnchorMs INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sakinah_active_sessions ADD COLUMN bootCount INTEGER NOT NULL DEFAULT -1")
+                db.execSQL("ALTER TABLE sakinah_active_sessions ADD COLUMN restoredAfterReboot INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sakinah_active_sessions ADD COLUMN clockTamperDetected INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("DROP TABLE IF EXISTS sakinah_geofences")
+                db.execSQL("DROP TABLE IF EXISTS sakinah_geofence_logs")
+            }
+        }
+
+        /**
+         * v10 -> v11: Adds configurable shake count (min/default 10), global + per-prayer +
+         * per-notification + per-alarm shake-only dismissal overrides, widget_note_pins table,
+         * and normalizes legacy generic "الأذان" AT_TIME notification labels to exact prayer titles.
+         * Never overwrites any user's intentional custom Adhan sound selection.
+         */
+        val MIGRATION_10_11: Migration = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN alarmShakeCountRequired INTEGER NOT NULL DEFAULT 10")
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN alarmShakeOnlyGlobal INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE app_settings SET shakeMinCount = 10 WHERE shakeMinCount < 10")
+
+                db.execSQL("ALTER TABLE prayer_configs ADD COLUMN shakeOnlyMode TEXT NOT NULL DEFAULT 'INHERIT'")
+                db.execSQL("ALTER TABLE prayer_notifications ADD COLUMN shakeOnlyMode TEXT NOT NULL DEFAULT 'INHERIT'")
+                db.execSQL("ALTER TABLE calendar_events ADD COLUMN shakeOnlyMode TEXT NOT NULL DEFAULT 'INHERIT'")
+
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS widget_note_pins (
+                        appWidgetId INTEGER NOT NULL PRIMARY KEY,
+                        noteId INTEGER NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL
+                    )"""
+                )
+
+                // Replace only the old auto-seeded generic "الأذان" AT_TIME labels with exact prayer titles.
+                val prayerTitles = mapOf(
+                    "FAJR" to "حان وقت صلاة الفجر",
+                    "DHUHR" to "حان وقت صلاة الظهر",
+                    "ASR" to "حان وقت صلاة العصر",
+                    "MAGHRIB" to "حان وقت صلاة المغرب",
+                    "ISHA" to "حان وقت صلاة العشاء"
+                )
+                prayerTitles.forEach { (key, exactTitle) ->
+                    db.execSQL(
+                        "UPDATE prayer_notifications SET label = ? WHERE prayerKey = ? AND triggerType = 'AT_TIME' AND (label = 'الأذان' OR TRIM(label) = '')",
+                        arrayOf<Any?>(exactTitle, key)
+                    )
+                }
+            }
+        }
+
         @Volatile
         private var INSTANCE: MawaqeetDatabase? = null
 
@@ -990,7 +1077,9 @@ abstract class MawaqeetDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
-                        MIGRATION_8_9
+                        MIGRATION_8_9,
+                        MIGRATION_9_10,
+                        MIGRATION_10_11
                     )
                     .build()
                     .also { INSTANCE = it }

@@ -213,33 +213,50 @@ internal fun SakinahSettingsPage(
 
         // 9. Shared Android Permissions (verified live on resume)
         item {
+            var activePermDialog by remember { mutableStateOf<com.example.platform.PermissionId?>(null) }
+            if (activePermDialog != null) {
+                com.example.ui.components.PermissionExplanationDialog(
+                    permissionId = activePermDialog!!,
+                    onDismiss = { activePermDialog = null },
+                    onResultVerified = { permStatus = SakinahPermissionHelper.check(context) }
+                )
+            }
+            val deviceAdminActive = com.example.platform.SakinahDeviceAdminReceiver.isActive(context)
             SakinahCard {
                 Text("9. الأذونات المطلوبة لسكينة", style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(4.dp))
-                Text("بيانات الاستخدام (للحدود اليومية): ${if (permStatus.usageAccessGranted) "ممنوح" else "غير ممنوح"}", style = MaterialTheme.typography.bodySmall, color = if (permStatus.usageAccessGranted) tokens.successColor else tokens.warningColor)
-                Text("إمكانية الوصول (معرفة اسم التطبيق المفتوح فقط): ${if (permStatus.accessibilityGranted) "مفعّلة" else "غير مفعّلة"}", style = MaterialTheme.typography.bodySmall, color = if (permStatus.accessibilityGranted) tokens.successColor else tokens.warningColor)
-                Text("الظهور فوق التطبيقات: ${if (permStatus.overlayGranted) "ممنوح" else "غير ممنوح"}", style = MaterialTheme.typography.bodySmall, color = if (permStatus.overlayGranted) tokens.successColor else tokens.warningColor)
+                Text("مسؤول الجهاز (قفل الشاشة الاختياري): ${if (deviceAdminActive) "مفعّلة" else "غير مفعّلة"}", style = MaterialTheme.typography.bodySmall, color = if (deviceAdminActive) tokens.successColor else tokens.secondaryText)
+                Text("بيانات الاستخدام (للحدود اليومية): ${if (permStatus.usageAccessGranted) "مفعّلة" else "غير مفعّلة"}", style = MaterialTheme.typography.bodySmall, color = if (permStatus.usageAccessGranted) tokens.successColor else tokens.warningColor)
+                Text("إمكانية الوصول (التطبيقات والنوافذ وشريط عنوان المتصفحات): ${if (permStatus.accessibilityGranted) "مفعّلة" else "غير مفعّلة"}", style = MaterialTheme.typography.bodySmall, color = if (permStatus.accessibilityGranted) tokens.successColor else tokens.warningColor)
+                Text("الظهور فوق التطبيقات (مهم لتغطية تقسيم الشاشة والنوافذ المنبثقة): ${if (permStatus.overlayGranted) "مفعّلة" else "غير مفعّلة"}", style = MaterialTheme.typography.bodySmall, color = if (permStatus.overlayGranted) tokens.successColor else tokens.warningColor)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "إفصاح الشفافية: لا تقرأ خدمة إمكانية الوصول محتوى الشاشة أو كلمات المرور أو ترفع أي بيانات؛ تستخدم فقط معرّف الحزمة المفتوحة لتذكيرك بالتركيز.",
+                    "إفصاح الشفافية: تفحص خدمة إمكانية الوصول أسماء التطبيقات والنوافذ الظاهرة أثناء الجلسات النشطة فقط، ولا تقرأ شريط العنوان إلا في المتصفحات المدعومة عند تفعيل «قفل المواقع الإلكترونية». لا تقرأ كلمات المرور أو محتوى الرسائل ولا ترفع أي بيانات. صلاحية مسؤول الجهاز لا تمنع إلغاء التثبيت.",
                     style = MaterialTheme.typography.labelSmall,
                     color = tokens.secondaryText
                 )
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { SakinahPermissionHelper.openUsageAccessSettings(context) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("بيانات الاستخدام") }
-                    OutlinedButton(onClick = { SakinahPermissionHelper.openAccessibilitySettings(context) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("إمكانية الوصول") }
+                    OutlinedButton(onClick = { activePermDialog = com.example.platform.PermissionId.USAGE_ACCESS }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("بيانات الاستخدام") }
+                    OutlinedButton(onClick = { activePermDialog = com.example.platform.PermissionId.ACCESSIBILITY }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("إمكانية الوصول") }
                 }
                 Spacer(Modifier.height(6.dp))
-                OutlinedButton(onClick = { SakinahPermissionHelper.openOverlaySettings(context) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("إذن الظهور فوق التطبيقات") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { activePermDialog = com.example.platform.PermissionId.OVERLAY }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("الظهور فوق التطبيقات") }
+                    OutlinedButton(onClick = { activePermDialog = com.example.platform.PermissionId.DEVICE_ADMIN }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("مسؤول الجهاز") }
+                }
             }
         }
 
-        // 10. Geofence behavior
+        // 10. Website Blocking rules
         item {
             SakinahCard {
-                Text("10. سلوك النطاقات الجغرافية المتداخلة", style = MaterialTheme.typography.titleSmall)
-                Text("تُدمج قوائم الحظر بالاتحاد عند تداخل أكثر من نطاق جغرافي، ويُحتفظ بالسجل لمدة 7 أيام فقط.", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
+                Text("10. قفل المواقع الإلكترونية", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "تُدار قائمة المواقع الإلكترونية بشكل مستقل عن التطبيقات، ويمكن تشغيل قفل التطبيقات فقط أو المواقع فقط أو كليهما معاً في نفس الجلسة. يعتمد الحظر على قراءة شريط العنوان في المتصفحات المدعومة دون VPN أو خوادم خارجية.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.secondaryText
+                )
             }
         }
 
@@ -251,13 +268,13 @@ internal fun SakinahSettingsPage(
             }
         }
 
-        // 12. Battery & Honest limitation note
+        // 12. Battery, Reboot & Honest limitation note
         item {
             SakinahCard {
-                Text("12. تحسين البطارية والقيود التقنية (قفل الجهاز الكامل)", style = MaterialTheme.typography.titleSmall)
+                Text("12. تحسين البطارية وإعادة التشغيل والقيود التقنية", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "لضمان ثبات الجلسات قد تحتاج لاستثناء التطبيق من توفير البطارية. " +
-                        "في وضع «تقييد الهاتف بالكامل»، تستخدم سكينة خدمة إمكانية الوصول وخدمة الحارس لإعادة عرض شاشة القفل عند محاولة فتح أي تطبيق أو العودة للرئيسية. " +
+                    "تُحفظ الجلسات النشطة محلياً مع وقت الانتهاء الأصلي ومرجع زمني مقاوم لتلاعب ساعة الجهاز، وتُستعاد تلقائياً بعد فتح قفل الهاتف عقب إعادة التشغيل دون تصفير المدة. " +
+                        "قد تتأخر إعادة ربط خدمة إمكانية الوصول لثوانٍ بعد إعادة التشغيل بحسب قيود أندرويد والشركة المصنعة، لذا يُنصح باستثناء التطبيق من توفير البطارية. " +
                         "تظل مكالمات الطوارئ وإعدادات النظام وإلغاء التثبيت متاحة دائماً للسلامة. " +
                         (if (permStatus.deviceOwnerActive) "حالة مالك الجهاز (Device Owner): مفعّلة." else "حالة مالك الجهاز (Device Owner): غير مفعّلة (تطبيق عادي)."),
                     style = MaterialTheme.typography.bodySmall,

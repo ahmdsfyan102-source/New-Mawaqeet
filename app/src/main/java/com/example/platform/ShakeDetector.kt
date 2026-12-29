@@ -8,38 +8,98 @@ import android.hardware.SensorManager
 import kotlin.math.sqrt
 
 /**
+ * Pure policy & validation helpers for configurable shake-to-dismiss and shake-only mode.
+ */
+object ShakePolicy {
+    const val MIN_REQUIRED_SHAKES = 10
+    const val DEFAULT_REQUIRED_SHAKES = 10
+    const val MODE_INHERIT = "INHERIT"
+    const val MODE_ON = "ON"
+    const val MODE_OFF = "OFF"
+
+    fun normalizeRequiredShakes(value: Int): Int =
+        if (value < MIN_REQUIRED_SHAKES) MIN_REQUIRED_SHAKES else value
+
+    fun parseAndValidateShakeCount(raw: String): Result<Int> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) {
+            return Result.failure(IllegalArgumentException("يرجى إدخال عدد الهزات المطلوب."))
+        }
+        val parsed = trimmed.toIntOrNull()
+            ?: return Result.failure(IllegalArgumentException("يرجى إدخال رقم صحيح فقط."))
+        if (parsed < MIN_REQUIRED_SHAKES) {
+            return Result.failure(IllegalArgumentException("الحد الأدنى: $MIN_REQUIRED_SHAKES هزات"))
+        }
+        return Result.success(parsed)
+    }
+
+    /**
+     * Resolves multi-level shake-only inheritance:
+     * item override (`ON`/`OFF`) overrides prayer override (`ON`/`OFF`) overrides global toggle.
+     */
+    fun resolveShakeOnly(
+        globalEnabled: Boolean,
+        prayerMode: String = MODE_INHERIT,
+        itemMode: String = MODE_INHERIT
+    ): Boolean {
+        return when (itemMode.trim().uppercase()) {
+            MODE_ON -> true
+            MODE_OFF -> false
+            else -> when (prayerMode.trim().uppercase()) {
+                MODE_ON -> true
+                MODE_OFF -> false
+                else -> globalEnabled
+            }
+        }
+    }
+
+    fun modeLabelAr(mode: String): String = when (mode.trim().uppercase()) {
+        MODE_ON -> "مفعّل"
+        MODE_OFF -> "غير مفعّل"
+        else -> "الإعداد العام"
+    }
+}
+
+/**
  * Pure intentional multi-shake detector filter.
- * Requires [requiredShakes] distinct strong acceleration peaks (above [gThreshold])
- * spaced at least [minPeakIntervalMs] apart inside [windowMs], ignoring gentle walking
- * or picking up the device.
+ * Requires [requiredShakes] (minimum 10, no arbitrary upper limit) distinct strong
+ * acceleration peaks above [gThreshold] spaced at least [minPeakIntervalMs] apart.
+ * Uses an idle reset timeout ([idleTimeoutMs]) rather than dropping peaks from a short
+ * sliding window, so users can reliably complete 10, 20, or more consecutive shakes.
  */
 class ShakeThresholdFilter(
     val gThreshold: Float = 2.35f,
-    val requiredShakes: Int = 3,
+    requiredShakes: Int = ShakePolicy.DEFAULT_REQUIRED_SHAKES,
     val minPeakIntervalMs: Long = 220L,
-    val windowMs: Long = 2_600L
+    val idleTimeoutMs: Long = 3_500L
 ) {
-    private val peakTimestamps = ArrayDeque<Long>()
+    val requiredShakes: Int = ShakePolicy.normalizeRequiredShakes(requiredShakes)
+    private var shakeCount: Int = 0
+    private var lastPeakTimestampMs: Long? = null
 
     fun onAcceleration(x: Float, y: Float, z: Float, timestampMs: Long): Boolean {
+        val lastPeak = lastPeakTimestampMs
+        if (lastPeak != null && timestampMs - lastPeak > idleTimeoutMs) {
+            shakeCount = 0
+            lastPeakTimestampMs = null
+        }
+
         val gx = x / SensorManager.GRAVITY_EARTH
         val gy = y / SensorManager.GRAVITY_EARTH
         val gz = z / SensorManager.GRAVITY_EARTH
         val gForce = sqrt(gx * gx + gy * gy + gz * gz)
         if (gForce < gThreshold) return false
 
-        val lastPeak = peakTimestamps.lastOrNull()
-        if (lastPeak != null && timestampMs - lastPeak < minPeakIntervalMs) {
+        val currentLast = lastPeakTimestampMs
+        if (currentLast != null && timestampMs - currentLast < minPeakIntervalMs) {
             return false
         }
 
-        peakTimestamps.addLast(timestampMs)
-        while (peakTimestamps.isNotEmpty() && timestampMs - peakTimestamps.first() > windowMs) {
-            peakTimestamps.removeFirst()
-        }
+        lastPeakTimestampMs = timestampMs
+        shakeCount += 1
 
-        return if (peakTimestamps.size >= requiredShakes) {
-            peakTimestamps.clear()
+        return if (shakeCount >= requiredShakes) {
+            reset()
             true
         } else {
             false
@@ -47,14 +107,16 @@ class ShakeThresholdFilter(
     }
 
     fun currentShakeCount(nowMs: Long): Int {
-        while (peakTimestamps.isNotEmpty() && nowMs - peakTimestamps.first() > windowMs) {
-            peakTimestamps.removeFirst()
+        val lastPeak = lastPeakTimestampMs
+        if (lastPeak != null && nowMs - lastPeak > idleTimeoutMs) {
+            reset()
         }
-        return peakTimestamps.size
+        return shakeCount
     }
 
     fun reset() {
-        peakTimestamps.clear()
+        shakeCount = 0
+        lastPeakTimestampMs = null
     }
 }
 

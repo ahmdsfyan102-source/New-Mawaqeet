@@ -24,26 +24,34 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
  * Lightweight Foreground Guard Service running ONLY while an active Sakinah session exists.
- * - Keeps session state synchronized & expires ended sessions automatically
- * - Listens to ACTION_USER_PRESENT / ACTION_SCREEN_ON to restore FULL_PHONE restriction after unlock
- * - Stops itself cleanly the moment no active sessions remain (low battery impact)
+ * - Reconciles [SakinahSessionAuthority] every 3 seconds (detects clock tampering & exact expiry)
+ * - Listens to ACTION_USER_PRESENT, ACTION_SCREEN_ON, and ACTION_TIME_CHANGED to re-enforce immediately
+ * - Never treats SakinahBlockActivity visibility as proof the device is locked
+ * - Stops itself cleanly the moment no active sessions remain
  */
 class SakinahGuardService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var monitorJob: Job? = null
-    private var unlockReceiverRegistered = false
+    private var receiverRegistered = false
 
-    private val screenUnlockReceiver = object : BroadcastReceiver() {
+    private val systemEventReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 Intent.ACTION_USER_PRESENT, Intent.ACTION_SCREEN_ON -> {
-                    scope.launch { checkAndEnforce(restoreFullPhone = true, reason = "UNLOCK_RESTORE") }
+                    scope.launch {
+                        checkAndEnforce(restoreFullPhone = true, reason = "UNLOCK_RESTORE")
+                        SakinahAccessibilityService.instance?.enforceIfSessionActive("UNLOCK_RESTORE")
+                    }
+                }
+                Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> {
+                    scope.launch {
+                        checkAndEnforce(restoreFullPhone = false, reason = "CLOCK_CHANGED")
+                    }
                 }
             }
         }
@@ -52,19 +60,21 @@ class SakinahGuardService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureChannel(this)
-        if (!unlockReceiverRegistered) {
+        if (!receiverRegistered) {
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_USER_PRESENT)
                 addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_TIME_CHANGED)
+                addAction(Intent.ACTION_TIMEZONE_CHANGED)
             }
             runCatching {
                 ContextCompat.registerReceiver(
                     this,
-                    screenUnlockReceiver,
+                    systemEventReceiver,
                     filter,
                     ContextCompat.RECEIVER_NOT_EXPORTED
                 )
-                unlockReceiverRegistered = true
+                receiverRegistered = true
             }
         }
     }
@@ -76,10 +86,11 @@ class SakinahGuardService : Service() {
                 while (isActive) {
                     val stillActive = checkAndEnforce(restoreFullPhone = false, reason = "GUARD_TICK")
                     if (!stillActive) {
+                        SakinahOverlayEnforcer.dismiss()
                         stopSelf()
                         break
                     }
-                    delay(15_000L)
+                    delay(3_000L)
                 }
             }
         }
@@ -92,29 +103,47 @@ class SakinahGuardService : Service() {
         val settings = db.settingsDao().getSettingsOnce() ?: return false
         if (!settings.sakinahEnabled) return false
 
-        val now = System.currentTimeMillis()
-        val sessions = db.sakinahDao().observeSessions().first()
-        sessions.filter { it.isActive && it.endEpochMillis != null && it.endEpochMillis <= now }
-            .forEach { db.sakinahDao().finishSession(it.id, "COMPLETED", now) }
+        val auth = SakinahSessionAuthority.reconcile(this, reason)
+        val primary = auth.primarySession ?: return false
 
-        val primary = SakinahUsageMonitor.primaryActiveSession(sessions, now) ?: return false
-
-        // Update silent ongoing guard notification
-        val remaining = primary.endEpochMillis?.let { FormatUtils.formatCountdown((it - now).coerceAtLeast(0L)) } ?: "مفتوح المدة"
-        val scopeLabel = if (primary.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE) "تقييد كامل للهاتف" else "تقييد التطبيقات المختارة"
+        val remaining = auth.effectiveRemainingMillis?.let { FormatUtils.formatCountdown(it) } ?: "مفتوح المدة"
+        val scopeLabel = buildScopeSummary(primary)
+        val extraNotice = when {
+            auth.clockTamperDetected -> " • تنبيه ساعة"
+            auth.restoredAfterReboot && !auth.accessibilityConnected -> " • بانتظار خدمة الوصول"
+            else -> ""
+        }
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         runCatching {
-            nm.notify(NOTIFICATION_ID, buildNotification(primary.title.ifBlank { "جلسة سكينة نشطة" }, "$scopeLabel • المتبقي: $remaining"))
+            nm.notify(
+                NOTIFICATION_ID,
+                buildNotification(
+                    primary.title.ifBlank { "جلسة سكينة نشطة" },
+                    "$scopeLabel • المتبقي: $remaining$extraNotice"
+                )
+            )
         }
 
-        if (restoreFullPhone &&
+        // Delegate interactive-window inspection when Accessibility is connected
+        if (SakinahAccessibilityService.instance != null && (restoreFullPhone || primary.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE)) {
+            SakinahAccessibilityService.instance?.enforceIfSessionActive(reason)
+        } else if (restoreFullPhone &&
             primary.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE &&
             !SakinahBlockActivity.isInForeground
         ) {
             val decision = decisionFromSession(primary, settings.sakinahBlockPhrase, reason)
+            SakinahOverlayEnforcer.show(this, decision)
             runCatching { startActivity(SakinahBlockActivity.createIntent(this, decision)) }
         }
         return true
+    }
+
+    private fun buildScopeSummary(s: SakinahActiveSessionEntity): String = when {
+        s.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE && s.enableWebsiteBlocking -> "قفل شامل + مواقع"
+        s.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE -> "قفل كامل للهاتف"
+        s.enableAppBlocking && s.enableWebsiteBlocking -> "تطبيقات + مواقع"
+        s.enableWebsiteBlocking -> "قفل المواقع فقط"
+        else -> "قفل التطبيقات فقط"
     }
 
     private fun decisionFromSession(s: SakinahActiveSessionEntity, defaultPhrase: String, reason: String) =
@@ -156,9 +185,9 @@ class SakinahGuardService : Service() {
 
     override fun onDestroy() {
         monitorJob?.cancel()
-        if (unlockReceiverRegistered) {
-            runCatching { unregisterReceiver(screenUnlockReceiver) }
-            unlockReceiverRegistered = false
+        if (receiverRegistered) {
+            runCatching { unregisterReceiver(systemEventReceiver) }
+            receiverRegistered = false
         }
         scope.cancel()
         super.onDestroy()

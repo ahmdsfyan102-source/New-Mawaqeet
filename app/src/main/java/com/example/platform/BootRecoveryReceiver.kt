@@ -3,20 +3,39 @@ package com.example.platform
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.UserManager
 import com.example.MawaqeetApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * Recovers ALL local scheduled reminders, Sakinah geofences/sync, location tracking,
- * and home widget after reboot, time/timezone change, or package update.
+ * Direct-Boot-aware recovery receiver for Sakinah sessions, reminders, prayer countdown,
+ * smart city location tracking, and widgets.
+ *
+ * Direct Boot guarantee:
+ * - On `ACTION_LOCKED_BOOT_COMPLETED`, credential-protected Room storage is locked.
+ *   We ONLY mark the device-protected mirror ([SakinahDirectBootStore]) as pending reconciliation
+ *   and never touch Room.
+ * - On `ACTION_USER_UNLOCKED` / `ACTION_BOOT_COMPLETED`, we reconcile active sessions via
+ *   [SakinahSessionAuthority], preserving the original scheduled end time, expiring passed
+ *   sessions as `REBOOT_EXPIRED`, and restarting [SakinahGuardService] if a session remains live.
  */
 class BootRecoveryReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
+        val appContext = context.applicationContext
+
+        if (action == Intent.ACTION_LOCKED_BOOT_COMPLETED) {
+            SakinahDirectBootStore.markLockedBootPendingReconcile(
+                appContext,
+                System.currentTimeMillis()
+            )
+            return
+        }
+
         if (action !in listOf(
+                Intent.ACTION_USER_UNLOCKED,
                 Intent.ACTION_BOOT_COMPLETED,
                 Intent.ACTION_TIME_CHANGED,
                 Intent.ACTION_TIMEZONE_CHANGED,
@@ -24,33 +43,51 @@ class BootRecoveryReceiver : BroadcastReceiver() {
             )
         ) return
 
+        // Safety guard: skip credential-protected Room access if user storage is still locked
+        val um = appContext.getSystemService(UserManager::class.java)
+        if (um != null && !runCatching { um.isUserUnlocked }.getOrDefault(true)) {
+            SakinahDirectBootStore.markLockedBootPendingReconcile(appContext, System.currentTimeMillis())
+            return
+        }
+
         val pendingResult = goAsync()
-        val app = context.applicationContext as? MawaqeetApp
+        val app = appContext as? MawaqeetApp
         if (app == null) {
             pendingResult.finish()
             return
         }
+
+        app.startUnlockedInitialization()
+
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                val isAfterReboot = action == Intent.ACTION_BOOT_COMPLETED ||
+                    action == Intent.ACTION_USER_UNLOCKED ||
+                    SakinahDirectBootStore.readMirror(appContext).pendingRebootReconcile
+
                 val repo = app.container.repository
                 val settings = repo.getSettingsOnce()
                 val configs = repo.getAllPrayerConfigsOnce()
-                LocationTrackingManager.reconcile(context.applicationContext, settings)
-                ReminderReconciler.reconcileAll(context.applicationContext)
-                PrayerCountdownNotifier.update(context.applicationContext, settings, configs)
-                SakinahGeofenceManager.reconcileGeofences(context.applicationContext)
-                SakinahScheduler.ensurePeriodicSync(context.applicationContext)
-                SakinahScheduler.runImmediateSync(context.applicationContext)
-                // Restore SakinahGuardService immediately if an active session survived reboot
-                runCatching {
-                    val now = System.currentTimeMillis()
-                    val sessions = app.container.database.sakinahDao().observeSessions().first()
-                    sessions.filter { it.isActive && it.endEpochMillis != null && it.endEpochMillis <= now }
-                        .forEach { app.container.database.sakinahDao().finishSession(it.id, "REBOOT_EXPIRED", now) }
-                    if (settings.sakinahEnabled && SakinahUsageMonitor.primaryActiveSession(sessions, now) != null) {
-                        SakinahGuardService.ensureRunning(context.applicationContext)
-                    }
+
+                // Reconcile Sakinah session authority FIRST so protection resumes ASAP
+                val auth = runCatching {
+                    SakinahSessionAuthority.reconcile(
+                        context = appContext,
+                        reason = action,
+                        isAfterReboot = isAfterReboot
+                    )
+                }.getOrNull()
+
+                if (auth?.hasActiveSession == true && settings.sakinahEnabled) {
+                    SakinahGuardService.ensureRunning(appContext)
+                    SakinahAccessibilityService.instance?.enforceIfSessionActive(action)
                 }
+
+                LocationTrackingManager.reconcile(appContext, settings)
+                ReminderReconciler.reconcileAll(appContext)
+                PrayerCountdownNotifier.update(appContext, settings, configs)
+                SakinahScheduler.ensurePeriodicSync(appContext)
+                SakinahScheduler.runImmediateSync(appContext)
                 MawaqeetPrayerWidget.requestRefresh(app)
             } finally {
                 pendingResult.finish()

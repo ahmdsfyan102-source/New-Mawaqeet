@@ -155,7 +155,7 @@ fun SoundPickerDialog(
     val player = remember(context) { AudioPreviewPlayer(context) }
     DisposableEffect(Unit) { onDispose { player.stop() } }
 
-    val defaultKey = if (isAdhan) BuiltInSounds.KEY_DEFAULT_ADHAN else BuiltInSounds.KEY_DEFAULT
+    val defaultKey = if (isAdhan) BuiltInSounds.KEY_ADHAN_MOHAMMED_ALQASSAS else BuiltInSounds.KEY_DEFAULT
     // Built-in pool always preserves أذان محمد القصاص first for Adhan and shows all built-in sounds cleanly
     val builtInPool = remember(isAdhan) {
         if (isAdhan) {

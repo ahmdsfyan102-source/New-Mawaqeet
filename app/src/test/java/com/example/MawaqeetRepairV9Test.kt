@@ -16,14 +16,10 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.MawaqeetDatabase
 import com.example.data.local.SakinahActiveSessionEntity
-import com.example.data.local.SakinahGeofenceEntity
-import com.example.platform.GeoLocationStateEngine
-import com.example.platform.GeofenceEvalOutcome
 import com.example.platform.MawaqeetWidgetRenderer
 import com.example.platform.PrayerCountdownNotifier
 import com.example.platform.SakinahUsageMonitor
 import com.example.platform.StartupAppearanceCache
-import com.example.ui.screens.sakinah.WebMercatorMath
 import com.example.ui.screens.sakinah.resolveSakinahCardVisuals
 import com.example.ui.theme.CardStyleMode
 import com.example.ui.theme.ContrastUtils
@@ -179,7 +175,6 @@ class MawaqeetRepairV9Test {
             appLists = emptyList(),
             activeSessions = listOf(fullSession),
             schedules = emptyList(),
-            geofences = emptyList(),
             dailyLimits = emptyList(),
             nowMillis = now,
             timeZoneId = "Asia/Riyadh",
@@ -195,7 +190,6 @@ class MawaqeetRepairV9Test {
             appLists = emptyList(),
             activeSessions = listOf(fullSession),
             schedules = emptyList(),
-            geofences = emptyList(),
             dailyLimits = emptyList(),
             nowMillis = now,
             timeZoneId = "Asia/Riyadh",
@@ -210,7 +204,6 @@ class MawaqeetRepairV9Test {
             appLists = emptyList(),
             activeSessions = listOf(fullSession),
             schedules = emptyList(),
-            geofences = emptyList(),
             dailyLimits = emptyList(),
             nowMillis = now,
             timeZoneId = "Asia/Riyadh",
@@ -257,7 +250,6 @@ class MawaqeetRepairV9Test {
             appLists = emptyList(),
             activeSessions = listOf(selectedSession),
             schedules = emptyList(),
-            geofences = emptyList(),
             dailyLimits = emptyList(),
             nowMillis = now,
             timeZoneId = "Asia/Riyadh",
@@ -269,10 +261,12 @@ class MawaqeetRepairV9Test {
         assertEquals(2L, primary?.id)
 
         // Anti-loop cooldown check
-        assertFalse(SakinahUsageMonitor.shouldLaunchBlockScreen("com.a", "com.a", now - 200L, true, now))
-        assertFalse(SakinahUsageMonitor.shouldLaunchBlockScreen("com.a", "com.a", now - 700L, false, now))
-        assertTrue(SakinahUsageMonitor.shouldLaunchBlockScreen("com.a", "com.a", now - 1_200L, false, now))
-        assertTrue(SakinahUsageMonitor.shouldLaunchBlockScreen("com.b", "com.a", now - 400L, false, now))
+        assertFalse(SakinahUsageMonitor.shouldLaunchBlockScreen("com.a", "com.a", now - 200L, true, false, now))
+        assertFalse(SakinahUsageMonitor.shouldLaunchBlockScreen("com.a", "com.a", now - 500L, false, false, now))
+        assertTrue(SakinahUsageMonitor.shouldLaunchBlockScreen("com.a", "com.a", now - 1_200L, false, false, now))
+        assertTrue(SakinahUsageMonitor.shouldLaunchBlockScreen("com.b", "com.a", now - 400L, false, false, now))
+        // Multi-window bypass must NOT be suppressed just because SakinahBlockActivity is visible
+        assertTrue(SakinahUsageMonitor.shouldLaunchBlockScreen("com.a", "com.a", now - 300L, true, true, now))
     }
 
     // -------------------------------------------------------------------------
@@ -303,78 +297,6 @@ class MawaqeetRepairV9Test {
             assertTrue("Expected clear card separation for $label, got ratio=$ratio lumDelta=$lumDelta", clearlySeparated)
             assertTrue("Expected visible border alpha for $label", visuals.borderColor.alpha >= 0.2f)
         }
-    }
-
-    // -------------------------------------------------------------------------
-    // Part 3: GeoLocationStateEngine & WebMercatorMath
-    // -------------------------------------------------------------------------
-    @Test
-    fun geoEngine_distinguishesUnavailableUncertainConfirmedEntryAndExit() {
-        val now = 1_760_000_000_000L
-        val gf = SakinahGeofenceEntity(
-            id = 1L,
-            name = "المسجد",
-            latitude = 24.7136,
-            longitude = 46.6753,
-            radiusMeters = 200.0,
-            lastConfirmedInside = false
-        )
-
-        // Missing permission -> UNAVAILABLE
-        val noPerm = GeoLocationStateEngine.evaluate(gf, 24.7136, 46.6753, 10f, now, now, permissionGranted = false)
-        assertEquals(GeofenceEvalOutcome.UNAVAILABLE_LOCATION, noPerm.outcome)
-
-        // Null / stale fix -> UNAVAILABLE
-        val nullFix = GeoLocationStateEngine.evaluate(gf, null, null, null, null, now)
-        assertEquals(GeofenceEvalOutcome.UNAVAILABLE_LOCATION, nullFix.outcome)
-        val staleFix = GeoLocationStateEngine.evaluate(gf, 24.7136, 46.6753, 10f, now - 4 * 60_000L, now)
-        assertEquals(GeofenceEvalOutcome.UNAVAILABLE_LOCATION, staleFix.outcome)
-
-        // Poor accuracy (>120m) -> UNCERTAIN (state unchanged)
-        val poorAcc = GeoLocationStateEngine.evaluate(gf, 24.7136, 46.6753, 180f, now, now)
-        assertEquals(GeofenceEvalOutcome.UNCERTAIN_LOCATION, poorAcc.outcome)
-        assertFalse(poorAcc.updatedGeofence.lastConfirmedInside)
-
-        // Hysteresis band (~215m from center with radius=200m & acc=20m) -> UNCERTAIN
-        val hysteresisLat = 24.7136 + (218.0 / 111_320.0)
-        val hystRes = GeoLocationStateEngine.evaluate(gf, hysteresisLat, 46.6753, 20f, now, now)
-        assertEquals(GeofenceEvalOutcome.UNCERTAIN_LOCATION, hystRes.outcome)
-
-        // 1st valid reading inside -> UNCERTAIN (awaiting 2nd confirmation)
-        val entry1 = GeoLocationStateEngine.evaluate(gf, 24.7136, 46.6753, 15f, now, now)
-        assertEquals(GeofenceEvalOutcome.UNCERTAIN_LOCATION, entry1.outcome)
-        assertFalse(entry1.updatedGeofence.lastConfirmedInside)
-        assertEquals(1, entry1.updatedGeofence.pendingCount)
-
-        // 2nd consecutive valid reading inside -> CONFIRMED_ENTRY
-        val entry2 = GeoLocationStateEngine.evaluate(entry1.updatedGeofence, 24.7136, 46.6753, 15f, now + 5_000L, now + 5_000L)
-        assertEquals(GeofenceEvalOutcome.CONFIRMED_ENTRY, entry2.outcome)
-        assertTrue(entry2.updatedGeofence.lastConfirmedInside)
-
-        // 1st reading far outside -> UNCERTAIN
-        val outsideLat = 24.7136 + (500.0 / 111_320.0)
-        val exit1 = GeoLocationStateEngine.evaluate(entry2.updatedGeofence, outsideLat, 46.6753, 15f, now + 10_000L, now + 10_000L)
-        assertEquals(GeofenceEvalOutcome.UNCERTAIN_LOCATION, exit1.outcome)
-        assertTrue(exit1.updatedGeofence.lastConfirmedInside)
-
-        // 2nd consecutive reading far outside -> CONFIRMED_EXIT
-        val exit2 = GeoLocationStateEngine.evaluate(exit1.updatedGeofence, outsideLat, 46.6753, 15f, now + 15_000L, now + 15_000L)
-        assertEquals(GeofenceEvalOutcome.CONFIRMED_EXIT, exit2.outcome)
-        assertFalse(exit2.updatedGeofence.lastConfirmedInside)
-    }
-
-    @Test
-    fun webMercatorMath_roundTripsAndFormatsRadiusAr() {
-        val lat = 21.4225
-        val lon = 39.8262
-        val zoom = 15
-        val wx = WebMercatorMath.lonToWorldX(lon, zoom)
-        val wy = WebMercatorMath.latToWorldY(lat, zoom)
-        assertEquals(lon, WebMercatorMath.worldXToLon(wx, zoom), 1e-6)
-        assertEquals(lat, WebMercatorMath.worldYToLat(wy, zoom), 1e-6)
-        assertEquals("250 م", WebMercatorMath.formatRadiusAr(250.0))
-        assertEquals("1 كم", WebMercatorMath.formatRadiusAr(1000.0))
-        assertEquals("2.5 كم", WebMercatorMath.formatRadiusAr(2500.0))
     }
 
     // -------------------------------------------------------------------------

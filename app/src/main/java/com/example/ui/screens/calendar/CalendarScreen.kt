@@ -1397,6 +1397,7 @@ private fun TimeBlockEditorDialog(
     var reminderEnabled by remember { mutableStateOf(existing?.reminderEnabled ?: true) }
     var reminderSoundKey by remember { mutableStateOf(existing?.alertSoundKey ?: "DEFAULT") }
     var reminderSoundUri by remember { mutableStateOf(existing?.alertSoundUri) }
+    var shakeOnlyMode by remember { mutableStateOf(existing?.shakeOnlyMode ?: com.example.platform.ShakePolicy.MODE_INHERIT) }
     var recRule by remember {
         mutableStateOf(
             RecurrenceRule(
@@ -1550,6 +1551,22 @@ private fun TimeBlockEditorDialog(
                         onRemoveCustomSound = onRemoveCustomSound,
                         testTag = "block_sound_picker"
                     )
+                    Text("الإيقاف بالهز فقط", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(
+                            com.example.platform.ShakePolicy.MODE_INHERIT to "الإعداد العام",
+                            com.example.platform.ShakePolicy.MODE_ON to "مفعّل",
+                            com.example.platform.ShakePolicy.MODE_OFF to "غير مفعّل"
+                        ).forEach { (modeKey, modeLabel) ->
+                            FilterChip(
+                                selected = shakeOnlyMode.equals(modeKey, ignoreCase = true),
+                                onClick = { shakeOnlyMode = modeKey },
+                                label = { Text(modeLabel, maxLines = 1) },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                    .testTag("block_shake_only_$modeKey")
+                            )
+                        }
+                    }
                 }
             }
         },
@@ -1588,7 +1605,8 @@ private fun TimeBlockEditorDialog(
                         recurrenceSeriesId = if (recRule.isRecurring) seriesId else null,
                         reminderEnabled = reminderEnabled,
                         alertSoundKey = reminderSoundKey,
-                        alertSoundUri = reminderSoundUri
+                        alertSoundUri = reminderSoundUri,
+                        shakeOnlyMode = shakeOnlyMode
                     )
                     onSave(ev, colorKey, catChanged)
                 },

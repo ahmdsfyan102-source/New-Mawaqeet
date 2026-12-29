@@ -72,7 +72,7 @@ object HomeAndNavRegistry {
         HomeSectionDef("tasks", "المهام", Icons.Rounded.TaskAlt, Icons.Outlined.TaskAlt),
         HomeSectionDef("calendar", "التقويم", Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth),
         HomeSectionDef("notes", "الملاحظات", Icons.Rounded.EditNote, Icons.Outlined.EditNote),
-        HomeSectionDef("sakinah", "سكينة", Icons.Rounded.SelfImprovement, Icons.Outlined.SelfImprovement),
+        HomeSectionDef("sakinah", "سكينة", Icons.Rounded.Shield, Icons.Outlined.Shield),
         HomeSectionDef("settings", "الإعدادات", Icons.Rounded.Settings, Icons.Outlined.Settings),
         HomeSectionDef("tasbeeh", "السبحة", Icons.Rounded.TripOrigin, Icons.Outlined.TripOrigin)
     )
@@ -85,7 +85,7 @@ object HomeAndNavRegistry {
         FloatingNavItem("tasks", "المهام", Icons.Rounded.TaskAlt, Icons.Outlined.TaskAlt),
         FloatingNavItem("calendar", "التقويم", Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth),
         FloatingNavItem("notes", "الملاحظات", Icons.Rounded.EditNote, Icons.Outlined.EditNote),
-        FloatingNavItem("sakinah", "سكينة", Icons.Rounded.SelfImprovement, Icons.Outlined.SelfImprovement),
+        FloatingNavItem("sakinah", "سكينة", Icons.Rounded.Shield, Icons.Outlined.Shield),
         FloatingNavItem("tasbeeh", "السبحة", Icons.Rounded.TripOrigin, Icons.Outlined.TripOrigin),
         FloatingNavItem("settings", "الإعدادات", Icons.Rounded.Settings, Icons.Outlined.Settings)
     )

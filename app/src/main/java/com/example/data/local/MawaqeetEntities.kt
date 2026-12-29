@@ -50,6 +50,8 @@ data class AppSettingsEntity(
     val defaultSnoozeMinutes: Int = 5,
     val persistentPrayerNotifEnabled: Boolean = true,
     val alarmShakeToDismissEnabled: Boolean = false,
+    val alarmShakeCountRequired: Int = 10,
+    val alarmShakeOnlyGlobal: Boolean = false,
     val globalNotifsEnabled: Boolean = true,
     val quietHoursEnabled: Boolean = false,
     val quietHoursStart: String = "22:00",
@@ -108,7 +110,7 @@ data class AppSettingsEntity(
     val overlayHapticEnabled: Boolean = false,
     val overlayAllowFullscreen: Boolean = false,
     val overlayOrderMode: String = "APP_ORDER",
-    val shakeMinCount: Int = 20,
+    val shakeMinCount: Int = 10,
     // Sakinah
     val sakinahEnabled: Boolean = true,
     val sakinahSessionDisplayStyle: String = "CARDS", // CARDS | MINIMAL | LIST
@@ -174,7 +176,7 @@ data class PrayerConfigEntity(
     @PrimaryKey val prayerKey: String,
     val minuteOffset: Int = 0,
     val adhanEnabled: Boolean = true,
-    val adhanSoundKey: String = "DEFAULT_ADHAN",
+    val adhanSoundKey: String = "ADHAN_MOHAMMED_ALQASSAS",
     val adhanSoundUri: String? = null,
     val adhanVolume: Float = 0.85f,
     val preReminderEnabled: Boolean = false,
@@ -187,6 +189,7 @@ data class PrayerConfigEntity(
     val postReminderSoundUri: String? = null,
     val alertMode: String = "FULLSCREEN",
     val shakeToDismiss: Boolean = false,
+    val shakeOnlyMode: String = "INHERIT", // INHERIT | ON | OFF
     val autoVibrate: Boolean = true
 )
 
@@ -197,12 +200,13 @@ data class PrayerNotificationEntity(
     val triggerType: String = "AT_TIME", // BEFORE | AT_TIME | AFTER
     val offsetMinutes: Int = 0,
     val isEnabled: Boolean = true,
-    val soundKey: String = "DEFAULT_ADHAN",
+    val soundKey: String = "ADHAN_MOHAMMED_ALQASSAS",
     val soundUri: String? = null,
     val alertMode: String = "FULLSCREEN", // POPUP | FULLSCREEN | STANDARD
     val label: String = "",
     val volume: Float = 0.85f,
     val shakeToDismiss: Boolean = false,
+    val shakeOnlyMode: String = "INHERIT", // INHERIT | ON | OFF
     val autoVibrate: Boolean = true,
     val sortOrder: Int = 0
 )
@@ -315,6 +319,7 @@ data class CalendarEventEntity(
     val alertSoundKey: String = "DEFAULT",
     val alertSoundUri: String? = null,
     val shakeToDismiss: Boolean = false,
+    val shakeOnlyMode: String = "INHERIT", // INHERIT | ON | OFF
     val autoVibrate: Boolean = true,
     // Bidirectional canonical source link
     val sourceType: String = "MANUAL", // MANUAL | LESSON | EXAM | ASSIGNMENT | STUDY_SESSION | PROJECT | APPOINTMENT | OCCASION | MEDICATION | FINANCIAL | TRIP | TRIP_STOP | TASK
@@ -576,4 +581,15 @@ data class StudyEventEntity(
     val type: String = "STUDY",
     val dateEpochMillis: Long,
     val notes: String = ""
+)
+
+/**
+ * Per-instance pinned note mapping for the Notes home-screen widget.
+ * Never exposes unrelated notes when unconfigured or deleted.
+ */
+@Entity(tableName = "widget_note_pins")
+data class WidgetNotePinEntity(
+    @PrimaryKey val appWidgetId: Int,
+    val noteId: Long,
+    val updatedAtMillis: Long = System.currentTimeMillis()
 )

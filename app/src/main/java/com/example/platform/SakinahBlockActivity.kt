@@ -2,7 +2,7 @@ package com.example.platform
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.example.MainActivity
 import com.example.MawaqeetApp
@@ -34,21 +35,33 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Calm, firm restriction screen displayed when a user opens a blocked app or leaves
- * Sakinah during an active FULL_PHONE session.
+ * Presentation-only restriction screen displaying the active session managed by
+ * [SakinahSessionAuthority].
  *
- * Safety & platform transparency:
- * - Tracks [isInForeground] so AccessibilityService never enters launch loops.
- * - Intercepts Back press during STRICT or FULL_PHONE sessions.
- * - Always exposes Emergency Dialer (ACTION_DIAL) so emergency calling is never blocked.
- * - Supports optional user-configured Emergency PIN to end a session responsibly.
- * - Never hides Android system recovery or claims Device-Owner kiosk privileges.
+ * Lifecycle guarantee:
+ * - Closing, minimizing, recreating, or killing this Activity NEVER terminates the session.
+ * - Multi-window / split-screen / PiP transitions trigger an explicit overlay cover when permitted.
+ * - Emergency calling (`ACTION_DIAL`) and optional PIN override remain accessible.
  */
 class SakinahBlockActivity : ComponentActivity() {
+
+    private var blockedDomainState = mutableStateOf<String?>(null)
+    private var reasonTypeState = mutableStateOf("")
+    private var fallbackTitleState = mutableStateOf("وضع سكينة نشط")
+    private var fallbackMessageState = mutableStateOf("توقف قليلاً وركّز على ما ينفعك")
+    private var fallbackStrictState = mutableStateOf(false)
+    private var fallbackFullPhoneState = mutableStateOf(false)
+    private var fallbackEndEpochState = mutableStateOf<Long?>(null)
+    private var fallbackSessionIdState = mutableLongStateOf(0L)
+    private var isMultiWindowState = mutableStateOf(false)
 
     override fun onStart() {
         super.onStart()
         isInForeground = true
+        isMultiWindowState.value = isInMultiWindowMode || isInPictureInPictureMode
+        lifecycleScope.launch {
+            runCatching { SakinahSessionAuthority.reconcile(this@SakinahBlockActivity, "BLOCK_SCREEN_START") }
+        }
     }
 
     override fun onStop() {
@@ -56,15 +69,35 @@ class SakinahBlockActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        isMultiWindowState.value = isInMultiWindowMode
+        if (isInMultiWindowMode) {
+            val snap = SakinahSessionAuthority.state.value
+            if (snap.hasActiveSession) {
+                val decision = buildCurrentDecision(snap)
+                SakinahOverlayEnforcer.show(this, decision)
+                SakinahAccessibilityService.instance?.enforceIfSessionActive("MULTI_WINDOW_DETECTED")
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isMultiWindowState.value = isInPictureInPictureMode || isInMultiWindowMode
+        if (isInPictureInPictureMode) {
+            val snap = SakinahSessionAuthority.state.value
+            if (snap.hasActiveSession) {
+                SakinahOverlayEnforcer.show(this, buildCurrentDecision(snap))
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val title = intent.getStringExtra(EXTRA_TITLE) ?: "وضع سكينة نشط"
-        val message = intent.getStringExtra(EXTRA_MESSAGE) ?: "توقف قليلاً وركّز على ما ينفعك"
-        val strict = intent.getBooleanExtra(EXTRA_STRICT, false)
-        val fullPhone = intent.getBooleanExtra(EXTRA_FULL_PHONE, false)
-        val endEpochMillis = intent.getLongExtra(EXTRA_END_EPOCH, 0L).takeIf { it > 0L }
-        val sessionId = intent.getLongExtra(EXTRA_SESSION_ID, 0L)
+        readIntentExtras(intent)
+        isMultiWindowState.value = isInMultiWindowMode || isInPictureInPictureMode
 
         val app = applicationContext as? MawaqeetApp
         val cachedAppearance = StartupAppearanceCache.applyTo(
@@ -73,35 +106,55 @@ class SakinahBlockActivity : ComponentActivity() {
         )
 
         setContent {
+            val authority by SakinahSessionAuthority.state.collectAsStateWithLifecycle()
             var pinHash by remember { mutableStateOf<String?>(null) }
             var showPinDialog by remember { mutableStateOf(false) }
             var pinInput by remember { mutableStateOf("") }
             var pinError by remember { mutableStateOf<String?>(null) }
-            var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+            var remainingMs by remember { mutableStateOf<Long?>(null) }
+
+            val activeSession = authority.primarySession
+            val title = activeSession?.title?.ifBlank { fallbackTitleState.value } ?: fallbackTitleState.value
+            val blockedDomain = blockedDomainState.value
+            val baseMessage = activeSession?.customMessage?.ifBlank { fallbackMessageState.value } ?: fallbackMessageState.value
+            val message = if (!blockedDomain.isNullOrBlank()) {
+                "تم حظر الموقع الإلكتروني ($blockedDomain)\n$baseMessage"
+            } else {
+                baseMessage
+            }
+            val strict = activeSession?.let { it.mode == "STRICT" } ?: fallbackStrictState.value
+            val fullPhone = activeSession?.let { it.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE }
+                ?: fallbackFullPhoneState.value
+            val sessionId = activeSession?.id ?: fallbackSessionIdState.longValue
+            val endEpochMillis = activeSession?.endEpochMillis ?: fallbackEndEpochState.value
 
             LaunchedEffect(Unit) {
-                pinHash = runCatching { app?.container?.database?.settingsDao()?.getSettingsOnce()?.sakinahEmergencyPinHash }.getOrNull()
+                pinHash = runCatching {
+                    app?.container?.database?.settingsDao()?.getSettingsOnce()?.sakinahEmergencyPinHash
+                }.getOrNull()
             }
 
-            // Live 1-second foreground countdown & automatic release at session expiry
-            LaunchedEffect(endEpochMillis, sessionId) {
+            // Reconcile once per second through the single UI-independent authority
+            LaunchedEffect(sessionId, endEpochMillis) {
                 while (true) {
-                    val cur = System.currentTimeMillis()
-                    nowMs = cur
-                    if (endEpochMillis != null && cur >= endEpochMillis) {
-                        if (sessionId > 0L) {
-                            runCatching {
-                                app?.container?.database?.sakinahDao()?.finishSession(sessionId, "COMPLETED", cur)
-                            }
+                    val snap = runCatching {
+                        SakinahSessionAuthority.reconcile(this@SakinahBlockActivity, "BLOCK_SCREEN_TICK")
+                    }.getOrNull()
+                    if (snap != null) {
+                        remainingMs = snap.effectiveRemainingMillis
+                        if (!snap.hasActiveSession && blockedDomain == null && reasonTypeState.value != "DAILY_LIMIT") {
+                            SakinahOverlayEnforcer.dismiss()
+                            finish()
+                            break
                         }
-                        finish()
-                        break
+                    } else if (endEpochMillis != null) {
+                        remainingMs = (endEpochMillis - System.currentTimeMillis()).coerceAtLeast(0L)
                     }
                     delay(1_000L)
                 }
             }
 
-            // Prevent casual Back dismissal during STRICT or FULL_PHONE restriction
+            // Intercept Back press during STRICT or FULL_PHONE restriction (closing still won't stop the session)
             BackHandler(enabled = strict || fullPhone) {
                 // Intentionally hold the restriction screen until session ends or emergency action
             }
@@ -114,7 +167,6 @@ class SakinahBlockActivity : ComponentActivity() {
                 cardStyle = CardStyleMode.SOFT_SHADOWS
             ) {
                 val tokens = LocalMawaqeetTokens.current
-                val remainingMs = endEpochMillis?.let { (it - nowMs).coerceAtLeast(0L) }
 
                 MawaqeetScreenBackground(variant = 2) {
                     Box(
@@ -122,7 +174,7 @@ class SakinahBlockActivity : ComponentActivity() {
                         contentAlignment = Alignment.Center
                     ) {
                         MawaqeetCard(
-                            modifier = Modifier.fillMaxWidth().widthIn(max = 400.dp),
+                            modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp),
                             borderColor = tokens.gold.copy(alpha = 0.55f)
                         ) {
                             Column(
@@ -131,7 +183,11 @@ class SakinahBlockActivity : ComponentActivity() {
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
                             ) {
                                 Icon(
-                                    if (fullPhone) Icons.Rounded.PhonelinkLock else Icons.Rounded.SelfImprovement,
+                                    when {
+                                        !blockedDomain.isNullOrBlank() -> Icons.Rounded.PublicOff
+                                        fullPhone -> Icons.Rounded.PhonelinkLock
+                                        else -> Icons.Rounded.Shield
+                                    },
                                     contentDescription = null,
                                     tint = tokens.goldText,
                                     modifier = Modifier.size(52.dp)
@@ -149,16 +205,32 @@ class SakinahBlockActivity : ComponentActivity() {
                                         shape = MaterialTheme.shapes.medium
                                     ) {
                                         Text(
-                                            text = "الوقت المتبقي: ${FormatUtils.formatCountdown(remainingMs)}",
+                                            text = "الوقت المتبقي: ${FormatUtils.formatCountdown(remainingMs!!)}",
                                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                             color = tokens.onGoldContainer,
                                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                                         )
                                     }
                                 }
+                                if (isMultiWindowState.value) {
+                                    Text(
+                                        "تم رصد تقسيم الشاشة أو نافذة عائمة — الجلسة ما زالت نشطة بالكامل.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.warningColor,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                                if (authority.clockTamperDetected) {
+                                    Text(
+                                        "تم رصد تعديل في ساعة الجهاز — يستمر احتساب الجلسة وفق الوقت الفعلي الموثوق.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.warningColor,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
                                 if (fullPhone) {
                                     Text(
-                                        "تقييد الهاتف بالكامل نشط — يُعاد عرض هذه الشاشة عند محاولة مغادرة سكينة أو فتح تطبيق آخر.",
+                                        "تقييد الهاتف بالكامل نشط — إغلاق هذه الشاشة لا ينهي الجلسة.",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = tokens.goldText,
                                         textAlign = TextAlign.Center
@@ -173,9 +245,9 @@ class SakinahBlockActivity : ComponentActivity() {
                                     )
                                 }
 
-                                // Primary safe action: Return to Sakinah or Home depending on scope
                                 Button(
                                     onClick = {
+                                        SakinahOverlayEnforcer.dismiss()
                                         if (fullPhone) {
                                             val openApp = Intent(this@SakinahBlockActivity, MainActivity::class.java).apply {
                                                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -196,9 +268,9 @@ class SakinahBlockActivity : ComponentActivity() {
                                     Text(if (fullPhone) "فتح شاشة سكينة" else "العودة إلى الشاشة الرئيسية")
                                 }
 
-                                // Safety guarantee: Emergency Dialer is ALWAYS accessible
                                 OutlinedButton(
                                     onClick = {
+                                        SakinahOverlayEnforcer.dismiss()
                                         runCatching {
                                             startActivity(Intent(Intent.ACTION_DIAL).apply {
                                                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
@@ -223,10 +295,13 @@ class SakinahBlockActivity : ComponentActivity() {
 
                                 if (!(fullPhone && strict)) {
                                     TextButton(
-                                        onClick = { finish() },
+                                        onClick = {
+                                            // Closing the UI screen does NOT terminate the active session
+                                            finish()
+                                        },
                                         modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
-                                        Text("إغلاق التذكير")
+                                        Text("إغلاق التذكير (تبقى الجلسة نشطة)")
                                     }
                                 }
                             }
@@ -262,8 +337,12 @@ class SakinahBlockActivity : ComponentActivity() {
                                     if (ok) {
                                         lifecycleScope.launch {
                                             runCatching {
-                                                app?.container?.database?.sakinahDao()?.finishSession(sessionId, "OVERRIDDEN", System.currentTimeMillis())
-                                                SakinahGuardService.stop(this@SakinahBlockActivity)
+                                                SakinahSessionAuthority.stopSession(
+                                                    this@SakinahBlockActivity,
+                                                    sessionId,
+                                                    "OVERRIDDEN"
+                                                )
+                                                SakinahOverlayEnforcer.dismiss()
                                             }
                                             showPinDialog = false
                                             finish()
@@ -284,6 +363,34 @@ class SakinahBlockActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        readIntentExtras(intent)
+    }
+
+    private fun readIntentExtras(intent: Intent?) {
+        if (intent == null) return
+        fallbackTitleState.value = intent.getStringExtra(EXTRA_TITLE) ?: "وضع سكينة نشط"
+        fallbackMessageState.value = intent.getStringExtra(EXTRA_MESSAGE) ?: "توقف قليلاً وركّز على ما ينفعك"
+        fallbackStrictState.value = intent.getBooleanExtra(EXTRA_STRICT, false)
+        fallbackFullPhoneState.value = intent.getBooleanExtra(EXTRA_FULL_PHONE, false)
+        fallbackEndEpochState.value = intent.getLongExtra(EXTRA_END_EPOCH, 0L).takeIf { it > 0L }
+        fallbackSessionIdState.longValue = intent.getLongExtra(EXTRA_SESSION_ID, 0L)
+        blockedDomainState.value = intent.getStringExtra(EXTRA_BLOCKED_DOMAIN)?.takeIf { it.isNotBlank() }
+        reasonTypeState.value = intent.getStringExtra(EXTRA_REASON_TYPE).orEmpty()
+    }
+
+    private fun buildCurrentDecision(snap: SakinahAuthorityState): SakinahBlockDecision {
+        val s = snap.primarySession
+        return SakinahBlockDecision(
+            shouldBlock = true,
+            title = s?.title?.ifBlank { fallbackTitleState.value } ?: fallbackTitleState.value,
+            message = s?.customMessage?.ifBlank { fallbackMessageState.value } ?: fallbackMessageState.value,
+            strict = s?.let { it.mode == "STRICT" } ?: fallbackStrictState.value,
+            fullPhone = s?.let { it.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE } ?: fallbackFullPhoneState.value,
+            reasonType = "MULTI_WINDOW_BLOCK",
+            endEpochMillis = s?.endEpochMillis ?: fallbackEndEpochState.value,
+            sessionId = s?.id ?: fallbackSessionIdState.longValue,
+            blockedDomain = blockedDomainState.value
+        )
     }
 
     companion object {
@@ -293,6 +400,8 @@ class SakinahBlockActivity : ComponentActivity() {
         const val EXTRA_FULL_PHONE = "sakinah_full_phone"
         const val EXTRA_END_EPOCH = "sakinah_end_epoch"
         const val EXTRA_SESSION_ID = "sakinah_session_id"
+        const val EXTRA_BLOCKED_DOMAIN = "sakinah_blocked_domain"
+        const val EXTRA_REASON_TYPE = "sakinah_reason_type"
 
         @Volatile var isInForeground: Boolean = false
             private set
@@ -311,6 +420,8 @@ class SakinahBlockActivity : ComponentActivity() {
                 putExtra(EXTRA_FULL_PHONE, decision.fullPhone)
                 putExtra(EXTRA_END_EPOCH, decision.endEpochMillis ?: 0L)
                 putExtra(EXTRA_SESSION_ID, decision.sessionId)
+                putExtra(EXTRA_BLOCKED_DOMAIN, decision.blockedDomain.orEmpty())
+                putExtra(EXTRA_REASON_TYPE, decision.reasonType)
             }
     }
 }

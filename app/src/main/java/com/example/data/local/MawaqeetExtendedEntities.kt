@@ -292,7 +292,7 @@ data class TaskHistoryEntity(
 data class SakinahAppListEntity(
     val packageName: String,
     val appLabel: String,
-    val listScope: String, // GENERAL_BLOCKED | GENERAL_ALLOWED | PRESET_<id>_BLOCK | PRESET_<id>_ALLOW | GEOFENCE_<id>_BLOCK
+    val listScope: String, // GENERAL_BLOCKED | GENERAL_ALLOWED | PRESET_<id>_BLOCK | PRESET_<id>_ALLOW
     val isAllowed: Boolean = false
 )
 
@@ -310,7 +310,10 @@ data class SakinahPresetEntity(
     val blockedPackagesCsv: String = "",
     val allowedPackagesCsv: String = "",
     val restrictionScope: String = "SELECTED_APPS", // SELECTED_APPS | FULL_PHONE
-    val sortOrder: Int = 0
+    val sortOrder: Int = 0,
+    val blockedDomainsCsv: String = "",
+    val enableAppBlocking: Boolean = true,
+    val enableWebsiteBlocking: Boolean = false
 )
 
 @Entity(tableName = "sakinah_schedules")
@@ -333,7 +336,7 @@ data class SakinahScheduleEntity(
 data class SakinahActiveSessionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
-    val sourceType: String = "IMMEDIATE", // IMMEDIATE | SCHEDULED | GEOFENCE | DAILY_LIMIT | CALENDAR_EVENT
+    val sourceType: String = "IMMEDIATE", // IMMEDIATE | SCHEDULED | DAILY_LIMIT | CALENDAR_EVENT
     val mode: String = "NORMAL", // NORMAL | STRICT
     val startEpochMillis: Long,
     val endEpochMillis: Long?, // null = open-ended
@@ -343,40 +346,31 @@ data class SakinahActiveSessionEntity(
     val blockedPackagesCsv: String = "",
     val allowedPackagesCsv: String = "",
     val restrictionScope: String = "SELECTED_APPS", // SELECTED_APPS | FULL_PHONE
-    val customMessage: String = "توقف قليلاً وركّز على ما ينفعك"
+    val customMessage: String = "توقف قليلاً وركّز على ما ينفعك",
+    val blockedDomainsCsv: String = "",
+    val enableAppBlocking: Boolean = true,
+    val enableWebsiteBlocking: Boolean = false,
+    val scheduledDurationMs: Long? = null,
+    val wallClockAnchorMs: Long = 0L,
+    val elapsedRealtimeAnchorMs: Long = 0L,
+    val bootCount: Int = -1,
+    val restoredAfterReboot: Boolean = false,
+    val clockTamperDetected: Boolean = false
 )
 
-@Entity(tableName = "sakinah_geofences")
-data class SakinahGeofenceEntity(
+@Entity(
+    tableName = "sakinah_blocked_websites",
+    indices = [Index(value = ["normalizedDomain"], unique = true)]
+)
+data class SakinahBlockedWebsiteEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val name: String,
-    val iconKey: String = "LOCATION",
-    val colorKey: String = "PETROL_BLUE",
-    val latitude: Double,
-    val longitude: Double,
-    val radiusMeters: Double = 200.0,
-    val triggerType: String = "ENTER", // ENTER | EXIT
-    val extensionMinutes: Int = 0,
-    val extensionAnchor: String = "ON_ENTER", // ON_ENTER | ON_EXIT
-    val mode: String = "NORMAL",
-    val blockedPackagesCsv: String = "",
-    val allowedPackagesCsv: String = "",
+    val rawInput: String,
+    val normalizedDomain: String,
+    val includeSubdomains: Boolean = true,
+    val label: String = "",
     val isEnabled: Boolean = true,
-    val lastConfirmedInside: Boolean = false,
-    val addressLabel: String = "",
-    val pendingState: String = "UNKNOWN", // UNKNOWN | INSIDE | OUTSIDE
-    val pendingCount: Int = 0,
-    val lastFixMillis: Long? = null
-)
-
-@Entity(tableName = "sakinah_geofence_logs", indices = [Index("timestampMillis")])
-data class SakinahGeofenceLogEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val geofenceId: Long,
-    val geofenceName: String,
-    val eventType: String, // ENTER | EXIT | UNCERTAIN_GPS | EXTENSION_STARTED | EXTENSION_ENDED
-    val details: String = "",
-    val timestampMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
 )
 
 @Entity(tableName = "sakinah_daily_limits")

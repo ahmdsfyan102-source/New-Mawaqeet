@@ -26,7 +26,7 @@ data class AlarmPermissionStatus(
 }
 
 object NotificationChannels {
-    const val PRAYER = "ch_prayer"
+    const val PRAYER = "ch_prayer_v2"
     const val MEDICATION = "ch_medication"
     const val APPOINTMENTS = "ch_appointments"
     const val OCCASIONS = "ch_occasions"
@@ -241,7 +241,8 @@ class ReminderScheduler(private val context: Context) {
                         else -> p.adjustedEpochMillis
                     }
                     if (triggerMillis > now) {
-                        val title = n.label.takeIf { it.isNotBlank() } ?: when (n.triggerType.uppercase()) {
+                        val cleanedLabel = n.label.trim().takeUnless { it.isBlank() || it == "الأذان" }
+                        val title = cleanedLabel ?: when (n.triggerType.uppercase()) {
                             "BEFORE" -> "اقترب وقت صلاة ${p.key.labelAr}"
                             "AFTER" -> "تذكير بعد أذان ${p.key.labelAr}"
                             else -> if (p.key.isSunrise) "وقت الشروق" else "حان وقت صلاة ${p.key.labelAr}"
@@ -258,7 +259,9 @@ class ReminderScheduler(private val context: Context) {
                             title = title,
                             subtitle = subtitle,
                             alertMode = n.alertMode,
-                            shakeEnabled = cfg.shakeToDismiss,
+                            shakeEnabled = cfg.shakeToDismiss || n.shakeToDismiss,
+                            shakeOnlyMode = n.shakeOnlyMode,
+                            prayerShakeOnlyMode = cfg.shakeOnlyMode,
                             autoVibrate = cfg.autoVibrate,
                             snoozeAllowed = settings.prayerSnoozeEnabled,
                             soundKey = n.soundKey,
@@ -279,6 +282,8 @@ class ReminderScheduler(private val context: Context) {
                         subtitle = "حسب إعدادات الحساب المحلية",
                         alertMode = cfg.alertMode,
                         shakeEnabled = cfg.shakeToDismiss,
+                        shakeOnlyMode = cfg.shakeOnlyMode,
+                        prayerShakeOnlyMode = cfg.shakeOnlyMode,
                         autoVibrate = cfg.autoVibrate,
                         snoozeAllowed = settings.prayerSnoozeEnabled,
                         soundKey = cfg.adhanSoundKey,
@@ -340,6 +345,8 @@ class ReminderScheduler(private val context: Context) {
         subtitle: String,
         alertMode: String = "POPUP",
         shakeEnabled: Boolean = false,
+        shakeOnlyMode: String = ShakePolicy.MODE_INHERIT,
+        prayerShakeOnlyMode: String = ShakePolicy.MODE_INHERIT,
         autoVibrate: Boolean = true,
         snoozeAllowed: Boolean = true,
         soundKey: String = "SOFT_BELL",
@@ -357,6 +364,8 @@ class ReminderScheduler(private val context: Context) {
             subtitle = subtitle,
             alertMode = alertMode,
             shakeEnabled = shakeEnabled,
+            shakeOnlyMode = shakeOnlyMode,
+            prayerShakeOnlyMode = prayerShakeOnlyMode,
             autoVibrate = autoVibrate,
             snoozeAllowed = snoozeAllowed,
             soundKey = soundKey,
@@ -403,6 +412,8 @@ class ReminderScheduler(private val context: Context) {
         subtitle: String,
         alertMode: String,
         shakeEnabled: Boolean,
+        shakeOnlyMode: String = ShakePolicy.MODE_INHERIT,
+        prayerShakeOnlyMode: String = ShakePolicy.MODE_INHERIT,
         autoVibrate: Boolean,
         snoozeAllowed: Boolean,
         soundKey: String,
@@ -418,6 +429,8 @@ class ReminderScheduler(private val context: Context) {
             putExtra("subtitle", subtitle)
             putExtra("alert_mode", alertMode)
             putExtra("shake_enabled", shakeEnabled)
+            putExtra("shake_only_mode", shakeOnlyMode)
+            putExtra("prayer_shake_only_mode", prayerShakeOnlyMode)
             putExtra("auto_vibrate", autoVibrate)
             putExtra("snooze_allowed", snoozeAllowed)
             putExtra("sound_key", soundKey)

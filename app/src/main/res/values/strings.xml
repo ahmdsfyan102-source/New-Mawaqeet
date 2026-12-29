@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">مواقيت</string>
     <string name="widget_description">بطاقة الوقت الحالي والصلاة القادمة مع حلقة التقدم الدائرية</string>
-    <string name="notif_channel_prayer">إشعارات الصلاة والأذان</string>
+    <string name="notif_channel_prayer">تنبيهات الصلوات الخمس</string>
     <string name="notif_channel_medication">تذكيرات الدواء</string>
     <string name="notif_channel_appointments">المواعيد</string>
     <string name="notif_channel_occasions">المناسبات</string>
@@ -11,5 +11,5 @@
     <string name="notif_channel_travel">السفر والرحلات</string>
     <string name="notif_channel_tasks">المهام</string>
     <string name="notif_channel_sakinah">سكينة والتركيز</string>
-    <string name="sakinah_accessibility_desc">تُستخدم خدمة إمكانية الوصول فقط لمعرفة اسم التطبيق المفتوح في الواجهة أثناء جلسات سكينة والحدود اليومية التي تفعّلها بنفسك، ولا تقرأ محتوى الشاشة أو كلمات المرور أو ترفع أي بيانات.</string>
+    <string name="sakinah_accessibility_desc">تُستخدم خدمة إمكانية الوصول فقط أثناء جلسات سكينة التي تفعّلها بنفسك لرصد التطبيقات والنوافذ الظاهرة (بما فيها تقسيم الشاشة والنوافذ المنبثقة) وقراءة شريط العنوان في المتصفحات المدعومة عند تفعيل قفل المواقع الإلكترونية. لا تقرأ كلمات المرور أو محتوى الرسائل ولا ترفع أي بيانات خارج الجهاز.</string>
 </resources>

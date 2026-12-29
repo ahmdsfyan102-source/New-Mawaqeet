@@ -170,8 +170,8 @@ private fun MawaqeetRootApp(
     val sakinahPresets by vm.sakinahPresets.collectAsStateWithLifecycle()
     val sakinahSchedules by vm.sakinahSchedules.collectAsStateWithLifecycle()
     val sakinahSessions by vm.sakinahSessions.collectAsStateWithLifecycle()
-    val sakinahGeofences by vm.sakinahGeofences.collectAsStateWithLifecycle()
-    val sakinahGeofenceLogs by vm.sakinahGeofenceLogs.collectAsStateWithLifecycle()
+    val sakinahBlockedWebsites by vm.sakinahBlockedWebsites.collectAsStateWithLifecycle()
+    val sakinahAuthorityState by vm.sakinahAuthorityState.collectAsStateWithLifecycle()
     val sakinahDailyLimits by vm.sakinahDailyLimits.collectAsStateWithLifecycle()
     val notificationGroups by vm.notificationGroups.collectAsStateWithLifecycle()
     val backupHistory by vm.backupHistory.collectAsStateWithLifecycle()
@@ -554,8 +554,8 @@ private fun MawaqeetRootApp(
                             presets = sakinahPresets,
                             schedules = sakinahSchedules,
                             sessions = sakinahSessions,
-                            geofences = sakinahGeofences,
-                            geofenceLogs = sakinahGeofenceLogs,
+                            blockedWebsites = sakinahBlockedWebsites,
+                            authorityState = sakinahAuthorityState,
                             dailyLimits = sakinahDailyLimits,
                             nowMillis = nowMillis,
                             onUpdateSettings = vm::updateSettings,
@@ -567,8 +567,9 @@ private fun MawaqeetRootApp(
                             onDeleteSchedule = vm::deleteSakinahSchedule,
                             onStartSession = vm::startSakinahSession,
                             onStopSession = vm::stopSakinahSession,
-                            onUpsertGeofence = vm::upsertSakinahGeofence,
-                            onDeleteGeofence = vm::deleteSakinahGeofence,
+                            onUpsertBlockedWebsite = vm::upsertBlockedWebsite,
+                            onDeleteBlockedWebsite = vm::deleteBlockedWebsite,
+                            onToggleBlockedWebsite = vm::toggleBlockedWebsite,
                             onUpsertDailyLimit = vm::upsertDailyLimit,
                             onDeleteDailyLimit = vm::deleteDailyLimit
                         )

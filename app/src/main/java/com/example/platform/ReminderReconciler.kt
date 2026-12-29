@@ -70,6 +70,7 @@ object ReminderReconciler {
             subtitle = event.location.ifBlank { if (event.isTimeBlock) "كتلة زمنية" else "موعد مسجل" },
             alertMode = event.alertMode,
             shakeEnabled = event.shakeToDismiss,
+            shakeOnlyMode = event.shakeOnlyMode,
             autoVibrate = event.autoVibrate,
             snoozeAllowed = true,
             soundKey = event.alertSoundKey,

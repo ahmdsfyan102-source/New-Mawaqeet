@@ -25,6 +25,8 @@ class ReminderReceiver : BroadcastReceiver() {
         val subtitle = intent.getStringExtra("subtitle") ?: ""
         val alertMode = intent.getStringExtra("alert_mode") ?: "POPUP"
         val shakeEnabled = intent.getBooleanExtra("shake_enabled", false)
+        val shakeOnlyMode = intent.getStringExtra("shake_only_mode") ?: ShakePolicy.MODE_INHERIT
+        val prayerShakeOnlyMode = intent.getStringExtra("prayer_shake_only_mode") ?: ShakePolicy.MODE_INHERIT
         val autoVibrate = intent.getBooleanExtra("auto_vibrate", true)
         val snoozeAllowed = intent.getBooleanExtra("snooze_allowed", true)
         val soundKey = intent.getStringExtra("sound_key") ?: "SOFT_BELL"
@@ -129,6 +131,8 @@ class ReminderReceiver : BroadcastReceiver() {
                     putExtra("subtitle", displaySubtitle)
                     putExtra("alert_mode", alertMode)
                     putExtra("shake_enabled", shakeEnabled)
+                    putExtra("shake_only_mode", shakeOnlyMode)
+                    putExtra("prayer_shake_only_mode", prayerShakeOnlyMode)
                     putExtra("auto_vibrate", autoVibrate)
                     putExtra("snooze_allowed", snoozeAllowed)
                     putExtra("sound_key", soundKey)

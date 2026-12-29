@@ -434,7 +434,7 @@ object LocalBackupManager {
         "study_subjects", "study_items", "study_subject_cross_ref", "study_stat_history",
         "trips", "trip_stops", "trip_bookings", "trip_travelers", "trip_attachments", "trip_reminders",
         "sakinah_app_lists", "sakinah_presets", "sakinah_schedules", "sakinah_active_sessions",
-        "sakinah_geofences", "sakinah_geofence_logs", "sakinah_daily_limits", "notification_groups",
+        "sakinah_blocked_websites", "sakinah_daily_limits", "notification_groups",
         "custom_sounds"
     )
 }

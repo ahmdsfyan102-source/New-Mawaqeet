@@ -3,13 +3,12 @@ package com.example.platform
 import android.content.Context
 import androidx.work.*
 import com.example.MawaqeetApp
-import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
 
 /**
  * Periodic WorkManager job syncing Sakinah daily usage limits from UsageStatsManager,
- * expiring ended focus sessions, resetting daily limits at 00:00 local time, and purging
- * geofence logs older than 7 days.
+ * reconciling active focus sessions through [SakinahSessionAuthority], and resetting
+ * daily limits at 00:00 local time.
  */
 class SakinahSyncWorker(
     appContext: Context,
@@ -20,24 +19,16 @@ class SakinahSyncWorker(
         return try {
             val db = app.container.database
             val settings = db.settingsDao().getSettingsOnce() ?: return Result.success()
-            val now = System.currentTimeMillis()
 
-            // 1. Expire finished sessions & synchronize guard foreground service
-            val sessions = db.sakinahDao().observeSessions().first()
-            sessions.filter { it.isActive && it.endEpochMillis != null && it.endEpochMillis <= now }
-                .forEach { db.sakinahDao().finishSession(it.id, "COMPLETED", now) }
-            val hasLiveSession = SakinahUsageMonitor.primaryActiveSession(sessions, now) != null
-            if (settings.sakinahEnabled && hasLiveSession) {
+            val auth = SakinahSessionAuthority.reconcile(applicationContext, "PERIODIC_SYNC")
+            if (settings.sakinahEnabled && auth.hasActiveSession) {
                 SakinahGuardService.ensureRunning(applicationContext)
             } else {
                 SakinahGuardService.stop(applicationContext)
             }
 
-            // 2. Sync daily usage limits from UsageStatsManager (respecting 00:00 reset)
+            // Sync daily usage limits from UsageStatsManager (respecting 00:00 reset)
             SakinahUsageMonitor.syncDailyLimitsWithUsageStats(applicationContext, db, settings.timeZoneId)
-
-            // 3. Purge 7-day geofence logs
-            db.sakinahDao().purgeOldGeofenceLogs(now - 7L * 86_400_000L)
             Result.success()
         } catch (_: Exception) {
             Result.retry()

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<device-admin xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-policies>
+        <!-- Used solely to lock the screen immediately when the user activates an optional Sakinah session action.
+             Does NOT prevent uninstalling the app or modifying system settings. -->
+        <force-lock />
+    </uses-policies>
+</device-admin>

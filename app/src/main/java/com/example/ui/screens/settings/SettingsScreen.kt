@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -28,6 +29,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -46,6 +48,7 @@ import com.example.domain.prayer.Madhhab
 import com.example.platform.AudioPreviewPlayer
 import com.example.platform.ReminderScheduler
 import com.example.platform.ShakeDetector
+import com.example.platform.ShakePolicy
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetSearchField
 import com.example.ui.components.SoundPickerField
@@ -72,7 +75,7 @@ private val thirteenCards = listOf(
     SettingsCardDef("sound", "5. الصوت والاهتزاز", "تفعيل الصوت والاهتزاز، مستوى الصوت، التجربة", Icons.Rounded.VolumeUp, listOf("صوت", "اهتزاز", "نغمة", "أذان", "مستوى الصوت", "كتم")),
     SettingsCardDef("home_nav", "6. الرئيسية والتنقل", "تخطيط الشبكة، ترتيب الأقسام التسعة، الشريط السفلي (4-6)", Icons.Rounded.DashboardCustomize, listOf("رئيسية", "ترتيب", "شبكة", "أقسام", "شريط سفلي", "تنقل", "عمودين", "ثلاثة")),
     SettingsCardDef("widgets", "7. الويدجات", "3 تصاميم حقيقية مع معاينة مباشرة، الشفافية، اللون", Icons.Rounded.Widgets, listOf("ويدجت", "widget", "شاشة رئيسية", "شفافية", "تصميم")),
-    SettingsCardDef("permissions", "8. الأذونات", "حالة أذونات النظام الحالية مع روابط الفتح المباشر", Icons.Rounded.AdminPanelSettings, listOf("إذن", "أذونات", "صلاحية", "موقع", "ظهور", "بطارية")),
+    SettingsCardDef("permissions", "8. الصلاحيات والأذونات", "إدارة صلاحيات سكينة والاستمرارية والجدولة والمزايا الإضافية", Icons.Rounded.AdminPanelSettings, listOf("إذن", "أذونات", "صلاحية", "صلاحيات", "موقع", "ظهور", "بطارية", "سكينة")),
     SettingsCardDef("privacy_lock", "9. قفل التطبيق والخصوصية", "رمز PIN محلي، القفل عند الخلفية، إخفاء التطبيق في الأخيرة", Icons.Rounded.Lock, listOf("قفل", "خصوصية", "رمز", "pin", "بصمة", "تطبيقات حديثة", "حماية", "أمان")),
     SettingsCardDef("backup", "10. النسخ الاحتياطي والاستعادة", "نسخ محلي (SAF)، تشفير اختياري، فحص واستعادة", Icons.Rounded.Backup, listOf("نسخ", "احتياطي", "استعادة", "تشفير", "ملف", "backup", "restore")),
     SettingsCardDef("trash", "11. سلة المهملات والبيانات المحذوفة", "الملاحظات والمهام والرحلات المحذوفة واستعادتها", Icons.Rounded.DeleteSweep, listOf("سلة", "مهملات", "محذوف", "استرجاع", "trash")),
@@ -1054,7 +1057,7 @@ private fun NotificationsSubPage(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("إيقاف المنبّه بهزّ الهاتف", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            if (hasAccelerometer) "يتطلب هزّاً قوياً ومتكرراً لتجاهل المشي العادي. يظل الإيقاف اليدوي متاحاً دائماً."
+                            if (hasAccelerometer) "يتطلب هزّاً قوياً ومتكرراً لتجاهل المشي العادي. يظل الإيقاف اليدوي متاحاً ما لم يُفعّل خيار الإيقاف بالهز فقط."
                             else "مستشعر التسارع غير متوفر على هذا الجهاز.",
                             style = MaterialTheme.typography.labelSmall,
                             color = tokens.secondaryText
@@ -1067,6 +1070,92 @@ private fun NotificationsSubPage(
                         modifier = Modifier.testTag("settings_alarm_shake_switch")
                     )
                 }
+
+                // Configurable Shake Count (min 10, default 10, NO upper limit)
+                val normalizedShakeCount = ShakePolicy.normalizeRequiredShakes(settings.alarmShakeCountRequired)
+                var shakeDraft by remember(normalizedShakeCount) { mutableStateOf(normalizedShakeCount.toString()) }
+                var shakeError by remember { mutableStateOf<String?>(null) }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = tokens.cardBorderColor)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "عدد الهزات المطلوبة للإيقاف",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "الحد الأدنى: 10 هزات (دون حد أعلى مفروض).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.secondaryText
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        FilledTonalIconButton(
+                            onClick = {
+                                val next = (normalizedShakeCount - 1).coerceAtLeast(ShakePolicy.MIN_REQUIRED_SHAKES)
+                                shakeError = null
+                                shakeDraft = next.toString()
+                                onUpdateSettings { s -> s.copy(alarmShakeCountRequired = next) }
+                            },
+                            enabled = normalizedShakeCount > ShakePolicy.MIN_REQUIRED_SHAKES,
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("settings_shake_count_dec_btn")
+                        ) {
+                            Icon(Icons.Rounded.Remove, contentDescription = "إنقاص عدد الهزات")
+                        }
+                        OutlinedTextField(
+                            value = shakeDraft,
+                            onValueChange = { raw ->
+                                val filtered = raw.filter { it.isDigit() }
+                                shakeDraft = filtered
+                                val validation = ShakePolicy.parseAndValidateShakeCount(filtered)
+                                validation.onSuccess { valid ->
+                                    shakeError = null
+                                    onUpdateSettings { s -> s.copy(alarmShakeCountRequired = valid) }
+                                }.onFailure { err ->
+                                    shakeError = err.message
+                                }
+                            },
+                            singleLine = true,
+                            isError = shakeError != null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            supportingText = shakeError?.let { msg -> { Text(msg) } },
+                            modifier = Modifier.weight(1f).testTag("settings_shake_count_input")
+                        )
+                        FilledTonalIconButton(
+                            onClick = {
+                                val next = normalizedShakeCount + 1
+                                shakeError = null
+                                shakeDraft = next.toString()
+                                onUpdateSettings { s -> s.copy(alarmShakeCountRequired = next) }
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("settings_shake_count_inc_btn")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "زيادة عدد الهزات")
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("الإيقاف بالهز فقط", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                if (hasAccelerometer) "عند التفعيل يُخفى الإيقاف والغفوة العاديان حتى إتمام عدد الهزات المطلوب. يمكن تخصيصه لكل صلاة أو تنبيه. لا يعطّل إجراءات الطوارئ أو قيود النظام."
+                                else "مستشعر التسارع غير متوفر — سيعود التطبيق تلقائياً للإيقاف اليدوي لحماية المستخدم.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.secondaryText
+                            )
+                        }
+                        Switch(
+                            checked = settings.alarmShakeOnlyGlobal,
+                            onCheckedChange = { onUpdateSettings { s -> s.copy(alarmShakeOnlyGlobal = it) } },
+                            modifier = Modifier.testTag("settings_alarm_shake_only_switch")
+                        )
+                    }
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = tokens.cardBorderColor)
+
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text("إخفاء المحتوى الحساس على شاشة القفل", modifier = Modifier.weight(1f))
                     Switch(checked = settings.hideSensitiveNotifContent, onCheckedChange = { onUpdateSettings { s -> s.copy(hideSensitiveNotifContent = it) } })

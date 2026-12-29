@@ -1,8 +1,10 @@
 package com.example.platform
 
 import android.accessibilityservice.AccessibilityService
-import android.content.Intent
+import android.graphics.Rect
+import android.os.Build
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 import com.example.MawaqeetApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,93 +14,256 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * Transparent, minimal AccessibilityService used ONLY when explicitly enabled by the user
+ * Transparent, narrowly scoped AccessibilityService enabled explicitly by the user
  * in Android System Settings.
  *
- * Privacy & safety guarantees:
- * - Reads ONLY event.packageName on TYPE_WINDOW_STATE_CHANGED
- * - canRetrieveWindowContent="false" (never reads screen text, notifications, or passwords)
- * - Never blocks emergency calling, telecom, critical permission flows, Settings recovery,
- *   Accessibility controls, or MAWAQEET itself.
- * - During FULL_PHONE Sakinah sessions, detects transitions to the Home launcher and other
- *   non-essential apps and brings up SakinahBlockActivity promptly with anti-loop debouncing.
+ * Enforcement responsibilities:
+ * 1. Inspects ALL visible interactive application windows (`windows`) so split-screen,
+ *    freeform pop-up windows, Picture-in-Picture, and notification-launched overlays
+ *    cannot bypass blocking even while SakinahBlockActivity is visible in another pane.
+ * 2. When an active session enables website blocking, inspects ONLY the known address-bar
+ *    resource IDs of supported browsers via [DomainBlockingEngine]. Never reads passwords,
+ *    messages, form fields, or non-browser text, and never transmits data off-device.
+ * 3. Never blocks emergency calling, telecom, critical permission flows, Settings recovery,
+ *    Accessibility controls, or MAWAQEET itself.
+ * 4. Never treats [SakinahBlockActivity] visibility as proof the device is locked.
  */
 class SakinahAccessibilityService : AccessibilityService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    @Volatile private var lastBlockedPkg: String = ""
+
+    @Volatile private var lastBlockedKey: String = ""
     @Volatile private var lastBlockedAtMs: Long = 0L
+    @Volatile private var lastWebsiteCheckAtMs: Long = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        // Immediately restore enforcement if an active FULL_PHONE session is already running
-        enforceIfSessionActive("SERVICE_RESTORED")
+        serviceScope.launch {
+            runCatching { SakinahSessionAuthority.reconcile(this@SakinahAccessibilityService, "SERVICE_CONNECTED") }
+            enforceIfSessionActive("SERVICE_RESTORED")
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        val pkg = event.packageName?.toString()?.trim().orEmpty()
-        if (pkg.isBlank()) return
-
-        // Safety invariant: never block critical system/emergency/dialer/recovery packages or ourselves
-        if (SakinahUsageMonitor.isCriticalSafetyPackage(this, pkg)) return
-
-        val isHome = SakinahUsageMonitor.isHomeLauncherPackage(this, pkg)
-        val now = System.currentTimeMillis()
-        if (!SakinahUsageMonitor.shouldLaunchBlockScreen(
-                targetPkg = pkg,
-                lastBlockedPkg = lastBlockedPkg,
-                lastLaunchedAtMs = lastBlockedAtMs,
-                blockScreenCurrentlyVisible = SakinahBlockActivity.isInForeground,
-                nowMs = now
-            )
+        if (event == null) return
+        val type = event.eventType
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            type != AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+            type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
         ) return
 
         val app = applicationContext as? MawaqeetApp ?: return
+        val now = System.currentTimeMillis()
+        val eventPkg = event.packageName?.toString()?.trim().orEmpty()
+
+        // Fast-path skip for frequent content changes outside known browsers
+        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            if (!DomainBlockingEngine.isKnownBrowser(eventPkg)) return
+            if (now - lastWebsiteCheckAtMs < 350L) return
+            lastWebsiteCheckAtMs = now
+        }
+
+        val interactiveSnapshot = snapshotInteractiveWindows()
+
         serviceScope.launch {
             runCatching {
                 val db = app.container.database
                 val settings = db.settingsDao().getSettingsOnce() ?: return@launch
                 if (!settings.sakinahEnabled) return@launch
 
-                // Expire any ended active sessions first
-                val sessions = db.sakinahDao().observeSessions().first()
-                sessions.filter { it.isActive && it.endEpochMillis != null && it.endEpochMillis <= now }
-                    .forEach { db.sakinahDao().finishSession(it.id, "COMPLETED", now) }
+                val auth = SakinahSessionAuthority.reconcile(
+                    context = this@SakinahAccessibilityService,
+                    reason = "ACCESSIBILITY_EVENT"
+                )
+                val liveSessions = auth.liveSessions
 
-                val liveSessions = sessions.filter { it.isActive && (it.endEpochMillis == null || it.endEpochMillis > now) }
-                if (liveSessions.isEmpty()) {
-                    SakinahGuardService.stop(this@SakinahAccessibilityService)
+                // 1. Evaluate ALL visible windows (catches split-screen, pop-up, PiP, floating bypass)
+                val appLists = db.sakinahDao().observeAppLists().first()
+                val schedules = db.sakinahDao().observeSchedules().first()
+                val dailyLimits = db.sakinahDao().observeDailyLimits().first()
+
+                val windowDecision = if (interactiveSnapshot.isNotEmpty()) {
+                    SakinahUsageMonitor.evaluateInteractiveWindows(
+                        windows = interactiveSnapshot,
+                        mawaqeetPackage = packageName,
+                        settings = settings,
+                        appLists = appLists,
+                        activeSessions = liveSessions,
+                        schedules = schedules,
+                        dailyLimits = dailyLimits,
+                        nowMillis = auth.lastReconcileAtMs,
+                        timeZoneId = settings.timeZoneId
+                    )
                 } else {
-                    SakinahGuardService.ensureRunning(this@SakinahAccessibilityService)
+                    SakinahBlockDecision(false)
                 }
 
-                // Outside FULL_PHONE mode, leave the Home launcher alone
-                if (isHome && !SakinahUsageMonitor.hasActiveFullPhoneSession(liveSessions, now)) {
+                if (windowDecision.shouldBlock) {
+                    val isMultiWindowBypass = windowDecision.reasonType in setOf(
+                        "PIP_BLOCK", "MULTI_WINDOW_BLOCK", "SPLIT_SCREEN_BYPASS"
+                    )
+                    val targetPkg = windowDecision.blockedPackage.orEmpty()
+                    if (SakinahUsageMonitor.shouldLaunchBlockScreen(
+                            targetPkg = targetPkg,
+                            lastBlockedPkg = lastBlockedKey,
+                            lastLaunchedAtMs = lastBlockedAtMs,
+                            blockScreenCurrentlyVisible = SakinahBlockActivity.isInForeground,
+                            isMultiWindowBypass = isMultiWindowBypass,
+                            nowMs = now
+                        )
+                    ) {
+                        enforceBlock(targetPkg, windowDecision, now, isMultiWindowBypass)
+                    }
                     return@launch
                 }
 
-                val decision = SakinahUsageMonitor.evaluatePackage(
-                    foregroundPkg = pkg,
-                    settings = settings,
-                    appLists = db.sakinahDao().observeAppLists().first(),
-                    activeSessions = liveSessions,
-                    schedules = db.sakinahDao().observeSchedules().first(),
-                    geofences = db.sakinahDao().observeGeofences().first(),
-                    dailyLimits = db.sakinahDao().observeDailyLimits().first(),
-                    nowMillis = now,
-                    timeZoneId = settings.timeZoneId,
-                    isLauncherOrHome = isHome
-                )
+                // 2. Fallback check on the event package itself (for OEMs where getWindows() omits transient windows)
+                if (eventPkg.isNotBlank() &&
+                    !SakinahUsageMonitor.isCriticalSafetyPackage(this@SakinahAccessibilityService, eventPkg)
+                ) {
+                    val isHome = SakinahUsageMonitor.isHomeLauncherPackage(this@SakinahAccessibilityService, eventPkg)
+                    val pkgDecision = SakinahUsageMonitor.evaluatePackage(
+                        foregroundPkg = eventPkg,
+                        settings = settings,
+                        appLists = appLists,
+                        activeSessions = liveSessions,
+                        schedules = schedules,
+                        dailyLimits = dailyLimits,
+                        nowMillis = auth.lastReconcileAtMs,
+                        timeZoneId = settings.timeZoneId,
+                        isLauncherOrHome = isHome
+                    )
+                    if (pkgDecision.shouldBlock) {
+                        if (SakinahUsageMonitor.shouldLaunchBlockScreen(
+                                targetPkg = eventPkg,
+                                lastBlockedPkg = lastBlockedKey,
+                                lastLaunchedAtMs = lastBlockedAtMs,
+                                blockScreenCurrentlyVisible = SakinahBlockActivity.isInForeground,
+                                isMultiWindowBypass = false,
+                                nowMs = now
+                            )
+                        ) {
+                            enforceBlock(eventPkg, pkgDecision, now, isMultiWindowBypass = false)
+                        }
+                        return@launch
+                    }
+                }
 
-                if (decision.shouldBlock) {
-                    launchBlockScreen(pkg, decision, now)
+                // 3. Website blocking check across visible known browsers (independent of app blocking)
+                if (liveSessions.any { it.enableWebsiteBlocking }) {
+                    val browserCandidates = buildBrowserCandidates(eventPkg, interactiveSnapshot)
+                    for (browserPkg in browserCandidates) {
+                        val host = inspectBrowserAddressBar(browserPkg) ?: continue
+                        val webDecision = SakinahUsageMonitor.evaluateWebsite(
+                            browserPkg = browserPkg,
+                            browserHost = host,
+                            settings = settings,
+                            activeSessions = liveSessions,
+                            blockedWebsites = db.sakinahDao().getEnabledBlockedWebsitesOnce(),
+                            nowMillis = auth.lastReconcileAtMs
+                        )
+                        if (webDecision.shouldBlock) {
+                            val key = "$browserPkg:${webDecision.blockedDomain}"
+                            if (SakinahUsageMonitor.shouldLaunchBlockScreen(
+                                    targetPkg = key,
+                                    lastBlockedPkg = lastBlockedKey,
+                                    lastLaunchedAtMs = lastBlockedAtMs,
+                                    blockScreenCurrentlyVisible = SakinahBlockActivity.isInForeground,
+                                    isMultiWindowBypass = true,
+                                    nowMs = now
+                                )
+                            ) {
+                                // Step back inside browser before overlaying so the blocked tab doesn't stay active
+                                runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
+                                enforceBlock(key, webDecision, now, isMultiWindowBypass = true)
+                            }
+                            return@launch
+                        }
+                    }
                 }
             }
         }
     }
 
-    /** Re-checks active sessions immediately (called after service reconnect or unlock). */
+    private fun buildBrowserCandidates(
+        eventPkg: String,
+        snapshot: List<InteractiveWindowDescriptor>
+    ): List<String> {
+        val result = LinkedHashSet<String>()
+        if (DomainBlockingEngine.isKnownBrowser(eventPkg)) result.add(eventPkg)
+        snapshot.forEach { win ->
+            if (DomainBlockingEngine.isKnownBrowser(win.packageName)) result.add(win.packageName)
+        }
+        return result.toList()
+    }
+
+    private fun inspectBrowserAddressBar(browserPkg: String): String? {
+        // Check active root window first
+        val activeRoot = runCatching { rootInActiveWindow }.getOrNull()
+        if (activeRoot != null) {
+            try {
+                if (activeRoot.packageName?.toString() == browserPkg) {
+                    val host = DomainBlockingEngine.extractBrowserHostFromRoot(browserPkg, activeRoot)
+                    if (host != null) return host
+                }
+            } finally {
+                @Suppress("DEPRECATION")
+                runCatching { activeRoot.recycle() }
+            }
+        }
+
+        // Also inspect browser windows in split-screen / freeform pop-up panes
+        val windowList = runCatching { windows }.getOrNull().orEmpty()
+        for (win in windowList) {
+            val root = runCatching { win.root }.getOrNull() ?: continue
+            try {
+                if (root.packageName?.toString() == browserPkg) {
+                    val host = DomainBlockingEngine.extractBrowserHostFromRoot(browserPkg, root)
+                    if (host != null) return host
+                }
+            } finally {
+                @Suppress("DEPRECATION")
+                runCatching { root.recycle() }
+            }
+        }
+        return null
+    }
+
+    private fun snapshotInteractiveWindows(): List<InteractiveWindowDescriptor> {
+        val windowList = runCatching { windows }.getOrNull().orEmpty()
+        val rect = Rect()
+        val result = ArrayList<InteractiveWindowDescriptor>(windowList.size)
+        for (w in windowList) {
+            if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            val root = runCatching { w.root }.getOrNull()
+            val pkg = try {
+                root?.packageName?.toString()?.trim().orEmpty()
+            } finally {
+                @Suppress("DEPRECATION")
+                runCatching { root?.recycle() }
+            }
+            if (pkg.isBlank()) continue
+            w.getBoundsInScreen(rect)
+            val isPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) w.isInPictureInPictureMode else false
+            result.add(
+                InteractiveWindowDescriptor(
+                    windowId = w.id,
+                    packageName = pkg,
+                    isFocused = w.isFocused,
+                    isActive = w.isActive,
+                    isInPictureInPicture = isPip,
+                    windowType = w.type,
+                    widthPx = rect.width(),
+                    heightPx = rect.height(),
+                    isHomeLauncher = SakinahUsageMonitor.isHomeLauncherPackage(this, pkg),
+                    isCriticalSafety = SakinahUsageMonitor.isCriticalSafetyPackage(this, pkg)
+                )
+            )
+        }
+        return result
+    }
+
+    /** Re-checks active sessions and all visible windows immediately (service reconnect, unlock, reboot). */
     fun enforceIfSessionActive(reason: String) {
         val app = applicationContext as? MawaqeetApp ?: return
         serviceScope.launch {
@@ -107,34 +272,72 @@ class SakinahAccessibilityService : AccessibilityService() {
                 val db = app.container.database
                 val settings = db.settingsDao().getSettingsOnce() ?: return@launch
                 if (!settings.sakinahEnabled) return@launch
-                val sessions = db.sakinahDao().observeSessions().first()
-                sessions.filter { it.isActive && it.endEpochMillis != null && it.endEpochMillis <= now }
-                    .forEach { db.sakinahDao().finishSession(it.id, "COMPLETED", now) }
-                val primary = SakinahUsageMonitor.primaryActiveSession(sessions, now) ?: run {
-                    SakinahGuardService.stop(this@SakinahAccessibilityService)
-                    return@launch
+
+                val auth = SakinahSessionAuthority.reconcile(this@SakinahAccessibilityService, reason)
+                val primary = auth.primarySession ?: return@launch
+
+                // Always inspect visible windows — never trust SakinahBlockActivity.isInForeground alone!
+                val snapshot = snapshotInteractiveWindows()
+                if (snapshot.isNotEmpty()) {
+                    val winDecision = SakinahUsageMonitor.evaluateInteractiveWindows(
+                        windows = snapshot,
+                        mawaqeetPackage = packageName,
+                        settings = settings,
+                        appLists = db.sakinahDao().observeAppLists().first(),
+                        activeSessions = auth.liveSessions,
+                        schedules = db.sakinahDao().observeSchedules().first(),
+                        dailyLimits = db.sakinahDao().observeDailyLimits().first(),
+                        nowMillis = auth.lastReconcileAtMs,
+                        timeZoneId = settings.timeZoneId
+                    )
+                    if (winDecision.shouldBlock) {
+                        enforceBlock(
+                            key = winDecision.blockedPackage.orEmpty(),
+                            decision = winDecision,
+                            now = now,
+                            isMultiWindowBypass = true
+                        )
+                        return@launch
+                    }
                 }
-                SakinahGuardService.ensureRunning(this@SakinahAccessibilityService)
+
                 if (primary.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE && !SakinahBlockActivity.isInForeground) {
                     val decision = SakinahBlockDecision(
                         shouldBlock = true,
                         title = primary.title.ifBlank { "قفل سكينة الكامل" },
-                        message = primary.customMessage.ifBlank { settings.sakinahBlockPhrase.ifBlank { "توقف قليلاً وركّز على ما ينفعك" } },
+                        message = primary.customMessage.ifBlank {
+                            settings.sakinahBlockPhrase.ifBlank { "توقف قليلاً وركّز على ما ينفعك" }
+                        },
                         strict = primary.mode == "STRICT",
                         fullPhone = true,
                         reasonType = reason,
                         endEpochMillis = primary.endEpochMillis,
                         sessionId = primary.id
                     )
-                    launchBlockScreen("session_restore", decision, now)
+                    enforceBlock("session_restore", decision, now, isMultiWindowBypass = false)
                 }
             }
         }
     }
 
-    private fun launchBlockScreen(pkg: String, decision: SakinahBlockDecision, now: Long) {
-        lastBlockedPkg = pkg
+    private fun enforceBlock(
+        key: String,
+        decision: SakinahBlockDecision,
+        now: Long,
+        isMultiWindowBypass: Boolean
+    ) {
+        lastBlockedKey = key
         lastBlockedAtMs = now
+        SakinahSessionAuthority.recordLastBlockEvent(decision.blockedPackage, decision.blockedDomain)
+
+        // When split-screen / pop-up / PiP bypass happens, return to Home first AND raise full-screen overlay
+        if (isMultiWindowBypass) {
+            runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+            SakinahOverlayEnforcer.show(this, decision)
+        } else if (decision.fullPhone) {
+            SakinahOverlayEnforcer.show(this, decision)
+        }
+
         val blockIntent = SakinahBlockActivity.createIntent(this, decision)
         runCatching { startActivity(blockIntent) }
     }
