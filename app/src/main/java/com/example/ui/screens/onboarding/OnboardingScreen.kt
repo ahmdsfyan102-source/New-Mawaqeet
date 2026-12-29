@@ -527,7 +527,14 @@ fun OnboardingScreen(
                                 listOf(false to "نهاري (عاجي دافئ)", true to "ليلي (بني داكن)").forEach { (dark, lbl) ->
                                     val active = settings.isDarkMode == dark
                                     MawaqeetCard(
-                                        onClick = { onUpdateSettings { it.copy(isDarkMode = dark) } },
+                                        onClick = {
+                                            onUpdateSettings {
+                                                it.copy(
+                                                    isDarkMode = dark,
+                                                    themeMode = if (dark) ThemeMode.DARK.key else ThemeMode.LIGHT.key
+                                                )
+                                            }
+                                        },
                                         borderColor = if (active) tokens.gold else null,
                                         modifier = Modifier.weight(1f)
                                     ) {
