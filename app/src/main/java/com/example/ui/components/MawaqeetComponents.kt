@@ -228,7 +228,6 @@ fun MawaqeetFloatingBottomBar(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalMawaqeetTokens.current
-    val shape = RoundedCornerShape(tokens.corners.pill)
     val bgColor = when {
         tokens.highContrast && tokens.isDark -> HighContrastDarkCard
         tokens.highContrast -> HighContrastLightCard
@@ -246,7 +245,7 @@ fun MawaqeetFloatingBottomBar(
         contentAlignment = Alignment.Center
     ) {
             MawaqeetCard(
-                modifier = modifier
+                modifier = Modifier
                     .widthIn(max = 520.dp)
                     .fillMaxWidth(),
                 cornerRadius = tokens.corners.pill,
