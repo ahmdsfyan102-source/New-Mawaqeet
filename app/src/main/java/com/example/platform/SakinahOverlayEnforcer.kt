@@ -241,6 +241,7 @@ object SakinahOverlayEnforcer {
             isDark -> Color.parseColor("#FF1D1613")
             else -> Color.parseColor("#FFEEE7DC")
         }
+        val contentDark = if (customBackground != null && !settings.highContrast) Color.luminance(background) < 0.40f else isDark
         val cardBase = when {
             settings.highContrast && isDark -> Color.parseColor("#FF101010")
             settings.highContrast -> Color.WHITE
@@ -250,15 +251,15 @@ object SakinahOverlayEnforcer {
         val card = if (settings.cardStyle == "GLASSMORPHISM" && !settings.highContrast) {
             Color.argb(224, Color.red(cardBase), Color.green(cardBase), Color.blue(cardBase))
         } else cardBase
-        val accent = if (isDark) Color.parseColor("#FFE5C17A") else Color.parseColor("#FF8A682B")
+        val accent = if (contentDark) Color.parseColor("#FFE5C17A") else Color.parseColor("#FF8A682B")
         return OverlayPalette(
             background = background,
             card = card,
-            primaryText = if (isDark) Color.parseColor("#FFF4E9DE") else Color.parseColor("#FF2B1C15"),
-            secondaryText = if (isDark) Color.parseColor("#FFD8C9BA") else Color.parseColor("#FF6B5B50"),
+            primaryText = if (contentDark) Color.parseColor("#FFF4E9DE") else Color.parseColor("#FF2B1C15"),
+            secondaryText = if (contentDark) Color.parseColor("#FFD8C9BA") else Color.parseColor("#FF6B5B50"),
             accent = accent,
             onAccent = Color.parseColor("#FF1D1613"),
-            border = if (isDark) Color.parseColor("#99E5C17A") else Color.parseColor("#998A682B")
+            border = if (contentDark) Color.parseColor("#99E5C17A") else Color.parseColor("#998A682B")
         )
     }
 
