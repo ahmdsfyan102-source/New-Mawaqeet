@@ -36,6 +36,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [26])
+// Retry-build trigger: keeps the Sakinah alarm regression coverage in this build.
 class SakinahRedesignRegressionTest {
 
     private lateinit var context: Context
