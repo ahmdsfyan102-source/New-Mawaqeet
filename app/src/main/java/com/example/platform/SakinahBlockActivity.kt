@@ -86,7 +86,7 @@ class SakinahBlockActivity : ComponentActivity() {
         if (isInPictureInPictureMode) {
             handleMultiWindowOrPipTrigger()
         } else if (!isInMultiWindowMode) {
-            SakinahMultiWindowLockGuard.onConditionCleared(System.currentTimeMillis())
+            SakinahMultiWindowLockGuard.onConditionCleared(this@SakinahBlockActivity, System.currentTimeMillis())
         }
     }
 

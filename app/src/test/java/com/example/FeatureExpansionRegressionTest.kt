@@ -58,7 +58,7 @@ class FeatureExpansionRegressionTest {
     @After
     fun tearDown() {
         db.close()
-        SakinahMultiWindowLockGuard.reset()
+        SakinahMultiWindowLockGuard.reset(context)
     }
 
     @Test
