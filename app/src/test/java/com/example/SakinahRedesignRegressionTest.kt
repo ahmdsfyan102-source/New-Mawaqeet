@@ -1,6 +1,9 @@
 package com.example
 
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
@@ -14,6 +17,7 @@ import com.example.platform.InteractiveWindowDescriptor
 import com.example.platform.SakinahBlockActivity
 import com.example.platform.SakinahMultiWindowLockGuard
 import com.example.platform.SakinahScheduleAlarmManager
+import com.example.platform.SakinahScheduleReceiver
 import com.example.platform.SakinahSoundEffects
 import com.example.platform.SakinahUsageMonitor
 import com.example.ui.screens.sakinah.DurationDialMath
@@ -99,6 +103,49 @@ class SakinahRedesignRegressionTest {
         val paused = overnight.copy(isPaused = true)
         assertNull(SakinahScheduleAlarmManager.currentActiveWindow(paused, insideMs, "UTC"))
         assertNull(SakinahScheduleAlarmManager.computeNextStartWindow(paused, beforeMs, "UTC"))
+    }
+
+    @Test
+    fun schedulingNextRecurrence_doesNotCancelCurrentSessionEndAlarm() {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val scheduleId = 731L
+        val endIntent = Intent(context, SakinahScheduleReceiver::class.java).apply {
+            action = SakinahScheduleAlarmManager.ACTION_SCHEDULE_END
+        }
+        val endPendingIntent = PendingIntent.getBroadcast(
+            context,
+            SakinahScheduleAlarmManager.endReqCode(scheduleId),
+            endIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val endAt = System.currentTimeMillis() + 60 * 60 * 1000L
+        SakinahScheduleAlarmManager.scheduleSessionEndAlarm(context, scheduleId, endAt)
+
+        val now = System.currentTimeMillis()
+        val zone = ZoneId.systemDefault()
+        val nextStart = java.time.Instant.ofEpochMilli(now).atZone(zone).plusMinutes(10)
+        val schedule = SakinahScheduleEntity(
+            id = scheduleId,
+            title = "اختبار التكرار",
+            startMinutesOfDay = nextStart.hour * 60 + nextStart.minute,
+            endMinutesOfDay = (nextStart.hour * 60 + nextStart.minute + 30) % 1440,
+            weekdaysCsv = "1,2,3,4,5,6,7",
+            repeatEnabled = true,
+            isPaused = false
+        )
+
+        SakinahScheduleAlarmManager.scheduleOne(context, schedule, zone.id, now)
+
+        val retainedEndPendingIntent = PendingIntent.getBroadcast(
+            context,
+            SakinahScheduleAlarmManager.endReqCode(scheduleId),
+            endIntent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        assertNotNull("Scheduling the next recurrence must preserve the active session end PendingIntent", retainedEndPendingIntent)
+        retainedEndPendingIntent?.cancel()
+        endPendingIntent.cancel()
+        alarmManager.cancel(endPendingIntent)
     }
 
     @Test
