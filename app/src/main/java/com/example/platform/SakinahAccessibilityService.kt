@@ -117,7 +117,7 @@ class SakinahAccessibilityService : AccessibilityService() {
                     }
                     return@launch
                 } else {
-                    SakinahMultiWindowLockGuard.onConditionCleared(now)
+                    SakinahMultiWindowLockGuard.onConditionCleared(now, this@SakinahAccessibilityService)
                 }
 
                 // 2. Fallback check on the event package itself (for OEMs where getWindows() omits transient windows)
@@ -172,7 +172,7 @@ class SakinahAccessibilityService : AccessibilityService() {
                                     lastBlockedPkg = lastBlockedKey,
                                     lastLaunchedAtMs = lastBlockedAtMs,
                                     blockScreenCurrentlyVisible = SakinahBlockActivity.isInForeground,
-                                    isMultiWindowBypass = true,
+                                    isMultiWindowBypass = false,
                                     nowMs = now
                                 )
                             ) {
@@ -201,7 +201,6 @@ class SakinahAccessibilityService : AccessibilityService() {
     }
 
     private fun inspectBrowserAddressBar(browserPkg: String): String? {
-        // Check active root window first
         val activeRoot = runCatching { rootInActiveWindow }.getOrNull()
         if (activeRoot != null) {
             try {
@@ -215,7 +214,6 @@ class SakinahAccessibilityService : AccessibilityService() {
             }
         }
 
-        // Also inspect browser windows in split-screen / freeform pop-up panes
         val windowList = runCatching { windows }.getOrNull().orEmpty()
         for (win in windowList) {
             val root = runCatching { win.root }.getOrNull() ?: continue
@@ -237,6 +235,7 @@ class SakinahAccessibilityService : AccessibilityService() {
         val rect = Rect()
         val result = ArrayList<InteractiveWindowDescriptor>(windowList.size)
         for (w in windowList) {
+            // Exempt IME keyboard, system overlays, and accessibility overlays cleanly
             if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
             val root = runCatching { w.root }.getOrNull()
             val pkg = try {
@@ -294,21 +293,29 @@ class SakinahAccessibilityService : AccessibilityService() {
                         timeZoneId = settings.timeZoneId
                     )
                     if (winDecision.shouldBlock) {
+                        val isMultiWindow = winDecision.reasonType in setOf(
+                            "PIP_BLOCK", "MULTI_WINDOW_BLOCK", "SPLIT_SCREEN_BYPASS"
+                        )
                         enforceBlock(
                             key = winDecision.blockedPackage.orEmpty(),
                             decision = winDecision,
                             now = now,
-                            isMultiWindowBypass = true,
+                            isMultiWindowBypass = isMultiWindow,
                             settings = settings
                         )
                         return@launch
+                    } else {
+                        SakinahMultiWindowLockGuard.onConditionCleared(now, this@SakinahAccessibilityService)
                     }
                 }
 
-                if (primary.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE && !SakinahBlockActivity.isInForeground) {
+                if (primary.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE &&
+                    primary.activeAuthorizedPackage.isNullOrBlank() &&
+                    !SakinahBlockActivity.isInForeground
+                ) {
                     val decision = SakinahBlockDecision(
                         shouldBlock = true,
-                        title = primary.title.ifBlank { "قفل سكينة الكامل" },
+                        title = primary.title.ifBlank { settings.sakinahLockName },
                         message = primary.customMessage.ifBlank {
                             settings.sakinahBlockPhrase.ifBlank { "توقف قليلاً وركّز على ما ينفعك" }
                         },
@@ -335,23 +342,50 @@ class SakinahAccessibilityService : AccessibilityService() {
         lastBlockedAtMs = now
         SakinahSessionAuthority.recordLastBlockEvent(decision.blockedPackage, decision.blockedDomain)
 
-        // Always ensure any legacy overlay window is dismissed (never display overlay/green window).
+        // Always ensure any legacy overlay window is dismissed (NO green violation window ever).
         SakinahOverlayEnforcer.dismiss()
 
-        // Multi-window / split-screen / PiP bypass during active session:
-        // One-shot sequence: 1) close/exit triggering app (HOME), 2) lock screen if Device Admin is active,
-        // 3) fall back ONLY to normal SakinahBlockActivity if Device Admin is inactive or fails.
+        // Violation response sequence for multi-window / split-screen / PiP / simultaneous visible apps:
+        // 1) Invalidate single authorized app so user must re-select from «التطبيقات المسموح بها» after unlock.
+        // 2) Attempt to dismiss offending window via Back + Home.
+        // 3) Verify whether offending window actually disappeared.
+        // 4) Lock device directly via DevicePolicyManager.lockNow() if enabled & active (no green screen!).
+        // 5) Fall back ONLY to normal SakinahBlockActivity if Device Admin is inactive or fails.
         if (isMultiWindowBypass) {
-            if (!SakinahMultiWindowLockGuard.tryAcquire(decision.sessionId ?: 0L, now)) {
+            if (!SakinahMultiWindowLockGuard.tryAcquire(decision.sessionId, now, decision.blockedPackage, this)) {
                 return
             }
             serviceScope.launch {
+                if (decision.sessionId > 0L) {
+                    runCatching { SakinahSessionAuthority.clearAuthorizedVisibleApp(this@SakinahAccessibilityService, decision.sessionId) }
+                }
+                val offenderPkg = decision.blockedPackage.orEmpty()
+                runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
+                delay(120L)
                 runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
-                delay(150L)
-                val locked = runCatching {
-                    SakinahDeviceAdminReceiver.tryLockScreenNow(this@SakinahAccessibilityService)
-                }.getOrDefault(false)
-                if (!locked) {
+                delay(180L)
+
+                val stillVisible = offenderPkg.isNotBlank() &&
+                    snapshotInteractiveWindows().any { it.packageName == offenderPkg && !it.isHomeLauncher }
+
+                if (settings.sakinahMultiWindowLockEnabled) {
+                    val locked = runCatching {
+                        SakinahDeviceAdminReceiver.tryLockScreenNow(this@SakinahAccessibilityService)
+                    }.getOrDefault(false)
+                    if (!locked) {
+                        val blockIntent = SakinahBlockActivity.createIntent(
+                            this@SakinahAccessibilityService,
+                            decision.copy(
+                                message = if (stillVisible) {
+                                    "تعذر إغلاق النافذة المخالفة تلقائياً بسبب قيود أندرويد. عد إلى سكينة وأغلقها يدوياً."
+                                } else {
+                                    decision.message
+                                }
+                            )
+                        )
+                        runCatching { startActivity(blockIntent) }
+                    }
+                } else {
                     val blockIntent = SakinahBlockActivity.createIntent(this@SakinahAccessibilityService, decision)
                     runCatching { startActivity(blockIntent) }
                 }

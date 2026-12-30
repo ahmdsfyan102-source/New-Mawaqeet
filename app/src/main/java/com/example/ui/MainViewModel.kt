@@ -925,10 +925,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun upsertSakinahPreset(p: SakinahPresetEntity) = viewModelScope.launch { extRepository.upsertSakinahPreset(p) }
     fun deleteSakinahPreset(p: SakinahPresetEntity) = viewModelScope.launch { extRepository.deleteSakinahPreset(p) }
     fun upsertSakinahSchedule(s: SakinahScheduleEntity) = viewModelScope.launch {
-        extRepository.upsertSakinahSchedule(s)
+        val savedId = extRepository.upsertSakinahSchedule(s)
+        val effectiveId = if (s.id > 0L) s.id else savedId
+        val tz = settings.value.timeZoneId
+        val saved = s.copy(id = effectiveId)
+        if (saved.isPaused || !settings.value.sakinahEnabled) {
+            com.example.platform.SakinahScheduleAlarmManager.cancelOne(app.applicationContext, effectiveId)
+        } else {
+            com.example.platform.SakinahScheduleAlarmManager.scheduleOne(app.applicationContext, saved, tz)
+        }
         SakinahScheduler.runImmediateSync(app.applicationContext)
     }
-    fun deleteSakinahSchedule(s: SakinahScheduleEntity) = viewModelScope.launch { extRepository.deleteSakinahSchedule(s) }
+    fun deleteSakinahSchedule(s: SakinahScheduleEntity) = viewModelScope.launch {
+        com.example.platform.SakinahScheduleAlarmManager.cancelOne(app.applicationContext, s.id)
+        extRepository.deleteSakinahSchedule(s)
+    }
     fun startSakinahSession(s: SakinahActiveSessionEntity) = viewModelScope.launch {
         SakinahSessionAuthority.startSession(app.applicationContext, s)
         SakinahScheduler.runImmediateSync(app.applicationContext)

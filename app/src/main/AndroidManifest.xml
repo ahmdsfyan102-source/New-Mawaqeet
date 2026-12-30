@@ -199,6 +199,17 @@
             </intent-filter>
         </receiver>
 
+        <!-- Automatic Sakinah Scheduled Lock Receiver (executes without confirmation) -->
+        <receiver
+            android:name=".platform.SakinahScheduleReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.mawaqeet.app.ACTION_SAKINAH_SCHEDULE_START" />
+                <action android:name="com.mawaqeet.app.ACTION_SAKINAH_SCHEDULE_END" />
+                <action android:name="com.mawaqeet.app.ACTION_SAKINAH_SCHEDULE_ADVANCE" />
+            </intent-filter>
+        </receiver>
+
         <!-- Persistent Prayer Countdown Refresh Receiver -->
         <receiver
             android:name=".platform.PrayerCountdownRefreshReceiver"

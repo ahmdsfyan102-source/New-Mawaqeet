@@ -277,7 +277,7 @@ object SakinahUsageMonitor {
     ): SakinahBlockDecision {
         if (!settings.sakinahEnabled) return SakinahBlockDecision(false)
 
-        val generalBlocked = appLists.filter { it.listScope == "GENERAL_BLOCKED" }.map { it.packageName }.toSet()
+        val generalBlocked = appLists.filter { it.listScope == "GENERAL_BLOCKED" && !it.isAllowed }.map { it.packageName }.toSet()
         val generalAllowed = appLists.filter { it.listScope == "GENERAL_ALLOWED" }.map { it.packageName }.toSet()
         val phrase = settings.sakinahBlockPhrase.ifBlank { "توقف قليلاً وركّز على ما ينفعك" }
 
@@ -335,10 +335,7 @@ object SakinahUsageMonitor {
         val minutesOfDay = zonedNow.hour * 60 + zonedNow.minute
 
         val activeSched = schedules.firstOrNull { s ->
-            !s.isPaused &&
-                s.skippedDateIso != todayIso &&
-                weekday in csvSet(s.weekdaysCsv) &&
-                minutesOfDay in s.startMinutesOfDay until s.endMinutesOfDay
+            SakinahScheduleAlarmManager.currentActiveWindow(s, nowMillis, timeZoneId) != null
         }
         if (activeSched != null && foregroundPkg !in generalAllowed && foregroundPkg in generalBlocked) {
             return SakinahBlockDecision(
@@ -384,6 +381,130 @@ object SakinahUsageMonitor {
     }
 
     /**
+     * Pure Single Visible Application Policy evaluator.
+     *
+     * Rules:
+     * - Only inspects visible application windows (`windowType == 1` i.e. TYPE_APPLICATION).
+     *   Background processes, IME keyboards (`TYPE_INPUT_METHOD`), SystemUI, permission dialogs,
+     *   package installer, dialer/telecom/emergency, Settings recovery, and MAWAQEET itself are excluded.
+     * - Two distinct third-party visible application windows simultaneously ALWAYS trigger a
+     *   violation (`SIMULTANEOUS_WINDOW_VIOLATION`), even when BOTH apps are individually allowed!
+     * - When a single non-MAWAQEET third-party window is visible during an active FULL_PHONE session:
+     *   - If it matches `primary.activeAuthorizedPackage` (user selected it from «التطبيقات المسموح بها»)
+     *     AND it is allowed, internal activity transitions inside that same package are permitted.
+     *   - Otherwise (opened directly from launcher or unauthorized app), redirect to Sakinah so the
+     *     user must explicitly choose an allowed app from «التطبيقات المسموح بها».
+     */
+    fun evaluateSingleVisibleAppPolicy(
+        windows: List<InteractiveWindowDescriptor>,
+        mawaqeetPackage: String,
+        primarySession: SakinahActiveSessionEntity,
+        generalAllowed: Set<String>,
+        phrase: String
+    ): SakinahBlockDecision? {
+        val visibleThirdParty = windows.filter {
+            it.packageName.isNotBlank() &&
+                it.packageName != mawaqeetPackage &&
+                !it.isCriticalSafety &&
+                it.packageName !in KNOWN_SYSTEM_UI_PACKAGES &&
+                it.windowType == 1 // AccessibilityWindowInfo.TYPE_APPLICATION
+        }
+        if (visibleThirdParty.isEmpty()) return null
+
+        val distinctVisiblePkgs = visibleThirdParty.map { it.packageName }.distinct()
+        val effectiveAllowed = csvSet(primarySession.allowedPackagesCsv) + generalAllowed
+        val authorizedPkg = primarySession.activeAuthorizedPackage?.takeIf { it.isNotBlank() }
+
+        // Check for any PiP window first (always simultaneous distraction during lock)
+        val pipWin = visibleThirdParty.firstOrNull { it.isInPictureInPicture }
+        if (pipWin != null) {
+            return SakinahBlockDecision(
+                shouldBlock = true,
+                title = primarySession.title.ifBlank { "جلسة سكينة نشطة" },
+                message = "تم رصد نافذة مصغّرة (صورة داخل صورة) مخالفة لسياسة التطبيق الواحد المرئي.",
+                strict = primarySession.mode == "STRICT",
+                fullPhone = primarySession.restrictionScope == SCOPE_FULL_PHONE,
+                reasonType = "PIP_BLOCK",
+                endEpochMillis = primarySession.endEpochMillis,
+                sessionId = primarySession.id,
+                blockedPackage = pipWin.packageName
+            )
+        }
+
+        // Case 1: Two or more distinct visible non-system apps simultaneously (e.g. split-screen / floating pop-up)
+        // Even if BOTH are individually in the allowed list, simultaneous visibility is a violation!
+        val nonHomeDistinct = visibleThirdParty.filter { !it.isHomeLauncher }.map { it.packageName }.distinct()
+        if (nonHomeDistinct.size > 1) {
+            val offender = nonHomeDistinct.firstOrNull { it != authorizedPkg } ?: nonHomeDistinct.first()
+            return SakinahBlockDecision(
+                shouldBlock = true,
+                title = primarySession.title.ifBlank { "جلسة سكينة نشطة" },
+                message = "تسمح سكينة بتطبيق مرئي واحد فقط في كل مرة. تم رصد تطبيقين ظاهرين معاً.",
+                strict = primarySession.mode == "STRICT",
+                fullPhone = primarySession.restrictionScope == SCOPE_FULL_PHONE,
+                reasonType = "MULTI_WINDOW_BLOCK",
+                endEpochMillis = primarySession.endEpochMillis,
+                sessionId = primarySession.id,
+                blockedPackage = offender
+            )
+        }
+
+        // Case 2: MAWAQEET is visible alongside another non-home app window (split-screen / floating overlay over Sakinah)
+        val mawaqeetVisible = windows.any { it.packageName == mawaqeetPackage && it.windowType == 1 }
+        if (mawaqeetVisible && nonHomeDistinct.isNotEmpty()) {
+            val offender = nonHomeDistinct.first()
+            return SakinahBlockDecision(
+                shouldBlock = true,
+                title = primarySession.title.ifBlank { "جلسة سكينة نشطة" },
+                message = "تم رصد نافذة أخرى ظاهرة بجانب سكينة.",
+                strict = primarySession.mode == "STRICT",
+                fullPhone = primarySession.restrictionScope == SCOPE_FULL_PHONE,
+                reasonType = "SPLIT_SCREEN_BYPASS",
+                endEpochMillis = primarySession.endEpochMillis,
+                sessionId = primarySession.id,
+                blockedPackage = offender
+            )
+        }
+
+        // Case 3: Exactly one non-home visible app (or home launcher) in FULL_PHONE mode
+        if (primarySession.restrictionScope == SCOPE_FULL_PHONE) {
+            val single = distinctVisiblePkgs.first()
+            val singleWin = visibleThirdParty.first { it.packageName == single }
+            if (singleWin.isHomeLauncher) {
+                return SakinahBlockDecision(
+                    shouldBlock = true,
+                    title = primarySession.title.ifBlank { "جلسة سكينة نشطة" },
+                    message = primarySession.customMessage.ifBlank { phrase },
+                    strict = primarySession.mode == "STRICT",
+                    fullPhone = true,
+                    reasonType = "FULL_PHONE_HOME",
+                    endEpochMillis = primarySession.endEpochMillis,
+                    sessionId = primarySession.id,
+                    blockedPackage = single
+                )
+            }
+            // Allow all normal internal activities inside the currently selected single authorized app
+            if (single == authorizedPkg && single in effectiveAllowed) {
+                return null
+            }
+            // Otherwise redirect to Sakinah so the user selects from «التطبيقات المسموح بها»
+            return SakinahBlockDecision(
+                shouldBlock = true,
+                title = primarySession.title.ifBlank { "جلسة سكينة نشطة" },
+                message = primarySession.customMessage.ifBlank { phrase },
+                strict = primarySession.mode == "STRICT",
+                fullPhone = true,
+                reasonType = if (single in effectiveAllowed) "REQUIRES_AUTHORIZATION" else primarySession.sourceType,
+                endEpochMillis = primarySession.endEpochMillis,
+                sessionId = primarySession.id,
+                blockedPackage = single
+            )
+        }
+
+        return null
+    }
+
+    /**
      * Evaluates ALL visible interactive windows simultaneously so that split-screen,
      * freeform pop-up windows, Picture-in-Picture (PiP), and floating overlays cannot
      * bypass blocking even while SakinahBlockActivity is visible in another pane.
@@ -404,6 +525,23 @@ object SakinahUsageMonitor {
     ): SakinahBlockDecision {
         if (!settings.sakinahEnabled) return SakinahBlockDecision(false)
 
+        val liveSessions = activeSessions.filter { it.isActive && (it.endEpochMillis == null || it.endEpochMillis > nowMillis) }
+        val generalAllowed = appLists.filter { it.listScope == "GENERAL_ALLOWED" }.map { it.packageName }.toSet()
+        val phrase = settings.sakinahBlockPhrase.ifBlank { "توقف قليلاً وركّز على ما ينفعك" }
+        val primary = primaryActiveSession(liveSessions, nowMillis)
+
+        // Single Visible Application Policy check first when enabled during an active session
+        if (settings.sakinahSingleAppPolicyEnabled && primary != null) {
+            val singlePolicyDecision = evaluateSingleVisibleAppPolicy(
+                windows = windows,
+                mawaqeetPackage = mawaqeetPackage,
+                primarySession = primary,
+                generalAllowed = generalAllowed,
+                phrase = phrase
+            )
+            if (singlePolicyDecision != null) return singlePolicyDecision
+        }
+
         // Check every visible application window — never skip just because MAWAQEET is also visible!
         val ordered = windows
             .filter {
@@ -420,6 +558,16 @@ object SakinahUsageMonitor {
             )
 
         for (win in ordered) {
+            // Respect explicit single authorized visible app during FULL_PHONE session
+            if (settings.sakinahSingleAppPolicyEnabled &&
+                primary != null &&
+                primary.restrictionScope == SCOPE_FULL_PHONE &&
+                win.packageName == primary.activeAuthorizedPackage &&
+                ordered.size == 1 &&
+                !win.isInPictureInPicture
+            ) {
+                continue
+            }
             val decision = evaluatePackage(
                 foregroundPkg = win.packageName,
                 settings = settings,
@@ -434,8 +582,8 @@ object SakinahUsageMonitor {
             if (decision.shouldBlock) {
                 val bypassTag = when {
                     win.isInPictureInPicture -> "PIP_BLOCK"
-                    windows.count { it.windowType == 1 && it.packageName != mawaqeetPackage } > 1 -> "MULTI_WINDOW_BLOCK"
-                    windows.any { it.packageName == mawaqeetPackage && it.windowType == 1 } -> "SPLIT_SCREEN_BYPASS"
+                    windows.count { it.windowType == 1 && it.packageName != mawaqeetPackage && !it.isCriticalSafety && it.packageName !in KNOWN_SYSTEM_UI_PACKAGES && !it.isHomeLauncher } > 1 -> "MULTI_WINDOW_BLOCK"
+                    windows.any { it.packageName == mawaqeetPackage && it.windowType == 1 } && !win.isHomeLauncher -> "SPLIT_SCREEN_BYPASS"
                     else -> decision.reasonType
                 }
                 return decision.copy(

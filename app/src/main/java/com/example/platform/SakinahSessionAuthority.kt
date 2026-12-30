@@ -205,8 +205,22 @@ object SakinahSessionAuthority {
             if (eval.isExpired) {
                 val endReason = if (effectiveIsAfterReboot || eval.crossedReboot) "REBOOT_EXPIRED" else "COMPLETED"
                 dao.finishSession(sess.id, endReason, eval.effectiveNowWallMs)
-                runCatching { notifySessionCompleted(context, db, sess, endReason) }
-                    .onFailure { android.util.Log.e("SakinahAuthority", "Failed posting completion notification for session=${sess.id}", it) }
+                if (!sess.completionSoundPlayed) {
+                    dao.markCompletionSoundPlayed(sess.id)
+                    val s = runCatching { db.settingsDao().getSettingsOnce() }.getOrNull()
+                    if (s != null) {
+                        SakinahSoundEffects.playSessionComplete(
+                            context = context,
+                            enabled = s.sakinahCompleteSoundEnabled,
+                            key = s.sakinahCompleteSoundKey
+                        )
+                    }
+                }
+                if (!sess.completionNotificationSent) {
+                    dao.markCompletionNotificationSent(sess.id)
+                    runCatching { notifySessionCompleted(context, db, sess, endReason) }
+                        .onFailure { Log.e("SakinahAuthority", "Failed posting completion notification for session=${sess.id}", it) }
+                }
                 continue
             }
 
@@ -284,7 +298,7 @@ object SakinahSessionAuthority {
 
         if (primary == null) {
             SakinahOverlayEnforcer.dismiss()
-            SakinahMultiWindowLockGuard.reset()
+            SakinahMultiWindowLockGuard.reset(context)
             SakinahGuardService.stop(context)
         } else {
             SakinahGuardService.ensureRunning(context)
@@ -316,6 +330,15 @@ object SakinahSessionAuthority {
             clockTamperDetected = false
         )
         val id = db.sakinahDao().upsertSession(anchored)
+        val settings = runCatching { db.settingsDao().getSettingsOnce() }.getOrNull()
+        if (settings != null && !anchored.startSoundPlayed) {
+            db.sakinahDao().markStartSoundPlayed(id)
+            SakinahSoundEffects.playSessionStart(
+                context = context.applicationContext,
+                enabled = settings.sakinahStartSoundEnabled,
+                key = settings.sakinahStartSoundKey
+            )
+        }
         reconcileWithDatabase(
             context = context.applicationContext,
             db = db,
@@ -326,6 +349,33 @@ object SakinahSessionAuthority {
             currentBootCount = bootCount
         )
         id
+    }
+
+    /** Authorizes a single visible package selected by the user from «التطبيقات المسموح بها». */
+    suspend fun authorizeSingleVisibleApp(context: Context, sessionId: Long, packageName: String?) = mutex.withLock {
+        val app = context.applicationContext as? MawaqeetApp ?: return@withLock
+        val db = app.container.database
+        db.sakinahDao().updateActiveAuthorizedPackage(sessionId, packageName)
+        reconcileWithDatabase(
+            context = context.applicationContext,
+            db = db,
+            reason = "AUTHORIZED_APP_CHANGED",
+            isAfterReboot = false,
+            nowWallMs = System.currentTimeMillis(),
+            nowElapsedMs = SystemClock.elapsedRealtime(),
+            currentBootCount = readBootCount(context.applicationContext)
+        )
+    }
+
+    /** Clears single authorized visible app (called on violation so user must re-select after unlock). */
+    suspend fun clearAuthorizedVisibleApp(context: Context, sessionId: Long) {
+        authorizeSingleVisibleApp(context, sessionId, null)
+    }
+
+    /** Persists that the green checkmark completion animation was shown once for this session. */
+    suspend fun markCompletionAnimationShown(context: Context, sessionId: Long) {
+        val app = context.applicationContext as? MawaqeetApp ?: return
+        runCatching { app.container.database.sakinahDao().markCompletionAnimationShown(sessionId) }
     }
 
     /**
@@ -416,11 +466,18 @@ object SakinahSessionAuthority {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val title = if (settings.hideSensitiveNotifContent) "انتهت جلسة سكينة" else "انتهت جلسة سكينة: ${session.title.ifBlank { "التركيز" }}"
+        val title = if (settings.hideSensitiveNotifContent) {
+            "انتهت مدة القفل بنجاح"
+        } else {
+            "انتهت مدة القفل بنجاح"
+        }
+        val defaultNeutralBody = settings.sakinahCompletionMessage.ifBlank {
+            "أحسنت، لقد التزمت بالمدة التي حددتها لنفسك. يمكنك الآن متابعة يومك."
+        }
         val body = when {
             settings.hideSensitiveNotifContent -> "افتح التطبيق للاطلاع على التفاصيل"
-            endReason == "REBOOT_EXPIRED" -> "انتهت مدة الجلسة أثناء إعادة التشغيل وأُعيد فتح الهاتف."
-            else -> "تقبّل الله طاعتك، انتهت مدة الجلسة بنجاح."
+            endReason == "REBOOT_EXPIRED" -> "انتهت مدة القفل أثناء إعادة التشغيل وأُعيد فتح الهاتف بنجاح."
+            else -> defaultNeutralBody
         }
         val largeIcon = NotificationIconHelper.roundedLargeIcon(appContext)
         val notification = NotificationCompat.Builder(appContext, NotificationChannels.SAKINAH)

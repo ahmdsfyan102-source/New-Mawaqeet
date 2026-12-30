@@ -21,6 +21,7 @@ class SakinahSyncWorker(
             val settings = db.settingsDao().getSettingsOnce() ?: return Result.success()
 
             val auth = SakinahSessionAuthority.reconcile(applicationContext, "PERIODIC_SYNC")
+            runCatching { SakinahScheduleAlarmManager.reconcileAll(applicationContext, db) }
             if (settings.sakinahEnabled && auth.hasActiveSession) {
                 SakinahGuardService.ensureRunning(applicationContext)
             } else {

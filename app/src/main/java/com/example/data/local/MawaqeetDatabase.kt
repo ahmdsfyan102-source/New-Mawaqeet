@@ -77,7 +77,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TaskCompletionSnapshotEntity::class,
         QuietHoursPeriodEntity::class
     ],
-    version = 12,
+    version = 13,
     exportSchema = false
 )
 abstract class MawaqeetDatabase : RoomDatabase() {
@@ -1110,6 +1110,41 @@ abstract class MawaqeetDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v12 -> v13: Adds Sakinah redesign settings, scheduled lock advance notification/repeat fields,
+         * single visible application authorization tracking, one-shot sound/animation/notification flags,
+         * and persistent violation guard columns. Preserves 100% of existing user data.
+         */
+        val MIGRATION_12_13: Migration = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN sakinahLockName TEXT NOT NULL DEFAULT 'جلسة سكينة'")
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN sakinahCountdownNotifEnabled INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN sakinahStartSoundEnabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN sakinahStartSoundKey TEXT NOT NULL DEFAULT 'GENTLE_FOCUS_START'")
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN sakinahCompleteSoundEnabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN sakinahCompleteSoundKey TEXT NOT NULL DEFAULT 'GENTLE_FOCUS_COMPLETE'")
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN sakinahCompletionMessage TEXT NOT NULL DEFAULT 'أحسنت، لقد التزمت بالمدة التي حددتها لنفسك. يمكنك الآن متابعة يومك.'")
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN sakinahSingleAppPolicyEnabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN sakinahMultiWindowLockEnabled INTEGER NOT NULL DEFAULT 1")
+
+                db.execSQL("ALTER TABLE sakinah_schedules ADD COLUMN advanceNotifyMinutes INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sakinah_schedules ADD COLUMN repeatEnabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE sakinah_schedules ADD COLUMN restrictionScope TEXT NOT NULL DEFAULT 'FULL_PHONE'")
+                db.execSQL("ALTER TABLE sakinah_schedules ADD COLUMN enableAppBlocking INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE sakinah_schedules ADD COLUMN enableWebsiteBlocking INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sakinah_schedules ADD COLUMN customMessage TEXT NOT NULL DEFAULT ''")
+
+                db.execSQL("ALTER TABLE sakinah_active_sessions ADD COLUMN activeAuthorizedPackage TEXT")
+                db.execSQL("ALTER TABLE sakinah_active_sessions ADD COLUMN startSoundPlayed INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sakinah_active_sessions ADD COLUMN completionSoundPlayed INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sakinah_active_sessions ADD COLUMN completionAnimationShown INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sakinah_active_sessions ADD COLUMN completionNotificationSent INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sakinah_active_sessions ADD COLUMN violationGuardLatched INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sakinah_active_sessions ADD COLUMN violationGuardAtMs INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sakinah_active_sessions ADD COLUMN violationTargetPkg TEXT")
+            }
+        }
+
         @Volatile
         private var INSTANCE: MawaqeetDatabase? = null
 
@@ -1131,7 +1166,8 @@ abstract class MawaqeetDatabase : RoomDatabase() {
                         MIGRATION_8_9,
                         MIGRATION_9_10,
                         MIGRATION_10_11,
-                        MIGRATION_11_12
+                        MIGRATION_11_12,
+                        MIGRATION_12_13
                     )
                     .build()
                     .also { INSTANCE = it }

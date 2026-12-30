@@ -29,10 +29,14 @@ import kotlinx.coroutines.launch
 
 /**
  * Lightweight Foreground Guard Service running ONLY while an active Sakinah session exists.
- * - Reconciles [SakinahSessionAuthority] every 3 seconds (detects clock tampering & exact expiry)
- * - Listens to ACTION_USER_PRESENT, ACTION_SCREEN_ON, and ACTION_TIME_CHANGED to re-enforce immediately
- * - Never treats SakinahBlockActivity visibility as proof the device is locked
- * - Stops itself cleanly the moment no active sessions remain
+ *
+ * Strictly separates:
+ * 1. Mandatory OS foreground-service notification (`NOTIFICATION_ID = 7721`, `ch_sakinah_guard`,
+ *    low importance, silent, minimal status text required by Android while service runs).
+ * 2. Optional persistent countdown notification (`COUNTDOWN_NOTIFICATION_ID = 7722`, `ch_sakinah_countdown`,
+ *    controlled exclusively by `settings.sakinahCountdownNotifEnabled` / «إظهار إشعار الوقت المتبقي»).
+ *    Updating every 1s in HH:MM:SS strictly from authoritative session timestamps.
+ *    Disabling it cancels ONLY the countdown notification — never the lock session or lock screen!
  */
 class SakinahGuardService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -59,7 +63,7 @@ class SakinahGuardService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        ensureChannel(this)
+        ensureChannels(this)
         if (!receiverRegistered) {
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_USER_PRESENT)
@@ -80,61 +84,95 @@ class SakinahGuardService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTIFICATION_ID, buildNotification("جلسة سكينة نشطة", "تتم مراقبة الجلسة محلياً"))
+        startForeground(
+            NOTIFICATION_ID,
+            buildServiceNotification("خدمة حماية سكينة نشطة", "تعمل فقط أثناء الجلسة الحالية")
+        )
         if (monitorJob?.isActive != true) {
             monitorJob = scope.launch {
+                var tick = 0
                 while (isActive) {
-                    val stillActive = checkAndEnforce(restoreFullPhone = false, reason = "GUARD_TICK")
+                    val stillActive = checkAndEnforce(
+                        restoreFullPhone = false,
+                        reason = "GUARD_TICK",
+                        fullReconcile = (tick % 3 == 0)
+                    )
                     if (!stillActive) {
+                        cancelCountdownNotification(this@SakinahGuardService)
                         SakinahOverlayEnforcer.dismiss()
                         stopSelf()
                         break
                     }
-                    delay(3_000L)
+                    tick++
+                    delay(1_000L)
                 }
             }
         }
         return START_STICKY
     }
 
-    private suspend fun checkAndEnforce(restoreFullPhone: Boolean, reason: String): Boolean {
+    private suspend fun checkAndEnforce(
+        restoreFullPhone: Boolean,
+        reason: String,
+        fullReconcile: Boolean = true
+    ): Boolean {
         val app = applicationContext as? MawaqeetApp ?: return false
         val db = app.container.database
         val settings = db.settingsDao().getSettingsOnce() ?: return false
         if (!settings.sakinahEnabled) return false
 
-        val auth = SakinahSessionAuthority.reconcile(this, reason)
+        val auth = if (fullReconcile || restoreFullPhone) {
+            SakinahSessionAuthority.reconcile(this, reason)
+        } else {
+            SakinahSessionAuthority.state.value
+        }
         val primary = auth.primarySession ?: return false
 
-        val remaining = auth.effectiveRemainingMillis?.let { FormatUtils.formatCountdown(it) } ?: "مفتوح المدة"
-        val scopeLabel = buildScopeSummary(primary)
-        val extraNotice = when {
-            auth.clockTamperDetected -> " • تنبيه ساعة"
-            auth.restoredAfterReboot && !auth.accessibilityConnected -> " • بانتظار خدمة الوصول"
-            else -> ""
-        }
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        runCatching {
-            nm.notify(
-                NOTIFICATION_ID,
-                buildNotification(
-                    primary.title.ifBlank { "جلسة سكينة نشطة" },
-                    "$scopeLabel • المتبقي: $remaining$extraNotice"
-                )
-            )
+        val nowWall = System.currentTimeMillis()
+        val liveRemainingMs = primary.endEpochMillis?.let { (it - nowWall).coerceAtLeast(0L) }
+            ?: auth.effectiveRemainingMillis
+        if (liveRemainingMs == 0L && primary.endEpochMillis != null) {
+            // Expiry reached — run full authority reconciliation immediately so completion fires once
+            SakinahSessionAuthority.reconcile(this, "EXACT_EXPIRY")
+            return false
         }
 
-        // Delegate interactive-window inspection when Accessibility is connected
-        if (SakinahAccessibilityService.instance != null && (restoreFullPhone || primary.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE)) {
-            SakinahAccessibilityService.instance?.enforceIfSessionActive(reason)
-        } else if (restoreFullPhone &&
-            primary.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE &&
-            !SakinahBlockActivity.isInForeground
-        ) {
-            val decision = decisionFromSession(primary, settings.sakinahBlockPhrase, reason)
-            // The Activity is the single primary blocking surface in normal full-phone mode.
-            SakinahOverlayEnforcer.dismiss()
-            runCatching { startActivity(SakinahBlockActivity.createIntent(this, decision)) }
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+        // 1. Optional countdown notification (HH:MM:SS) — separate from mandatory service notification
+        if (settings.sakinahCountdownNotifEnabled) {
+            val formatted = liveRemainingMs?.let { SakinahBlockActivity.formatSakinahHms(it) } ?: "جلسة مفتوحة"
+            val scopeLabel = buildScopeSummary(primary)
+            val extraNotice = when {
+                auth.clockTamperDetected -> " • تنبيه ساعة"
+                auth.restoredAfterReboot && !auth.accessibilityConnected -> " • بانتظار خدمة الوصول"
+                else -> ""
+            }
+            runCatching {
+                nm.notify(
+                    COUNTDOWN_NOTIFICATION_ID,
+                    buildCountdownNotification(
+                        title = primary.title.ifBlank { settings.sakinahLockName },
+                        content = "الوقت المتبقي: $formatted • $scopeLabel$extraNotice"
+                    )
+                )
+            }
+        } else {
+            cancelCountdownNotification(this)
+        }
+
+        if (fullReconcile || restoreFullPhone) {
+            if (SakinahAccessibilityService.instance != null && (restoreFullPhone || primary.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE)) {
+                SakinahAccessibilityService.instance?.enforceIfSessionActive(reason)
+            } else if (restoreFullPhone &&
+                primary.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE &&
+                primary.activeAuthorizedPackage.isNullOrBlank() &&
+                !SakinahBlockActivity.isInForeground
+            ) {
+                val decision = decisionFromSession(primary, settings.sakinahBlockPhrase, reason)
+                SakinahOverlayEnforcer.dismiss()
+                runCatching { startActivity(SakinahBlockActivity.createIntent(this, decision)) }
+            }
         }
         return true
     }
@@ -150,7 +188,7 @@ class SakinahGuardService : Service() {
     private fun decisionFromSession(s: SakinahActiveSessionEntity, defaultPhrase: String, reason: String) =
         SakinahBlockDecision(
             shouldBlock = true,
-            title = s.title.ifBlank { "قفل سكينة الكامل" },
+            title = s.title.ifBlank { "جلسة سكينة نشطة" },
             message = s.customMessage.ifBlank { defaultPhrase.ifBlank { "توقف قليلاً وركّز على ما ينفعك" } },
             strict = s.mode == "STRICT",
             fullPhone = s.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE,
@@ -159,16 +197,17 @@ class SakinahGuardService : Service() {
             sessionId = s.id
         )
 
-    private fun buildNotification(title: String, content: String): Notification {
-        val openPi = PendingIntent.getActivity(
-            this,
-            NOTIFICATION_ID,
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra(PrayerCountdownNotifier.EXTRA_OPEN_ROUTE, "sakinah")
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+    private fun openSakinahPi(reqCode: Int): PendingIntent = PendingIntent.getActivity(
+        this,
+        reqCode,
+        Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(PrayerCountdownNotifier.EXTRA_OPEN_ROUTE, "sakinah")
+        },
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    private fun buildServiceNotification(title: String, content: String): Notification {
         val largeIcon = NotificationIconHelper.roundedLargeIcon(this)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notif_sakinah)
@@ -178,15 +217,32 @@ class SakinahGuardService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setContentIntent(openPi)
+            .setContentIntent(openSakinahPi(NOTIFICATION_ID))
+            .build()
+    }
+
+    private fun buildCountdownNotification(title: String, content: String): Notification {
+        val largeIcon = NotificationIconHelper.roundedLargeIcon(this)
+        return NotificationCompat.Builder(this, COUNTDOWN_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notif_sakinah)
+            .apply { if (largeIcon != null) setLargeIcon(largeIcon) }
+            .setContentTitle(title)
+            .setContentText(content)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setContentIntent(openSakinahPi(COUNTDOWN_NOTIFICATION_ID))
             .build()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        cancelCountdownNotification(this)
         monitorJob?.cancel()
         if (receiverRegistered) {
             runCatching { unregisterReceiver(systemEventReceiver) }
@@ -198,27 +254,51 @@ class SakinahGuardService : Service() {
 
     companion object {
         const val CHANNEL_ID = "ch_sakinah_guard"
+        const val COUNTDOWN_CHANNEL_ID = "ch_sakinah_countdown"
         const val NOTIFICATION_ID = 7721
+        const val COUNTDOWN_NOTIFICATION_ID = 7722
 
-        fun ensureChannel(context: Context) {
+        fun ensureChannels(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val ch = NotificationChannel(
-                CHANNEL_ID,
-                "مراقبة جلسة سكينة النشطة",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "إشعار صامت يظهر فقط أثناء جلسة سكينة النشطة"
-                setShowBadge(false)
-                enableVibration(false)
-                setSound(null, null)
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_ID,
+                    "خدمة مراقبة سكينة (إلزامية أثناء الجلسة)",
+                    NotificationManager.IMPORTANCE_MIN
+                ).apply {
+                    description = "إشعار صامت يتطلبه أندرويد لإبقاء حماية سكينة تعمل أثناء الجلسة فقط"
+                    setShowBadge(false)
+                    enableVibration(false)
+                    setSound(null, null)
+                }
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    COUNTDOWN_CHANNEL_ID,
+                    "إشعار الوقت المتبقي لسكينة (اختياري)",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "يعرض العد التنازلي للوقت المتبقي عند تفعيل «إظهار إشعار الوقت المتبقي»"
+                    setShowBadge(false)
+                    enableVibration(false)
+                    setSound(null, null)
+                }
+            )
+        }
+
+        fun ensureChannel(context: Context) = ensureChannels(context)
+
+        fun cancelCountdownNotification(context: Context) {
+            runCatching {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(COUNTDOWN_NOTIFICATION_ID)
             }
-            nm.createNotificationChannel(ch)
         }
 
         fun ensureRunning(context: Context) {
             runCatching {
-                ensureChannel(context)
+                ensureChannels(context)
                 val intent = Intent(context, SakinahGuardService::class.java)
                 ContextCompat.startForegroundService(context.applicationContext, intent)
             }
@@ -226,6 +306,7 @@ class SakinahGuardService : Service() {
 
         fun stop(context: Context) {
             runCatching {
+                cancelCountdownNotification(context)
                 context.applicationContext.stopService(Intent(context.applicationContext, SakinahGuardService::class.java))
             }
         }

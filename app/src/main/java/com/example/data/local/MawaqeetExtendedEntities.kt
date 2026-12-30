@@ -329,7 +329,13 @@ data class SakinahScheduleEntity(
     val skippedDateIso: String? = null,
     val sourceType: String = "INDEPENDENT", // INDEPENDENT | IMMEDIATE | CALENDAR_EVENT
     val linkedEventId: Long? = null,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val advanceNotifyMinutes: Int = 0,
+    val repeatEnabled: Boolean = true,
+    val restrictionScope: String = "FULL_PHONE",
+    val enableAppBlocking: Boolean = true,
+    val enableWebsiteBlocking: Boolean = false,
+    val customMessage: String = ""
 )
 
 @Entity(tableName = "sakinah_active_sessions")
@@ -355,7 +361,15 @@ data class SakinahActiveSessionEntity(
     val elapsedRealtimeAnchorMs: Long = 0L,
     val bootCount: Int = -1,
     val restoredAfterReboot: Boolean = false,
-    val clockTamperDetected: Boolean = false
+    val clockTamperDetected: Boolean = false,
+    val activeAuthorizedPackage: String? = null,
+    val startSoundPlayed: Boolean = false,
+    val completionSoundPlayed: Boolean = false,
+    val completionAnimationShown: Boolean = false,
+    val completionNotificationSent: Boolean = false,
+    val violationGuardLatched: Boolean = false,
+    val violationGuardAtMs: Long = 0L,
+    val violationTargetPkg: String? = null
 )
 
 @Entity(

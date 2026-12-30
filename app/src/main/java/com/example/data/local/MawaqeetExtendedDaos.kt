@@ -335,6 +335,36 @@ interface SakinahDao {
     @Query("UPDATE sakinah_active_sessions SET isActive = 0, endReason = :reason, endEpochMillis = :endMs WHERE id = :id")
     suspend fun finishSession(id: Long, reason: String, endMs: Long)
 
+    @Query("SELECT * FROM sakinah_schedules WHERE id = :id LIMIT 1")
+    suspend fun getScheduleByIdOnce(id: Long): SakinahScheduleEntity?
+
+    @Query("SELECT * FROM sakinah_schedules")
+    suspend fun getAllSchedulesOnce(): List<SakinahScheduleEntity>
+
+    @Query("SELECT * FROM sakinah_active_sessions WHERE id = :id LIMIT 1")
+    suspend fun getSessionByIdOnce(id: Long): SakinahActiveSessionEntity?
+
+    @Query("SELECT * FROM sakinah_active_sessions ORDER BY startEpochMillis DESC LIMIT 1")
+    suspend fun getLatestSessionOnce(): SakinahActiveSessionEntity?
+
+    @Query("UPDATE sakinah_active_sessions SET activeAuthorizedPackage = :pkg WHERE id = :id")
+    suspend fun updateActiveAuthorizedPackage(id: Long, pkg: String?)
+
+    @Query("UPDATE sakinah_active_sessions SET startSoundPlayed = 1 WHERE id = :id")
+    suspend fun markStartSoundPlayed(id: Long)
+
+    @Query("UPDATE sakinah_active_sessions SET completionSoundPlayed = 1 WHERE id = :id")
+    suspend fun markCompletionSoundPlayed(id: Long)
+
+    @Query("UPDATE sakinah_active_sessions SET completionAnimationShown = 1 WHERE id = :id")
+    suspend fun markCompletionAnimationShown(id: Long)
+
+    @Query("UPDATE sakinah_active_sessions SET completionNotificationSent = 1 WHERE id = :id")
+    suspend fun markCompletionNotificationSent(id: Long)
+
+    @Query("UPDATE sakinah_active_sessions SET violationGuardLatched = :latched, violationGuardAtMs = :atMs, violationTargetPkg = :targetPkg WHERE id = :id")
+    suspend fun updateViolationGuardState(id: Long, latched: Boolean, atMs: Long, targetPkg: String?)
+
     @Query(
         "UPDATE sakinah_active_sessions SET " +
             "wallClockAnchorMs = :wallClockAnchorMs, " +

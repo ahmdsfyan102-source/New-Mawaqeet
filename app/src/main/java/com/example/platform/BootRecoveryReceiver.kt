@@ -105,6 +105,8 @@ class BootRecoveryReceiver : BroadcastReceiver() {
                         android.util.Log.w("BootRecovery", "Could not restart FloatingDhikrService after $action", it)
                     }
                 }
+                runCatching { SakinahScheduleAlarmManager.reconcileAll(appContext, app.container.database) }
+                    .onFailure { android.util.Log.e("BootRecovery", "Sakinah schedule alarm recovery failed after $action", it) }
                 SakinahScheduler.ensurePeriodicSync(appContext)
                 SakinahScheduler.runImmediateSync(appContext)
                 MawaqeetWidgetRenderer.updateAllWidgetsSuspend(appContext)
