@@ -143,7 +143,19 @@ class SakinahRedesignRegressionTest {
             PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
         )
         assertNotNull("Scheduling the next recurrence must preserve the active session end PendingIntent", retainedEndPendingIntent)
-        retainedEndPendingIntent?.cancel()
+
+        // Pausing/deleting the parent schedule must also leave the already-started session's
+        // end alarm intact; only future start and advance alarms are removed.
+        SakinahScheduleAlarmManager.cancelOne(context, scheduleId)
+        val retainedAfterScheduleRemoval = PendingIntent.getBroadcast(
+            context,
+            SakinahScheduleAlarmManager.endReqCode(scheduleId),
+            endIntent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        assertNotNull("Removing a schedule must not cancel its running session end PendingIntent", retainedAfterScheduleRemoval)
+
+        retainedAfterScheduleRemoval?.cancel()
         endPendingIntent.cancel()
         alarmManager.cancel(endPendingIntent)
     }
