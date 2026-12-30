@@ -104,7 +104,7 @@ object LocationUpdateProcessor {
                     cityNameAr = nearest.arabicName.ifBlank { nearest.name },
                     cityNameEn = nearest.asciiName,
                     countryNameAr = nearest.countryName,
-                    countryNameEn = Locale("", nearest.countryIso).getDisplayCountry(Locale.ENGLISH),
+                    countryNameEn = Locale.Builder().setRegion(nearest.countryIso).build().getDisplayCountry(Locale.ENGLISH),
                     adminRegion = nearest.admin1,
                     geoNameId = nearest.geoNameId,
                     latitude = lat,

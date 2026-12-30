@@ -112,7 +112,7 @@ class SakinahAccessibilityService : AccessibilityService() {
                             nowMs = now
                         )
                     ) {
-                        enforceBlock(targetPkg, windowDecision, now, isMultiWindowBypass)
+                        enforceBlock(targetPkg, windowDecision, now, isMultiWindowBypass, settings)
                     }
                     return@launch
                 }
@@ -143,7 +143,7 @@ class SakinahAccessibilityService : AccessibilityService() {
                                 nowMs = now
                             )
                         ) {
-                            enforceBlock(eventPkg, pkgDecision, now, isMultiWindowBypass = false)
+                            enforceBlock(eventPkg, pkgDecision, now, isMultiWindowBypass = false, settings = settings)
                         }
                         return@launch
                     }
@@ -175,7 +175,7 @@ class SakinahAccessibilityService : AccessibilityService() {
                             ) {
                                 // Step back inside browser before overlaying so the blocked tab doesn't stay active
                                 runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
-                                enforceBlock(key, webDecision, now, isMultiWindowBypass = true)
+                                enforceBlock(key, webDecision, now, isMultiWindowBypass = true, settings = settings)
                             }
                             return@launch
                         }
@@ -295,7 +295,8 @@ class SakinahAccessibilityService : AccessibilityService() {
                             key = winDecision.blockedPackage.orEmpty(),
                             decision = winDecision,
                             now = now,
-                            isMultiWindowBypass = true
+                            isMultiWindowBypass = true,
+                            settings = settings
                         )
                         return@launch
                     }
@@ -314,7 +315,7 @@ class SakinahAccessibilityService : AccessibilityService() {
                         endEpochMillis = primary.endEpochMillis,
                         sessionId = primary.id
                     )
-                    enforceBlock("session_restore", decision, now, isMultiWindowBypass = false)
+                    enforceBlock("session_restore", decision, now, isMultiWindowBypass = false, settings = settings)
                 }
             }
         }
@@ -324,7 +325,8 @@ class SakinahAccessibilityService : AccessibilityService() {
         key: String,
         decision: SakinahBlockDecision,
         now: Long,
-        isMultiWindowBypass: Boolean
+        isMultiWindowBypass: Boolean,
+        settings: com.example.data.local.AppSettingsEntity
     ) {
         lastBlockedKey = key
         lastBlockedAtMs = now
@@ -333,7 +335,7 @@ class SakinahAccessibilityService : AccessibilityService() {
         // When split-screen / pop-up / PiP bypass happens, return to Home first AND raise full-screen overlay
         if (isMultiWindowBypass) {
             runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
-            SakinahOverlayEnforcer.show(this, decision)
+            SakinahOverlayEnforcer.show(this, decision, settings)
         } else if (decision.fullPhone) {
             // Avoid stacking a translucent system overlay over the full-screen Activity.
             SakinahOverlayEnforcer.dismiss()

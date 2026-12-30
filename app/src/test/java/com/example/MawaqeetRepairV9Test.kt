@@ -355,7 +355,7 @@ class MawaqeetRepairV9Test {
         assertTrue(nextTrigger > 1_760_000_000_000L)
         assertEquals(Notification.FLAG_ONGOING_EVENT, notif.flags and Notification.FLAG_ONGOING_EVENT)
         assertEquals(Notification.FLAG_ONLY_ALERT_ONCE, notif.flags and Notification.FLAG_ONLY_ALERT_ONCE)
-        assertEquals(R.drawable.ic_notif_mawaqeet, notif.smallIcon.resId)
+        assertEquals(R.drawable.ic_notif_transparent, notif.smallIcon.resId)
         assertEquals(7701, PrayerCountdownNotifier.NOTIFICATION_ID)
 
         @Suppress("DEPRECATION")

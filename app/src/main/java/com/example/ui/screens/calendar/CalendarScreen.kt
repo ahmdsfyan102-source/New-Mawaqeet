@@ -64,6 +64,8 @@ import java.time.ZoneOffset
 import java.util.Calendar
 import java.util.TimeZone
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
@@ -158,15 +160,28 @@ fun CalendarScreen(
         }
     }
 
-    val expandedEvents = remember(events, expandedRangeStart, expandedRangeEnd, settings.timeZoneId, searchQuery, sourceFilter) {
-        RecurrenceEngine.expandEventsInRange(events, expandedRangeStart, expandedRangeEnd, settings.timeZoneId)
-            .filter { !it.isHiddenFromCalendar }
-            .filter { sourceFilter == "ALL" || it.sourceType == sourceFilter }
-            .filter {
-                searchQuery.isBlank() ||
-                    it.title.contains(searchQuery, ignoreCase = true) ||
-                    it.description.contains(searchQuery, ignoreCase = true)
-            }
+    // Recurrence expansion can traverse many series and exceptions. Keep it off the
+    // Compose/UI thread and retain the last completed result while a new range is computed.
+    var expandedEvents by remember { mutableStateOf(emptyList<CalendarEventEntity>()) }
+    LaunchedEffect(events, expandedRangeStart, expandedRangeEnd, settings.timeZoneId, searchQuery, sourceFilter) {
+        val sourceEvents = events
+        val rangeStart = expandedRangeStart
+        val rangeEnd = expandedRangeEnd
+        val timeZoneId = settings.timeZoneId
+        val query = searchQuery
+        val filter = sourceFilter
+        expandedEvents = withContext(Dispatchers.Default) {
+            RecurrenceEngine.expandEventsInRange(sourceEvents, rangeStart, rangeEnd, timeZoneId)
+                .asSequence()
+                .filter { !it.isHiddenFromCalendar }
+                .filter { filter == "ALL" || it.sourceType == filter }
+                .filter {
+                    query.isBlank() ||
+                        it.title.contains(query, ignoreCase = true) ||
+                        it.description.contains(query, ignoreCase = true)
+                }
+                .toList()
+        }
     }
 
     val anchorCal = remember(anchorMillis, tz) { Calendar.getInstance(tz).apply { timeInMillis = anchorMillis } }
@@ -210,7 +225,7 @@ fun CalendarScreen(
             onSave = { ev, chosenColorKey, colorChangedFromCategory ->
                 val isRecurringExisting = currentEdit != null && !currentEdit.recurrenceSeriesId.isNullOrBlank()
                 if (isRecurringExisting) {
-                    editScopePending = currentEdit!! to ev
+                    editScopePending = currentEdit to ev
                 } else if (colorChangedFromCategory && currentEdit != null && currentEdit.categoryId != null) {
                     colorScopePending = ev to chosenColorKey
                 } else {

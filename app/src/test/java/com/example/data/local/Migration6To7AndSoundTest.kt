@@ -125,8 +125,19 @@ class Migration6To7AndSoundTest {
         assertEquals(R.raw.adhan_mohammed_alqassas, entry.rawResId)
         assertTrue(entry.isAdhan)
 
-        val byteCount = context.resources.openRawResource(R.raw.adhan_mohammed_alqassas).use { it.readBytes().size }
-        assertEquals(3_703_114, byteCount)
+        // Stream the bundled audio instead of allocating the entire MP3 and temporary
+        // copies in Robolectric's shared test heap.
+        val byteCount = context.resources.openRawResource(R.raw.adhan_mohammed_alqassas).use { input ->
+            val buffer = ByteArray(8 * 1024)
+            var total = 0L
+            while (true) {
+                val count = input.read(buffer)
+                if (count == -1) break
+                total += count
+            }
+            total
+        }
+        assertEquals(3_703_114L, byteCount)
 
         val (resolvedUri, usedFallback) = BuiltInSounds.resolveAudioUri(
             context = context,

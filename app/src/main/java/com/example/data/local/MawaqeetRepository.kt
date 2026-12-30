@@ -16,6 +16,7 @@ import java.util.TimeZone
 import java.util.UUID
 
 class MawaqeetRepository(private val db: MawaqeetDatabase) {
+    private val initializationGate = SuspendOnceGate()
     private val settingsDao = db.settingsDao()
     private val customSoundDao = db.customSoundDao()
     private val dhikrDao = db.dhikrDao()
@@ -50,7 +51,7 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
     val distinctPartiesFlow: Flow<List<String>> = lifeDao.observeDistinctPartyNames()
     val studyEventsFlow: Flow<List<StudyEventEntity>> = lifeDao.observeStudyEvents()
 
-    suspend fun ensureInitialized() {
+    suspend fun ensureInitialized() = initializationGate.run {
         db.withTransaction {
             if (settingsDao.getSettingsOnce() == null) {
                 settingsDao.upsertSettings(AppSettingsEntity())
@@ -130,6 +131,8 @@ class MawaqeetRepository(private val db: MawaqeetDatabase) {
             seedDefaultAdhkarIfMissingLocked()
         }
     }
+
+    suspend fun invalidateInitialization() = initializationGate.invalidate()
 
     /**
      * Idempotent seeding for all 7 Adhkar sections (including 3 independent Mosque subsections).

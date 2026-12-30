@@ -1,6 +1,7 @@
 package com.example.platform
 
 import android.content.Context
+import android.content.res.Configuration
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -18,6 +19,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.example.MainActivity
+import com.example.data.local.AppSettingsEntity
 import com.example.domain.format.FormatUtils
 
 /**
@@ -37,7 +39,7 @@ object SakinahOverlayEnforcer {
     @Volatile private var appContext: Context? = null
     @Volatile private var isShowing: Boolean = false
 
-    fun show(context: Context, decision: SakinahBlockDecision) {
+    fun show(context: Context, decision: SakinahBlockDecision, settings: AppSettingsEntity) {
         if (!runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)) return
         val ctx = context.applicationContext
         appContext = ctx
@@ -49,7 +51,7 @@ object SakinahOverlayEnforcer {
                     return@post
                 }
 
-                val view = buildOverlayView(ctx, decision)
+                val view = buildOverlayView(ctx, decision, settings)
                 val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                 } else {
@@ -92,12 +94,14 @@ object SakinahOverlayEnforcer {
 
     fun currentlyVisible(): Boolean = isShowing
 
-    private fun buildOverlayView(context: Context, decision: SakinahBlockDecision): View {
+    private fun buildOverlayView(context: Context, decision: SakinahBlockDecision, settings: AppSettingsEntity): View {
+        val palette = resolvePalette(context, settings)
+        val cardCornerRadius = dp(context, settings.cornerRadiusDp.coerceIn(0f, 32f).toInt())
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             // Opaque background prevents the underlying Activity from appearing as a second layer.
-            setBackgroundColor(Color.parseColor("#FF101F1C"))
+            setBackgroundColor(palette.background)
             setPadding(dp(context, 24), dp(context, 48), dp(context, 24), dp(context, 48))
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
@@ -107,16 +111,16 @@ object SakinahOverlayEnforcer {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(context, 24), dp(context, 28), dp(context, 24), dp(context, 24))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#FF182C28"))
-                cornerRadius = dp(context, 20).toFloat()
-                setStroke(dp(context, 1), Color.parseColor("#99D4AF37"))
+                setColor(palette.card)
+                cornerRadius = cardCornerRadius.toFloat()
+                setStroke(dp(context, 1), palette.border)
             }
         }
 
         val titleView = TextView(context).apply {
             tag = "title"
             text = decision.title.ifBlank { "وضع سكينة نشط" }
-            setTextColor(Color.parseColor("#FFF5EAD6"))
+            setTextColor(palette.primaryText)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -124,7 +128,7 @@ object SakinahOverlayEnforcer {
         val msgView = TextView(context).apply {
             tag = "message"
             text = buildMessageText(decision)
-            setTextColor(Color.parseColor("#FFC7D5D1"))
+            setTextColor(palette.secondaryText)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             gravity = Gravity.CENTER
             setPadding(0, dp(context, 10), 0, dp(context, 12))
@@ -134,7 +138,7 @@ object SakinahOverlayEnforcer {
             text = decision.endEpochMillis?.let {
                 "الوقت المتبقي: ${FormatUtils.formatCountdown((it - System.currentTimeMillis()).coerceAtLeast(0L))}"
             } ?: "جلسة مفتوحة المدة"
-            setTextColor(Color.parseColor("#FFE8CA69"))
+            setTextColor(palette.accent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -144,8 +148,11 @@ object SakinahOverlayEnforcer {
         val openAppBtn = Button(context).apply {
             text = if (decision.fullPhone) "فتح شاشة سكينة" else "العودة إلى الرئيسية"
             minHeight = dp(context, 48)
-            setBackgroundColor(Color.parseColor("#FFD4AF37"))
-            setTextColor(Color.parseColor("#FF101F1C"))
+            background = GradientDrawable().apply {
+                setColor(palette.accent)
+                cornerRadius = dp(context, (settings.cornerRadiusDp.coerceIn(0f, 32f) * 0.78f).toInt()).toFloat()
+            }
+            setTextColor(palette.onAccent)
             setOnClickListener {
                 if (decision.fullPhone) {
                     val intent = Intent(context, MainActivity::class.java).apply {
@@ -168,7 +175,7 @@ object SakinahOverlayEnforcer {
             text = "الهاتف / مكالمات الطوارئ"
             minHeight = dp(context, 48)
             setBackgroundColor(Color.TRANSPARENT)
-            setTextColor(Color.parseColor("#FFF5EAD6"))
+            setTextColor(palette.primaryText)
             setOnClickListener {
                 runCatching {
                     context.startActivity(Intent(Intent.ACTION_DIAL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -203,6 +210,66 @@ object SakinahOverlayEnforcer {
             )
         )
         return root
+    }
+
+
+    private data class OverlayPalette(
+        val background: Int,
+        val card: Int,
+        val primaryText: Int,
+        val secondaryText: Int,
+        val accent: Int,
+        val onAccent: Int,
+        val border: Int
+    )
+
+    private fun resolvePalette(context: Context, settings: AppSettingsEntity): OverlayPalette {
+        val isDark = when (settings.themeMode.uppercase()) {
+            "DARK" -> true
+            "LIGHT" -> false
+            "SYSTEM" -> (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            else -> settings.isDarkMode
+        }
+        val customBackground = if (!settings.highContrast && settings.appBgMode != "DEFAULT") {
+            parseArgb(settings.appBgColorHex)
+        } else null
+        val background = when {
+            settings.highContrast && isDark -> Color.BLACK
+            settings.highContrast -> Color.WHITE
+            customBackground != null -> customBackground
+            isDark -> Color.parseColor("#FF1D1613")
+            else -> Color.parseColor("#FFEEE7DC")
+        }
+        val contentDark = if (customBackground != null && !settings.highContrast) Color.luminance(background) < 0.40f else isDark
+        val cardBase = when {
+            settings.highContrast && isDark -> Color.parseColor("#FF101010")
+            settings.highContrast -> Color.WHITE
+            isDark -> Color.parseColor("#FF251B16")
+            else -> Color.parseColor("#FFFFFBF5")
+        }
+        val card = if (settings.cardStyle == "GLASSMORPHISM" && !settings.highContrast) {
+            Color.argb(224, Color.red(cardBase), Color.green(cardBase), Color.blue(cardBase))
+        } else cardBase
+        val accent = if (contentDark) Color.parseColor("#FFE5C17A") else Color.parseColor("#FF8A682B")
+        return OverlayPalette(
+            background = background,
+            card = card,
+            primaryText = if (contentDark) Color.parseColor("#FFF4E9DE") else Color.parseColor("#FF2B1C15"),
+            secondaryText = if (contentDark) Color.parseColor("#FFD8C9BA") else Color.parseColor("#FF6B5B50"),
+            accent = accent,
+            onAccent = Color.parseColor("#FF1D1613"),
+            border = if (contentDark) Color.parseColor("#99E5C17A") else Color.parseColor("#998A682B")
+        )
+    }
+
+    private fun parseArgb(value: String): Int? {
+        val cleaned = value.trim().removePrefix("#")
+        val normalized = when (cleaned.length) {
+            6 -> "FF$cleaned"
+            8 -> cleaned
+            else -> return null
+        }
+        return normalized.toLongOrNull(16)?.toInt()
     }
 
     private fun updateText(view: View, decision: SakinahBlockDecision) {

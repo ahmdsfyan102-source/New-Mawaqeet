@@ -88,11 +88,13 @@ class MawaqeetApp : Application() {
                 .onFailure { Log.w("Mawaqeet", "Sakinah immediate sync skipped: WorkManager unavailable.", it) }
             runCatching { com.example.platform.AutoBackupWorker.reconcile(applicationContext, settings.autoBackupEnabled, settings.autoBackupFreq) }
                 .onFailure { Log.w("Mawaqeet", "AutoBackup reconcile skipped: WorkManager unavailable.", it) }
-        }
 
-        // Heavy reference catalogues start slightly after first-frame UI work settles
-        appScope.launch {
-            delay(2_000L)
+            // Prepare large offline reference indexes only after critical startup work has
+            // settled. Run them sequentially on the application IO scope: initializing both
+            // indexes concurrently competes with Room maintenance, reminder reconciliation,
+            // and location work on constrained devices. Each initializer remains retryable
+            // on demand if preparation fails here.
+            delay(800L)
             runCatching { OfflineTimeZoneResolver.prepare() }
                 .onFailure { Log.e("Mawaqeet", "Offline timezone index initialization failed; it can retry on demand.", it) }
             runCatching { container.extendedRepository.ensureGeoNamesReady() }

@@ -8,7 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.MawaqeetApp
 import com.example.data.local.*
 import com.example.domain.home.ForgottenDhikrCard
-import com.example.domain.home.UpcomingCarouselBuilder
+import com.example.domain.home.observeUpcomingCarousel
 import com.example.domain.home.UpcomingCarouselItem
 import com.example.platform.FloatingDhikrService
 import com.example.platform.LocalMediaStorage
@@ -32,6 +32,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.withContext
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -39,6 +42,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val repository: MawaqeetRepository = app.container.repository
     val extRepository: MawaqeetExtendedRepository = app.container.extendedRepository
     val scheduler = app.container.reminderScheduler
+    private val settingsWriteMutex = Mutex()
+    private val settingsWriteGeneration = AtomicLong(0L)
 
     private val _isLoaded = MutableStateFlow(false)
     val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
@@ -46,8 +51,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _initError = MutableStateFlow<String?>(null)
     val initError: StateFlow<String?> = _initError.asStateFlow()
 
-    private val _nowMillis = MutableStateFlow(System.currentTimeMillis())
-    val nowMillis: StateFlow<Long> = _nowMillis.asStateFlow()
+    // No periodic UI clock work while no visible destination or carousel needs it.
+    val nowMillis: StateFlow<Long> = flow {
+        while (true) {
+            val now = System.currentTimeMillis()
+            emit(now)
+            val msToNextQuarterMin = 15_000L - (now % 15_000L)
+            delay(msToNextQuarterMin.coerceAtLeast(1_000L))
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(), System.currentTimeMillis())
 
     // The legacy progress surface now reports the one-time file preparation rather than row imports.
     val isImportingGeoNames: StateFlow<Boolean> = GeoNamesStore.isPreparing
@@ -195,65 +207,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val customSounds: StateFlow<List<CustomSoundEntity>> = repository.customSoundsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Chronological aggregator over genuinely persisted local entries for the Home carousel.
-    val upcomingCarouselItems: StateFlow<List<UpcomingCarouselItem>> = combine(
-        listOf(
-            settings,
-            nowMillis,
-            tasks,
-            calendarEvents,
-            occasions,
-            medications,
-            studyItems,
-            trips
-        )
-    ) { arr ->
-        val s = arr[0] as AppSettingsEntity
-        val now = arr[1] as Long
-        @Suppress("UNCHECKED_CAST")
-        val taskList = arr[2] as List<TaskEntity>
-        @Suppress("UNCHECKED_CAST")
-        val eventList = arr[3] as List<CalendarEventEntity>
-        @Suppress("UNCHECKED_CAST")
-        val occasionList = arr[4] as List<OccasionEntity>
-        @Suppress("UNCHECKED_CAST")
-        val medList = arr[5] as List<MedicationEntity>
-        @Suppress("UNCHECKED_CAST")
-        val studyList = arr[6] as List<StudyItemEntity>
-        @Suppress("UNCHECKED_CAST")
-        val tripList = arr[7] as List<TripEntity>
-
-        if (!s.homeCarouselEnabled) {
-            emptyList()
-        } else {
-            UpcomingCarouselBuilder.build(
-                nowMillis = now,
-                timeZoneId = s.timeZoneId,
-                enabledCategoriesCsv = s.homeCarouselCategoriesCsv,
-                maxItems = s.homeCarouselMaxItems,
-                tasks = taskList,
-                events = eventList,
-                occasions = occasionList,
-                medications = medList,
-                studyItems = studyList,
-                trips = tripList
-            )
-        }
-    }.flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    // Subscription to persisted entries exists only when Home needs the carousel,
+    // and only for categories selected by the user.
+    val upcomingCarouselItems: StateFlow<List<UpcomingCarouselItem>> = observeUpcomingCarousel(
+        settings = settings,
+        nowMillis = nowMillis,
+        tasks = tasks,
+        events = calendarEvents,
+        occasions = occasions,
+        medications = medications,
+        studyItems = studyItems,
+        trips = trips
+    ).flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), emptyList())
 
     init {
         initializeApp()
-        // Root ticker aligns to ~15s intervals so the entire NavHost never recomposes every second.
-        // Leaf composables (Home live clock/countdown) run their own isolated 1-second ticker.
-        viewModelScope.launch {
-            while (true) {
-                val now = System.currentTimeMillis()
-                _nowMillis.value = now
-                val msToNextQuarterMin = 15_000L - (now % 15_000L)
-                delay(msToNextQuarterMin.coerceAtLeast(1_000L))
-            }
-        }
     }
 
     fun retryInitialization() {
@@ -314,47 +283,97 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var foregroundRefreshInFlight = false
 
     fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) {
-        // Apply immediately in memory for zero-frame visual updates (theme, bg, radius, font, switches)
+        // Optimistic UI remains immediate; persistence is serialized so rapid changes
+        // cannot overwrite one another with stale snapshots.
         val optimisticBase = _optimisticSettings.value ?: settings.value
         val optimisticNext = transform(optimisticBase)
+        val generation = settingsWriteGeneration.incrementAndGet()
         _optimisticSettings.value = optimisticNext
         StartupAppearanceCache.save(app, optimisticNext)
 
         viewModelScope.launch {
-            val previousSettings = repository.getSettingsOnce()
-            repository.updateSettings(transform)
-            val updatedSettings = repository.getSettingsOnce()
-            StartupAppearanceCache.save(app, updatedSettings)
-            _optimisticSettings.value = null
-            LocationTrackingManager.reconcile(app.applicationContext, updatedSettings)
+            settingsWriteMutex.withLock {
+                val previousSettings = repository.getSettingsOnce()
+                repository.updateSettings(transform)
+                val updatedSettings = repository.getSettingsOnce()
+                if (settingsWriteGeneration.get() == generation) {
+                    StartupAppearanceCache.save(app, updatedSettings)
+                    _optimisticSettings.value = null
+                }
 
-            val locationControlsChanged =
-                previousSettings.gpsEnabled != updatedSettings.gpsEnabled ||
-                previousSettings.autoCityUpdateEnabled != updatedSettings.autoCityUpdateEnabled ||
-                previousSettings.locationPinned != updatedSettings.locationPinned
+                val locationControlsChanged =
+                    previousSettings.gpsEnabled != updatedSettings.gpsEnabled ||
+                    previousSettings.autoCityUpdateEnabled != updatedSettings.autoCityUpdateEnabled ||
+                    previousSettings.locationPinned != updatedSettings.locationPinned ||
+                    previousSettings.latitude != updatedSettings.latitude ||
+                    previousSettings.longitude != updatedSettings.longitude ||
+                    previousSettings.manualTimeZoneEnabled != updatedSettings.manualTimeZoneEnabled
 
-            if (locationControlsChanged &&
-                updatedSettings.gpsEnabled &&
-                !updatedSettings.locationPinned
-            ) {
-                refreshLocationIfNeeded(force = true)
+                if (locationControlsChanged) {
+                    LocationTrackingManager.reconcile(app.applicationContext, updatedSettings)
+                    if (updatedSettings.gpsEnabled && !updatedSettings.locationPinned) {
+                        refreshLocationIfNeeded(force = true)
+                    }
+                }
+
+                val notificationControlsChanged =
+                    previousSettings.globalNotifsEnabled != updatedSettings.globalNotifsEnabled ||
+                    previousSettings.quietHoursEnabled != updatedSettings.quietHoursEnabled ||
+                    previousSettings.quietHoursStart != updatedSettings.quietHoursStart ||
+                    previousSettings.quietHoursEnd != updatedSettings.quietHoursEnd ||
+                    previousSettings.quietHoursExemptCsv != updatedSettings.quietHoursExemptCsv
+
+                if (notificationControlsChanged) {
+                    ReminderReconciler.reconcileAll(app.applicationContext)
+                }
+
+                val prayerScheduleChanged =
+                    previousSettings.latitude != updatedSettings.latitude ||
+                    previousSettings.longitude != updatedSettings.longitude ||
+                    previousSettings.timeZoneId != updatedSettings.timeZoneId ||
+                    previousSettings.calculationMethod != updatedSettings.calculationMethod ||
+                    previousSettings.madhhab != updatedSettings.madhhab ||
+                    previousSettings.highLatitudeRule != updatedSettings.highLatitudeRule ||
+                    previousSettings.globalNotifsEnabled != updatedSettings.globalNotifsEnabled ||
+                    previousSettings.quietHoursEnabled != updatedSettings.quietHoursEnabled ||
+                    previousSettings.quietHoursStart != updatedSettings.quietHoursStart ||
+                    previousSettings.quietHoursEnd != updatedSettings.quietHoursEnd ||
+                    previousSettings.quietHoursExemptCsv != updatedSettings.quietHoursExemptCsv ||
+                    previousSettings.prayerSnoozeEnabled != updatedSettings.prayerSnoozeEnabled ||
+                    previousSettings.defaultSnoozeMinutes != updatedSettings.defaultSnoozeMinutes ||
+                    previousSettings.persistentPrayerNotifEnabled != updatedSettings.persistentPrayerNotifEnabled
+
+                if (prayerScheduleChanged) {
+                    reschedulePrayers()
+                }
+
+                val widgetAppearanceChanged =
+                    previousSettings.fontKey != updatedSettings.fontKey ||
+                    previousSettings.themeMode != updatedSettings.themeMode ||
+                    previousSettings.isDarkMode != updatedSettings.isDarkMode ||
+                    previousSettings.highContrast != updatedSettings.highContrast ||
+                    previousSettings.cardStyle != updatedSettings.cardStyle ||
+                    previousSettings.cornerRadiusDp != updatedSettings.cornerRadiusDp ||
+                    previousSettings.appBgMode != updatedSettings.appBgMode ||
+                    previousSettings.appBgColorHex != updatedSettings.appBgColorHex ||
+                    previousSettings.widgetAccentKey != updatedSettings.widgetAccentKey ||
+                    previousSettings.widgetTransparency != updatedSettings.widgetTransparency ||
+                    previousSettings.widgetDesignKey != updatedSettings.widgetDesignKey
+
+                val prayerWidgetDataChanged = prayerScheduleChanged ||
+                    previousSettings.hijriOffset != updatedSettings.hijriOffset ||
+                    previousSettings.use24Hour != updatedSettings.use24Hour ||
+                    previousSettings.cityNameAr != updatedSettings.cityNameAr
+
+                if (widgetAppearanceChanged || prayerWidgetDataChanged) {
+                    MawaqeetWidgetRenderer.updateAllWidgetsSuspend(app)
+                }
+                if (widgetAppearanceChanged) {
+                    com.example.platform.MawaqeetTasksWidget.requestRefresh(app)
+                    com.example.platform.MawaqeetNotesWidget.requestRefresh(app)
+                    com.example.platform.MawaqeetTasbihWidget.requestRefresh(app)
+                }
             }
-
-            val notificationControlsChanged =
-                (!previousSettings.globalNotifsEnabled && updatedSettings.globalNotifsEnabled) ||
-                previousSettings.quietHoursEnabled != updatedSettings.quietHoursEnabled ||
-                previousSettings.quietHoursStart != updatedSettings.quietHoursStart ||
-                previousSettings.quietHoursEnd != updatedSettings.quietHoursEnd ||
-                previousSettings.timeZoneId != updatedSettings.timeZoneId
-
-            if (notificationControlsChanged) {
-                ReminderReconciler.reconcileAll(app.applicationContext)
-            }
-            reschedulePrayers()
-            MawaqeetWidgetRenderer.updateAllWidgetsSuspend(app)
-            com.example.platform.MawaqeetTasksWidget.requestRefresh(app)
-            com.example.platform.MawaqeetNotesWidget.requestRefresh(app)
-            com.example.platform.MawaqeetTasbihWidget.requestRefresh(app)
         }
     }
 
@@ -394,16 +413,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Font changes now apply IMMEDIATELY without restarting the app (Prompt 2 override). */
     fun selectFontImmediate(fontKey: String) {
-        val base = _optimisticSettings.value ?: settings.value
-        val next = base.copy(fontKey = fontKey)
-        _optimisticSettings.value = next
-        StartupAppearanceCache.save(app, next)
-        viewModelScope.launch {
-            repository.updateSettings { it.copy(fontKey = fontKey) }
-            StartupAppearanceCache.save(app, repository.getSettingsOnce())
-            _optimisticSettings.value = null
-            MawaqeetWidgetRenderer.updateAllWidgetsSuspend(app)
-        }
+        updateSettings { it.copy(fontKey = fontKey) }
     }
 
     fun completeOnboarding() {
@@ -888,6 +898,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun resetSettingsOnly() = viewModelScope.launch { extRepository.resetSettingsOnlyKeepingData() }
     fun fullResetPreservingBackups() = viewModelScope.launch {
         extRepository.fullResetPreservingGeoNamesAndExternalBackups()
+        repository.invalidateInitialization()
         repository.ensureInitialized()
         extRepository.ensureDefaults()
     }
