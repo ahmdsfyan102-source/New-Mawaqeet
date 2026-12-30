@@ -38,15 +38,21 @@ class SakinahScheduleReceiver : BroadcastReceiver() {
                 val db = app.container.database
                 val settings = db.settingsDao().getSettingsOnce() ?: return@launch
                 if (!settings.sakinahEnabled) return@launch
-                val schedule = db.sakinahDao().getScheduleByIdOnce(scheduleId) ?: return@launch
                 val now = System.currentTimeMillis()
 
                 when (action) {
+                    SakinahScheduleAlarmManager.ACTION_SCHEDULE_END -> {
+                        // End reconciliation must not depend on the schedule row still existing:
+                        // a user may delete/pause the schedule while its already-started session runs.
+                        SakinahSessionAuthority.reconcile(context, "SCHEDULE_END")
+                    }
                     SakinahScheduleAlarmManager.ACTION_SCHEDULE_ADVANCE -> {
+                        val schedule = db.sakinahDao().getScheduleByIdOnce(scheduleId) ?: return@launch
                         if (schedule.isPaused || schedule.advanceNotifyMinutes <= 0) return@launch
                         postAdvanceNotification(context, schedule.id, schedule.title, schedule.advanceNotifyMinutes)
                     }
                     SakinahScheduleAlarmManager.ACTION_SCHEDULE_START -> {
+                        val schedule = db.sakinahDao().getScheduleByIdOnce(scheduleId) ?: return@launch
                         if (schedule.isPaused) return@launch
                         val endEpoch = intent.getLongExtra(SakinahScheduleAlarmManager.EXTRA_END_EPOCH_MS, 0L)
                             .takeIf { it > now }
@@ -96,9 +102,6 @@ class SakinahScheduleReceiver : BroadcastReceiver() {
                             )
                             runCatching { context.startActivity(SakinahBlockActivity.createIntent(context, decision)) }
                         }
-                    }
-                    SakinahScheduleAlarmManager.ACTION_SCHEDULE_END -> {
-                        SakinahSessionAuthority.reconcile(context, "SCHEDULE_END")
                     }
                 }
             } catch (e: Exception) {
