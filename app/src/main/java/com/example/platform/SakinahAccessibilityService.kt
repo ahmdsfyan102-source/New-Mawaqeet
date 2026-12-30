@@ -117,7 +117,7 @@ class SakinahAccessibilityService : AccessibilityService() {
                     }
                     return@launch
                 } else {
-                    SakinahMultiWindowLockGuard.onConditionCleared(now)
+                    SakinahMultiWindowLockGuard.onConditionCleared(this@SakinahAccessibilityService, now)
                 }
 
                 // 2. Fallback check on the event package itself (for OEMs where getWindows() omits transient windows)
@@ -342,7 +342,7 @@ class SakinahAccessibilityService : AccessibilityService() {
         // One-shot sequence: 1) close/exit triggering app (HOME), 2) lock screen if Device Admin is active,
         // 3) fall back ONLY to normal SakinahBlockActivity if Device Admin is inactive or fails.
         if (isMultiWindowBypass) {
-            if (!SakinahMultiWindowLockGuard.tryAcquire(decision.sessionId ?: 0L, now)) {
+            if (!SakinahMultiWindowLockGuard.tryAcquire(this@SakinahAccessibilityService, decision.sessionId ?: 0L, now)) {
                 return
             }
             serviceScope.launch {

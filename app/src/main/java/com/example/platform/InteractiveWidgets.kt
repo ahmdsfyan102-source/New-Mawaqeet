@@ -206,9 +206,10 @@ class MawaqeetTasksWidget : AppWidgetProvider() {
                         it.status != "CANCELLED" &&
                         it.dueDateIso == todayIso
                 }
+                // Keep ordering independent of completion state so completing a task
+                // never moves it out of the widget's visible first five rows.
                 .sortedWith(
                     compareBy<TaskEntity>(
-                        { it.isCompleted },
                         { !it.hasTime },
                         { it.dueTimeHour ?: 99 },
                         { it.dueTimeMinute ?: 99 },

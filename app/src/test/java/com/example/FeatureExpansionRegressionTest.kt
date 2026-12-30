@@ -52,7 +52,7 @@ class FeatureExpansionRegressionTest {
             .allowMainThreadQueries()
             .build()
         extRepo = MawaqeetExtendedRepository(db, GeoNamesStore(context))
-        SakinahMultiWindowLockGuard.reset()
+        SakinahMultiWindowLockGuard.reset(context)
     }
 
     @After
@@ -123,6 +123,19 @@ class FeatureExpansionRegressionTest {
         )
         val filtered = MawaqeetTasksWidget.filterTodayTasks(tasks, today)
         assertEquals(listOf(1L, 2L), filtered.map { it.id })
+
+        // Completion must not reorder a task out of the widget's visible first five rows.
+        val sixTodayTasks = (1L..6L).map { id ->
+            TaskEntity(id = id, title = "Task $id", dueDateIso = today, sortOrder = id.toInt())
+        }
+        val beforeCompletion = MawaqeetTasksWidget.filterTodayTasks(sixTodayTasks, today)
+            .take(5).map { it.id }
+        val afterCompletion = MawaqeetTasksWidget.filterTodayTasks(
+            sixTodayTasks.map { if (it.id == 1L) it.copy(isCompleted = true, status = "COMPLETED") else it },
+            today
+        ).take(5).map { it.id }
+        assertEquals(beforeCompletion, afterCompletion)
+        assertTrue("A completed task must remain in the visible widget rows", 1L in afterCompletion)
 
         // Verify RemoteViews builds without error and contains strikethrough text safely
         val rv = MawaqeetTasksWidget.buildRemoteViews(context, AppSettingsEntity(), tasks, today)
@@ -237,18 +250,19 @@ class FeatureExpansionRegressionTest {
 
     @Test
     fun sakinahMultiWindowLockGuard_isOneShotAndDoesNotRelockWhileLatched() {
-        assertTrue(SakinahMultiWindowLockGuard.tryAcquire(sessionId = 42L, nowMs = 1_000L))
-        // Repeated trigger or post-unlock event inside same session while latched -> blocked
-        assertFalse(SakinahMultiWindowLockGuard.tryAcquire(sessionId = 42L, nowMs = 1_200L))
-        assertFalse(SakinahMultiWindowLockGuard.tryAcquire(sessionId = 42L, nowMs = 5_000L))
-        // Too-early clear ignored
-        SakinahMultiWindowLockGuard.onConditionCleared(nowMs = 2_000L)
-        assertFalse(SakinahMultiWindowLockGuard.tryAcquire(sessionId = 42L, nowMs = 2_100L))
-        // Clearing after cooldown allows a genuinely new multi-window bypass to trigger
-        SakinahMultiWindowLockGuard.onConditionCleared(nowMs = 4_000L)
-        assertTrue(SakinahMultiWindowLockGuard.tryAcquire(sessionId = 42L, nowMs = 4_500L))
-        // Session reset clears latch completely
-        SakinahMultiWindowLockGuard.reset()
-        assertFalse(SakinahMultiWindowLockGuard.isCurrentlyLatched())
+        assertTrue(SakinahMultiWindowLockGuard.tryAcquire(context, sessionId = 42L, nowMs = 1_000L))
+        // Repeated trigger or post-unlock event inside same session while latched -> blocked,
+        // including a later callback that would run after device unlock.
+        assertFalse(SakinahMultiWindowLockGuard.tryAcquire(context, sessionId = 42L, nowMs = 1_200L))
+        assertFalse(SakinahMultiWindowLockGuard.tryAcquire(context, sessionId = 42L, nowMs = 5_000L))
+        // Too-early clear ignored.
+        SakinahMultiWindowLockGuard.onConditionCleared(context, nowMs = 2_000L)
+        assertFalse(SakinahMultiWindowLockGuard.tryAcquire(context, sessionId = 42L, nowMs = 2_100L))
+        // Clearing after cooldown allows a genuinely new multi-window bypass to trigger.
+        SakinahMultiWindowLockGuard.onConditionCleared(context, nowMs = 4_000L)
+        assertTrue(SakinahMultiWindowLockGuard.tryAcquire(context, sessionId = 42L, nowMs = 4_500L))
+        // Session reset clears the persisted latch.
+        SakinahMultiWindowLockGuard.reset(context)
+        assertFalse(SakinahMultiWindowLockGuard.isCurrentlyLatched(context))
     }
 }

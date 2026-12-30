@@ -284,7 +284,7 @@ object SakinahSessionAuthority {
 
         if (primary == null) {
             SakinahOverlayEnforcer.dismiss()
-            SakinahMultiWindowLockGuard.reset()
+            SakinahMultiWindowLockGuard.reset(context)
             SakinahGuardService.stop(context)
         } else {
             SakinahGuardService.ensureRunning(context)
@@ -392,7 +392,14 @@ object SakinahSessionAuthority {
         val settings = db.settingsDao().getSettingsOnce() ?: return
         val groups = runCatching { db.systemMetaDao().observeNotificationGroups().first() }.getOrDefault(emptyList())
         val sakinahGroup = groups.firstOrNull { it.groupKey == "SAKINAH" }
-        if (ReminderReceiver.shouldSuppressDisplay(settings, sakinahGroup, "SAKINAH")) {
+        val quietPeriods = runCatching { db.quietHoursDao().getAllOnce() }.getOrDefault(emptyList())
+        if (ReminderReceiver.shouldSuppressDisplay(
+                settings = settings,
+                group = sakinahGroup,
+                groupKey = "SAKINAH",
+                quietPeriods = quietPeriods
+            )
+        ) {
             Log.i("SakinahAuthority", "Suppressed completion notification for session=${session.id} due to user settings/quiet hours")
             return
         }

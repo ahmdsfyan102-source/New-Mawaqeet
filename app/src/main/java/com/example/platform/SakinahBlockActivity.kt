@@ -76,7 +76,7 @@ class SakinahBlockActivity : ComponentActivity() {
         if (isInMultiWindowMode) {
             handleMultiWindowOrPipTrigger()
         } else {
-            SakinahMultiWindowLockGuard.onConditionCleared(System.currentTimeMillis())
+            SakinahMultiWindowLockGuard.onConditionCleared(this@SakinahBlockActivity, System.currentTimeMillis())
         }
     }
 
@@ -95,7 +95,7 @@ class SakinahBlockActivity : ComponentActivity() {
         if (!snap.hasActiveSession) return
         SakinahOverlayEnforcer.dismiss()
         val sessionId = snap.primarySession?.id ?: 0L
-        if (!SakinahMultiWindowLockGuard.tryAcquire(sessionId, System.currentTimeMillis())) return
+        if (!SakinahMultiWindowLockGuard.tryAcquire(this@SakinahBlockActivity, sessionId, System.currentTimeMillis())) return
         val acc = SakinahAccessibilityService.instance
         lifecycleScope.launch {
             if (acc != null) {
