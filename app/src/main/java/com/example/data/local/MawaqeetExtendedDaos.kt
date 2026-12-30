@@ -329,6 +329,9 @@ interface SakinahDao {
     @Query("SELECT * FROM sakinah_active_sessions WHERE isActive = 1 ORDER BY startEpochMillis DESC")
     suspend fun getActiveSessionsOnce(): List<SakinahActiveSessionEntity>
 
+    @Query("SELECT * FROM sakinah_active_sessions WHERE isActive = 0 AND completionNotificationSent = 0 AND endReason IN ('COMPLETED', 'REBOOT_EXPIRED') ORDER BY endEpochMillis DESC")
+    suspend fun getCompletedSessionsPendingNotification(): List<SakinahActiveSessionEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSession(session: SakinahActiveSessionEntity): Long
 
