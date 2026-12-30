@@ -206,10 +206,13 @@ object SakinahScheduleAlarmManager {
         cancelAlarm(context, ACTION_SCHEDULE_ADVANCE, advanceReqCode(scheduleId))
     }
 
-    /** Cancel every alarm belonging to a schedule, including its active-session end alarm. */
+    /**
+     * Cancel future start/advance triggers when a schedule is paused, edited, or deleted.
+     * Never cancel an already-running session's end alarm: that session owns its original
+     * end timestamp and must finish even if its parent schedule is later removed.
+     */
     fun cancelOne(context: Context, scheduleId: Long) {
         cancelFutureAlarms(context, scheduleId)
-        cancelAlarm(context, ACTION_SCHEDULE_END, endReqCode(scheduleId))
     }
 
     private fun cancelAlarm(context: Context, action: String, requestCode: Int) {
