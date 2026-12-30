@@ -256,9 +256,10 @@ class PermissionsAndEnhancementsTest {
         ).apply(context, FrameLayout(context))
         assertEquals(View.VISIBLE, emptyView.findViewById<TextView>(R.id.widget_tasks_empty).visibility)
 
+        val todayIso = MawaqeetRepository.todayIso(settings.timeZoneId)
         val tasks = listOf(
-            TaskEntity(id = 1, title = "مهمة معلقة", isCompleted = false),
-            TaskEntity(id = 2, title = "مهمة مكتملة", isCompleted = true)
+            TaskEntity(id = 1, title = "مهمة معلقة", dueDateIso = todayIso, isCompleted = false),
+            TaskEntity(id = 2, title = "مهمة مكتملة", dueDateIso = todayIso, isCompleted = true)
         )
         val filledView = MawaqeetTasksWidget.buildRemoteViews(
             context, settings, tasks
