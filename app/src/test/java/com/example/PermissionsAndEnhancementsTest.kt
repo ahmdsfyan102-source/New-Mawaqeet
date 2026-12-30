@@ -244,23 +244,38 @@ class PermissionsAndEnhancementsTest {
     // 5. Interactive Home-Screen Widgets (Tasks, Privacy-Safe Notes, Tasbih)
     // ------------------------------------------------------------------
     @Test
-    fun `tasks widget renders pending tasks empty state and hides completed tasks`() {
+    fun `tasks widget keeps completed tasks visible and struck through until the day ends`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = AppSettingsEntity()
-        val container = FrameLayout(context)
 
-        val emptyView = MawaqeetTasksWidget.buildRemoteViews(context, settings, emptyList()).apply(context, container)
+        // Apply each RemoteViews instance to a fresh parent. Reusing the same parent
+        // makes this Robolectric test inspect the previously inflated view instead
+        // of the newly rendered widget state.
+        val emptyView = MawaqeetTasksWidget.buildRemoteViews(
+            context, settings, emptyList()
+        ).apply(context, FrameLayout(context))
         assertEquals(View.VISIBLE, emptyView.findViewById<TextView>(R.id.widget_tasks_empty).visibility)
 
         val tasks = listOf(
             TaskEntity(id = 1, title = "مهمة معلقة", isCompleted = false),
             TaskEntity(id = 2, title = "مهمة مكتملة", isCompleted = true)
         )
-        val filledView = MawaqeetTasksWidget.buildRemoteViews(context, settings, tasks).apply(context, container)
+        val filledView = MawaqeetTasksWidget.buildRemoteViews(
+            context, settings, tasks
+        ).apply(context, FrameLayout(context))
+
         assertEquals(View.GONE, filledView.findViewById<TextView>(R.id.widget_tasks_empty).visibility)
-        assertEquals("1", filledView.findViewById<TextView>(R.id.widget_tasks_count).text.toString())
+        assertEquals("1/2", filledView.findViewById<TextView>(R.id.widget_tasks_count).text.toString())
         assertEquals("مهمة معلقة", filledView.findViewById<TextView>(R.id.task_text_0).text.toString())
-        assertEquals(View.GONE, filledView.findViewById<View>(R.id.task_row_1).visibility)
+        assertEquals(View.VISIBLE, filledView.findViewById<View>(R.id.task_row_1).visibility)
+        val completedText = filledView.findViewById<TextView>(R.id.task_text_1).text
+        assertEquals("مهمة مكتملة", completedText.toString())
+        assertTrue(completedText is android.text.Spanned)
+        assertTrue(
+            (completedText as android.text.Spanned).getSpans(
+                0, completedText.length, android.text.style.StrikethroughSpan::class.java
+            ).isNotEmpty()
+        )
     }
 
     @Test
