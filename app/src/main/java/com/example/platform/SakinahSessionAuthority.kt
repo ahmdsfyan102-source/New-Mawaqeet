@@ -216,11 +216,8 @@ object SakinahSessionAuthority {
                         )
                     }
                 }
-                if (!sess.completionNotificationSent) {
-                    dao.markCompletionNotificationSent(sess.id)
-                    runCatching { notifySessionCompleted(context, db, sess, endReason) }
-                        .onFailure { Log.e("SakinahAuthority", "Failed posting completion notification for session=${sess.id}", it) }
-                }
+                // Completion notification delivery is retried below until it is actually
+                // posted or intentionally suppressed by the user's notification/quiet-hour settings.
                 continue
             }
 
@@ -255,6 +252,22 @@ object SakinahSessionAuthority {
             if (restoredFlag) anyRebootRestored = true
             if (tamperFlag) anyClockTamper = true
             live.add(normalized)
+        }
+
+        // Retry completed-session notifications that were previously blocked by a missing
+        // Android 13+ notification permission or a transient notification failure.
+        // The notification ID is deterministic per session, so a crash after notify() but before
+        // marking the row is idempotent (the next post replaces the same notification).
+        val pendingCompletionNotifications = dao.getCompletedSessionsPendingNotification()
+        for (completedSession in pendingCompletionNotifications) {
+            val handled = runCatching {
+                notifySessionCompleted(context, db, completedSession, completedSession.endReason.orEmpty())
+            }.onFailure {
+                Log.e("SakinahAuthority", "Failed posting completion notification for session=${completedSession.id}", it)
+            }.getOrDefault(false)
+            if (handled) {
+                dao.markCompletionNotificationSent(completedSession.id)
+            }
         }
 
         val primary = live.sortedWith(
@@ -437,20 +450,20 @@ object SakinahSessionAuthority {
         db: MawaqeetDatabase,
         session: SakinahActiveSessionEntity,
         endReason: String
-    ) {
+    ): Boolean {
         val appContext = context.applicationContext
-        val settings = db.settingsDao().getSettingsOnce() ?: return
+        val settings = db.settingsDao().getSettingsOnce() ?: return false
         val groups = runCatching { db.systemMetaDao().observeNotificationGroups().first() }.getOrDefault(emptyList())
         val sakinahGroup = groups.firstOrNull { it.groupKey == "SAKINAH" }
         if (ReminderReceiver.shouldSuppressDisplay(settings, sakinahGroup, "SAKINAH")) {
             Log.i("SakinahAuthority", "Suppressed completion notification for session=${session.id} due to user settings/quiet hours")
-            return
+            return true
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            Log.w("SakinahAuthority", "POST_NOTIFICATIONS denied; cannot post completion notification for session=${session.id}")
-            return
+            Log.w("SakinahAuthority", "POST_NOTIFICATIONS denied; completion notification remains pending for session=${session.id}")
+            return false
         }
 
         ReminderScheduler(appContext).ensureNotificationChannels()
@@ -499,5 +512,6 @@ object SakinahSessionAuthority {
         val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(notifId, notification)
         Log.i("SakinahAuthority", "Posted completion notification id=$notifId for session=${session.id} reason=$endReason")
+        return true
     }
 }
