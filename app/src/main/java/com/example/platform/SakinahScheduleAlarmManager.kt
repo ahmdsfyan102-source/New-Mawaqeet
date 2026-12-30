@@ -160,7 +160,9 @@ object SakinahScheduleAlarmManager {
         timeZoneId: String,
         nowMillis: Long = System.currentTimeMillis()
     ) {
-        cancelOne(context, schedule.id)
+        // Replacing the next start/advance alarms must NOT cancel an active session's end alarm.
+        // The receiver schedules the end alarm immediately before scheduling the next recurrence.
+        cancelFutureAlarms(context, schedule.id)
         if (schedule.isPaused) return
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
 
@@ -198,24 +200,30 @@ object SakinahScheduleAlarmManager {
         setBestAlarm(am, endEpochMs, broadcastPi(context, endReqCode(scheduleId), endIntent))
     }
 
+    /** Cancel only future recurrence alarms; preserve an active session's end alarm. */
+    private fun cancelFutureAlarms(context: Context, scheduleId: Long) {
+        cancelAlarm(context, ACTION_SCHEDULE_START, startReqCode(scheduleId))
+        cancelAlarm(context, ACTION_SCHEDULE_ADVANCE, advanceReqCode(scheduleId))
+    }
+
+    /** Cancel every alarm belonging to a schedule, including its active-session end alarm. */
     fun cancelOne(context: Context, scheduleId: Long) {
+        cancelFutureAlarms(context, scheduleId)
+        cancelAlarm(context, ACTION_SCHEDULE_END, endReqCode(scheduleId))
+    }
+
+    private fun cancelAlarm(context: Context, action: String, requestCode: Int) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        listOf(
-            ACTION_SCHEDULE_START to startReqCode(scheduleId),
-            ACTION_SCHEDULE_END to endReqCode(scheduleId),
-            ACTION_SCHEDULE_ADVANCE to advanceReqCode(scheduleId)
-        ).forEach { (act, req) ->
-            val intent = Intent(context, SakinahScheduleReceiver::class.java).apply { action = act }
-            val pi = PendingIntent.getBroadcast(
-                context,
-                req,
-                intent,
-                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
-            )
-            if (pi != null) {
-                am.cancel(pi)
-                pi.cancel()
-            }
+        val intent = Intent(context, SakinahScheduleReceiver::class.java).apply { this.action = action }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (pi != null) {
+            am.cancel(pi)
+            pi.cancel()
         }
     }
 
