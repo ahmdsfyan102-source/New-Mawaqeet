@@ -31,6 +31,7 @@ import com.example.ui.components.NearestEventCard
 import com.example.ui.components.RecurrenceConfigSection
 import com.example.ui.components.SoundPickerField
 import com.example.ui.components.mawaqeetBottomClearance
+import com.example.ui.components.mawaqeetFabBottomOffset
 import com.example.ui.theme.LocalMawaqeetTokens
 import java.time.LocalDate
 import java.time.ZoneId
@@ -71,6 +72,9 @@ fun TasksScreen(
     customSounds: List<CustomSoundEntity> = emptyList(),
     onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
     onUpsertTask: (TaskEntity) -> Unit,
+    onToggleTaskCompletion: (TaskEntity) -> Unit = { t ->
+        onUpsertTask(t.copy(isCompleted = !t.isCompleted, status = if (!t.isCompleted) "COMPLETED" else "NOT_STARTED"))
+    },
     onDeleteParentTask: (TaskEntity, String, Boolean) -> Unit,
     onRestoreTask: (TaskEntity) -> Unit,
     onDeleteTaskPermanent: (TaskEntity) -> Unit,
@@ -91,6 +95,7 @@ fun TasksScreen(
     var showTrash by remember { mutableStateOf(false) }
     var showTasksSettings by remember { mutableStateOf(false) }
     var statusFilter by remember { mutableStateOf("ALL") }
+    var collapsedParentIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     val activeViewMode = remember(settings.tasksDefaultView) {
         if (settings.tasksDefaultView == "KANBAN") "STATISTICS" else settings.tasksDefaultView
     }
@@ -104,8 +109,8 @@ fun TasksScreen(
     val nearestTask = remember(activeTasks, todayIso) {
         activeTasks.filter { !it.isCompleted && it.dueDateIso != null && it.dueDateIso >= todayIso }.minByOrNull { it.dueDateIso!! }
     }
-    val flattened = remember(activeTasks, statusFilter) {
-        TaskTreeHelper.flattenTaskTree(activeTasks, statusFilter)
+    val flattened = remember(activeTasks, statusFilter, collapsedParentIds) {
+        TaskTreeHelper.flattenTaskTree(activeTasks, statusFilter, collapsedParentIds)
     }
 
     fun directChildCount(parentId: Long): Int = childrenByParent[parentId]?.size ?: 0
@@ -180,12 +185,13 @@ fun TasksScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { showCreate = true },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.padding(bottom = mawaqeetBottomClearance(extra = 12.dp)).testTag("tasks_add_fab")
+                modifier = Modifier.padding(bottom = mawaqeetFabBottomOffset(gap = 10.dp, insideScaffold = true)).testTag("tasks_add_fab")
             ) { Icon(Icons.Rounded.Add, contentDescription = "إضافة مهمة") }
         }
     ) { innerPad ->
@@ -255,13 +261,17 @@ fun TasksScreen(
                     Text("مهام متأخرة (${overdueTasks.size})", style = MaterialTheme.typography.titleSmall, color = tokens.errorColor, fontWeight = FontWeight.Bold)
                 }
                 items(overdueTasks, key = { "ov_${it.id}" }) { t ->
+                    val descCount = descendantCount(t.id)
                     TaskRowCard(
                         task = t,
                         use24Hour = settings.use24Hour,
                         depth = 0,
-                        subtaskPct = if (descendantCount(t.id) > 0) completionPercent(t.id) else null,
+                        subtaskPct = if (descCount > 0) completionPercent(t.id) else null,
+                        directChildCount = directChildCount(t.id),
+                        isExpanded = t.id !in collapsedParentIds,
+                        onToggleExpand = null,
                         onEdit = { editingTask = t },
-                        onToggleDone = { onUpsertTask(t.copy(isCompleted = !t.isCompleted, status = if (!t.isCompleted) "COMPLETED" else "NOT_STARTED")) },
+                        onToggleDone = { onToggleTaskCompletion(t) },
                         onAddSubtask = { parentForNewSubtask = t },
                         onDelete = { if (directChildCount(t.id) > 0) deletingParent = t else onDeleteParentTask(t, "INDEPENDENT", true) }
                     )
@@ -347,10 +357,19 @@ fun TasksScreen(
                         )
                         item(key = "hdr_$dateIso") { Text(dateIso, style = MaterialTheme.typography.titleSmall, color = tokens.goldText) }
                         items(sorted, key = { "cal_${it.id}" }) { t ->
-                            TaskRowCard(t, settings.use24Hour, 0, if (descendantCount(t.id) > 0) completionPercent(t.id) else null, { editingTask = t },
-                                { onUpsertTask(t.copy(isCompleted = !t.isCompleted, status = if (!t.isCompleted) "COMPLETED" else "NOT_STARTED")) },
-                                { parentForNewSubtask = t },
-                                { if (directChildCount(t.id) > 0) deletingParent = t else onDeleteParentTask(t, "INDEPENDENT", true) }
+                            val descCount = descendantCount(t.id)
+                            TaskRowCard(
+                                task = t,
+                                use24Hour = settings.use24Hour,
+                                depth = 0,
+                                subtaskPct = if (descCount > 0) completionPercent(t.id) else null,
+                                directChildCount = directChildCount(t.id),
+                                isExpanded = t.id !in collapsedParentIds,
+                                onToggleExpand = null,
+                                onEdit = { editingTask = t },
+                                onToggleDone = { onToggleTaskCompletion(t) },
+                                onAddSubtask = { parentForNewSubtask = t },
+                                onDelete = { if (directChildCount(t.id) > 0) deletingParent = t else onDeleteParentTask(t, "INDEPENDENT", true) }
                             )
                         }
                     }
@@ -361,15 +380,25 @@ fun TasksScreen(
                     } else {
                         items(flattened, key = { "tree_${it.task.id}" }) { node ->
                             val t = node.task
+                            val kidsCount = directChildCount(t.id)
+                            val descCount = descendantCount(t.id)
+                            val isExpanded = t.id !in collapsedParentIds
                             TaskRowCard(
                                 task = t,
                                 use24Hour = settings.use24Hour,
                                 depth = node.depth,
-                                subtaskPct = if (descendantCount(t.id) > 0) completionPercent(t.id) else null,
+                                subtaskPct = if (descCount > 0) completionPercent(t.id) else null,
+                                directChildCount = kidsCount,
+                                isExpanded = isExpanded,
+                                onToggleExpand = if (kidsCount > 0) {
+                                    {
+                                        collapsedParentIds = if (isExpanded) collapsedParentIds + t.id else collapsedParentIds - t.id
+                                    }
+                                } else null,
                                 onEdit = { editingTask = t },
-                                onToggleDone = { onUpsertTask(t.copy(isCompleted = !t.isCompleted, status = if (!t.isCompleted) "COMPLETED" else "NOT_STARTED")) },
+                                onToggleDone = { onToggleTaskCompletion(t) },
                                 onAddSubtask = { parentForNewSubtask = t },
-                                onDelete = { if (directChildCount(t.id) > 0) deletingParent = t else onDeleteParentTask(t, "INDEPENDENT", true) }
+                                onDelete = { if (kidsCount > 0) deletingParent = t else onDeleteParentTask(t, "INDEPENDENT", true) }
                             )
                         }
                     }
@@ -385,6 +414,9 @@ private fun TaskRowCard(
     use24Hour: Boolean,
     depth: Int,
     subtaskPct: Int?,
+    directChildCount: Int = 0,
+    isExpanded: Boolean = true,
+    onToggleExpand: (() -> Unit)? = null,
     onEdit: () -> Unit,
     onToggleDone: () -> Unit,
     onAddSubtask: () -> Unit,
@@ -405,13 +437,29 @@ private fun TaskRowCard(
     val timeLabel = if (task.hasTime && task.dueTimeHour != null && task.dueTimeMinute != null) {
         " • ${FormatUtils.formatHourMinute(task.dueTimeHour, task.dueTimeMinute, use24Hour)}"
     } else ""
+    val childLabel = if (directChildCount > 0) " • فرعيات: $directChildCount" else ""
     MawaqeetCard(
         onClick = onEdit,
         contentPadding = 10.dp,
-        modifier = Modifier.fillMaxWidth().padding(start = visualIndent)
+        modifier = Modifier.fillMaxWidth().padding(start = visualIndent).testTag("task_row_${task.id}")
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onToggleDone) {
+            if (onToggleExpand != null) {
+                IconButton(
+                    onClick = onToggleExpand,
+                    modifier = Modifier.testTag("task_expand_${task.id}")
+                ) {
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronLeft,
+                        contentDescription = if (isExpanded) "طي المهام الفرعية" else "عرض المهام الفرعية",
+                        tint = tokens.goldText
+                    )
+                }
+            }
+            IconButton(
+                onClick = onToggleDone,
+                modifier = Modifier.testTag("task_toggle_${task.id}")
+            ) {
                 Icon(stMeta.third, contentDescription = stMeta.second, tint = statusColor)
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -422,7 +470,11 @@ private fun TaskRowCard(
                     color = if (task.isCompleted) tokens.secondaryText else tokens.primaryText
                 )
                 Text(
-                    "${depthLabel}${stMeta.second} • أولوية: $priLabel" + (task.dueDateIso?.let { " • $it" } ?: "") + timeLabel + (subtaskPct?.let { " • إنجاز الفرعيات: $it%" } ?: ""),
+                    "${depthLabel}${stMeta.second} • أولوية: $priLabel" +
+                        (task.dueDateIso?.let { " • $it" } ?: "") +
+                        timeLabel +
+                        childLabel +
+                        (subtaskPct?.let { " • إنجاز: $it%" } ?: ""),
                     style = MaterialTheme.typography.bodySmall,
                     color = tokens.secondaryText
                 )
@@ -454,6 +506,7 @@ private fun TaskEditorDialog(
     onDismiss: () -> Unit,
     onSave: (TaskEntity) -> Unit
 ) {
+    val tokens = LocalMawaqeetTokens.current
     var title by remember { mutableStateOf(existing?.title ?: "") }
     var notes by remember { mutableStateOf(existing?.notes ?: "") }
     var selectedDate by remember {
@@ -601,6 +654,13 @@ private fun TaskEditorDialog(
                     Switch(checked = reminderEnabled, onCheckedChange = { reminderEnabled = it })
                 }
                 if (reminderEnabled) {
+                    if (selectedDate == null) {
+                        Text(
+                            text = "اختر تاريخ استحقاق للمهمة ليتم جدولة التنبيه في موعده.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.goldText
+                        )
+                    }
                     SoundPickerField(
                         label = "نغمة تنبيه المهمة",
                         selectedSoundKey = soundKey,
@@ -668,16 +728,33 @@ data class FlattenedTaskNode(
  * Protects against orphaned parents and pre-existing cycles.
  */
 object TaskTreeHelper {
-    fun flattenTaskTree(activeTasks: List<TaskEntity>, statusFilter: String = "ALL"): List<FlattenedTaskNode> {
+    fun flattenTaskTree(
+        activeTasks: List<TaskEntity>,
+        statusFilter: String = "ALL",
+        collapsedParentIds: Set<Long> = emptySet()
+    ): List<FlattenedTaskNode> {
         val byId = activeTasks.associateBy { it.id }
         val childrenByParent = activeTasks.groupBy { it.parentTaskId }
         val result = mutableListOf<FlattenedTaskNode>()
         val visited = mutableSetOf<Long>()
 
+        val collapsedHiddenIds = mutableSetOf<Long>()
+        fun markSubtreeHidden(nodeId: Long) {
+            for (child in childrenByParent[nodeId].orEmpty()) {
+                if (collapsedHiddenIds.add(child.id)) {
+                    markSubtreeHidden(child.id)
+                }
+            }
+        }
+
         fun dfs(node: TaskEntity, depth: Int) {
             if (!visited.add(node.id)) return
             if (statusFilter == "ALL" || node.status == statusFilter) {
                 result.add(FlattenedTaskNode(node, depth))
+            }
+            if (node.id in collapsedParentIds && statusFilter == "ALL") {
+                markSubtreeHidden(node.id)
+                return
             }
             childrenByParent[node.id].orEmpty()
                 .sortedWith(compareBy({ it.sortOrder }, { it.id }))
@@ -690,8 +767,10 @@ object TaskTreeHelper {
             .sortedWith(compareBy({ it.sortOrder }, { it.id }))
         roots.forEach { dfs(it, 0) }
 
-        // Recover any disconnected cycle nodes gracefully
-        activeTasks.forEach { if (it.id !in visited) dfs(it, 0) }
+        // Recover any disconnected cycle nodes gracefully without hoisting collapsed descendants
+        activeTasks.forEach {
+            if (it.id !in visited && it.id !in collapsedHiddenIds) dfs(it, 0)
+        }
         return result
     }
 

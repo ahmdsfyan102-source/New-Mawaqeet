@@ -199,7 +199,7 @@ fun HomeScreen(
                                 HomeSectionTile(
                                     item = item,
                                     onClick = { onNavigateSection(item.route) },
-                                    modifier = Modifier.weight(1f).aspectRatio(1.04f)
+                                    modifier = Modifier.weight(1f).heightIn(min = 104.dp)
                                 )
                             }
                         }
@@ -654,14 +654,14 @@ private fun UpcomingContentCarouselSection(
                                 text = item.title,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "${item.subtitle} — $timeLabel",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = tokens.secondaryText,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -780,7 +780,8 @@ private fun ForgottenDhikrHomeCard(
                     Text(
                         text = "اضغط على البطاقة للتسبيح والانتقال التلقائي",
                         style = MaterialTheme.typography.labelSmall,
-                        color = tokens.secondaryText
+                        color = tokens.secondaryText,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
                     )
                     Text(
                         text = "${state.stepCount} / ${ForgottenDhikrCard.TAPS_PER_DHIKR}",
@@ -842,7 +843,7 @@ private fun HomeSectionTile(
         modifier = modifier.testTag("home_grid_${item.route}")
     ) {
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -865,7 +866,7 @@ private fun HomeSectionTile(
                 text = item.labelAr,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
             )

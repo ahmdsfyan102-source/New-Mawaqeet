@@ -37,6 +37,7 @@ class BootRecoveryReceiver : BroadcastReceiver() {
         if (action !in listOf(
                 Intent.ACTION_USER_UNLOCKED,
                 Intent.ACTION_BOOT_COMPLETED,
+                Intent.ACTION_DATE_CHANGED,
                 Intent.ACTION_TIME_CHANGED,
                 Intent.ACTION_TIMEZONE_CHANGED,
                 Intent.ACTION_MY_PACKAGE_REPLACED

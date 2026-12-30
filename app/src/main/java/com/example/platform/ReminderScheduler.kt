@@ -94,7 +94,7 @@ class ReminderScheduler(private val context: Context) {
             NotificationChannel(NotificationChannels.PRAYER, context.getString(R.string.notif_channel_prayer), NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel(NotificationChannels.MEDICATION, context.getString(R.string.notif_channel_medication), NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel(NotificationChannels.APPOINTMENTS, context.getString(R.string.notif_channel_appointments), NotificationManager.IMPORTANCE_HIGH),
-            NotificationChannel(NotificationChannels.OCCASIONS, context.getString(R.string.notif_channel_occasions), NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(NotificationChannels.OCCASIONS, context.getString(R.string.notif_channel_occasions), NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel(NotificationChannels.FINANCIAL, context.getString(R.string.notif_channel_financial), NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel(NotificationChannels.ADHKAR, context.getString(R.string.notif_channel_adhkar), NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel(NotificationChannels.ADHKAR_SERVICE, "واذكروا الله — النافذة العائمة", NotificationManager.IMPORTANCE_LOW).apply {
@@ -154,7 +154,9 @@ class ReminderScheduler(private val context: Context) {
         val channel = NotificationChannel(channelId, "$baseName — $soundLabel", importance)
         if (silentForActivity || soundKey == BuiltInSounds.KEY_SILENT) {
             channel.setSound(null, null)
+            channel.enableVibration(false)
         } else {
+            channel.enableVibration(true)
             val (resolvedUri, _) = BuiltInSounds.resolveAudioUri(
                 context = context,
                 soundKey = soundKey,
@@ -373,6 +375,7 @@ class ReminderScheduler(private val context: Context) {
         soundUri: String? = null,
         volume: Float = 0.85f,
         entityId: Long = 0L,
+        entitySubtype: String = "",
         occurrenceDateIso: String? = null
     ): Boolean {
         if (triggerMillis <= System.currentTimeMillis()) return false
@@ -392,6 +395,7 @@ class ReminderScheduler(private val context: Context) {
             soundUri = soundUri,
             volume = volume,
             entityId = entityId,
+            entitySubtype = entitySubtype,
             occurrenceDateIso = occurrenceDateIso
         )
     }
@@ -446,6 +450,7 @@ class ReminderScheduler(private val context: Context) {
         soundUri: String?,
         volume: Float,
         entityId: Long = 0L,
+        entitySubtype: String = "",
         occurrenceDateIso: String? = null
     ): Boolean {
         val intent = Intent(context, ReminderReceiver::class.java).apply {
@@ -465,6 +470,7 @@ class ReminderScheduler(private val context: Context) {
             if (!soundUri.isNullOrBlank()) putExtra("sound_uri", soundUri)
             putExtra("volume", volume)
             putExtra("entity_id", entityId)
+            if (entitySubtype.isNotBlank()) putExtra("entity_subtype", entitySubtype)
             if (!occurrenceDateIso.isNullOrBlank()) putExtra("occurrence_date_iso", occurrenceDateIso)
         }
         val pi = PendingIntent.getBroadcast(

@@ -33,6 +33,8 @@ class ReminderReceiver : BroadcastReceiver() {
         val soundUri = intent.getStringExtra("sound_uri")
         val volume = intent.getFloatExtra("volume", 0.85f)
         val entityId = intent.getLongExtra("entity_id", 0L)
+        val entitySubtype = intent.getStringExtra("entity_subtype")?.takeIf { it.isNotBlank() }
+            ?: ReminderReconciler.inferSubtypeFromRequestCode(reqCode)
         val occurrenceDateIso = intent.getStringExtra("occurrence_date_iso")
 
         val pendingResult = goAsync()
@@ -41,6 +43,9 @@ class ReminderReceiver : BroadcastReceiver() {
                 val app = context.applicationContext as? MawaqeetApp
                 val settings = app?.container?.repository?.getSettingsOnce()
                 val groups = app?.container?.database?.systemMetaDao()?.observeNotificationGroups()?.first().orEmpty()
+                val quietPeriods = runCatching {
+                    app?.container?.database?.quietHoursDao()?.getAllOnce()
+                }.getOrNull().orEmpty()
                 val groupKey = when (section) {
                     "PRAYER" -> "PRAYER"
                     "ADHKAR" -> "ADHKAR"
@@ -60,22 +65,30 @@ class ReminderReceiver : BroadcastReceiver() {
                 var entityValid = true
                 if (app != null && settings != null && entityId > 0L) {
                     val db = app.container.database
+                    val nowMs = System.currentTimeMillis()
                     entityValid = when (section) {
-                        "APPOINTMENT" -> {
-                            val allEvents = db.calendarDao().getAllEventsIncludingTombstonesOnce()
-                            val event = allEvents.firstOrNull { it.id == entityId }
-                            if (event == null || !event.reminderEnabled || event.isDeletedOccurrence) {
-                                false
-                            } else if (!event.isExceptionOverride && !occurrenceDateIso.isNullOrBlank()) {
-                                val skipped = ReminderReconciler.collectSkippedDateIsos(event, allEvents)
-                                occurrenceDateIso !in skipped
-                            } else true
+                        "ADHKAR" -> when (entitySubtype) {
+                            ReminderReconciler.SUBTYPE_ADHKAR_MORNING -> settings.morningAdhkarReminderEnabled
+                            ReminderReconciler.SUBTYPE_ADHKAR_EVENING -> settings.eveningAdhkarReminderEnabled
+                            else -> true
                         }
+                        "APPOINTMENT" -> validateEvent(db, entityId, occurrenceDateIso)
                         "FINANCIAL" -> {
                             val ob = db.lifeModulesDao().getObligationOnce(entityId)
                             ob != null && !ob.isSettled && ob.isEnabled
                         }
-                        "MEDICATION" -> db.lifeModulesDao().getMedicationOnce(entityId) != null
+                        "MEDICATION" -> {
+                            val med = db.lifeModulesDao().getMedicationOnce(entityId)
+                            if (med == null || (med.pausedUntilEpochMillis != null && med.pausedUntilEpochMillis > nowMs)) {
+                                false
+                            } else if (entitySubtype == ReminderReconciler.SUBTYPE_MED_REMINDER) {
+                                val remId = ReminderReconciler.medicationReminderIdFromRequestCode(reqCode)
+                                if (remId != null) {
+                                    val rem = db.lifeModulesDao().getAllMedicationRemindersOnce().firstOrNull { it.id == remId }
+                                    rem != null && rem.isEnabled
+                                } else true
+                            } else true
+                        }
                         "OCCASION" -> db.lifeModulesDao().getOccasionsOnce().any { it.id == entityId }
                         "STUDY" -> {
                             val item = db.studyDao().getItemsOnce().firstOrNull { it.id == entityId }
@@ -90,11 +103,21 @@ class ReminderReceiver : BroadcastReceiver() {
                             note != null && note.reminderEnabled && !note.isArchived && note.trashDeletedAtMillis == null
                         }
                         "TRAVEL" -> {
-                            val tripReminder = db.travelDao().observeAllReminders().first().firstOrNull { it.id == entityId }
-                            val tripPrep = db.travelDao().observeAllPrepTasks().first().firstOrNull { it.id == entityId }
-                            when {
-                                tripReminder != null -> tripReminder.isEnabled
-                                tripPrep != null -> tripPrep.reminderEnabled && !tripPrep.isCompleted
+                            val tripsById = db.travelDao().observeTrips().first().associateBy { it.id }
+                            when (entitySubtype) {
+                                ReminderReconciler.SUBTYPE_EVENT -> validateEvent(db, entityId, occurrenceDateIso)
+                                ReminderReconciler.SUBTYPE_TRIP_PREP -> {
+                                    val prep = db.travelDao().observeAllPrepTasks().first().firstOrNull { it.id == entityId }
+                                    val trip = prep?.let { tripsById[it.tripId] }
+                                    prep != null && prep.reminderEnabled && !prep.isCompleted &&
+                                        trip != null && !trip.isArchived && trip.trashDeletedAtMillis == null
+                                }
+                                ReminderReconciler.SUBTYPE_TRIP_REMINDER -> {
+                                    val rem = db.travelDao().observeAllReminders().first().firstOrNull { it.id == entityId }
+                                    val trip = rem?.let { tripsById[it.tripId] }
+                                    rem != null && rem.isEnabled &&
+                                        trip != null && !trip.isArchived && trip.trashDeletedAtMillis == null
+                                }
                                 else -> true
                             }
                         }
@@ -118,14 +141,14 @@ class ReminderReceiver : BroadcastReceiver() {
                 // 3. ALWAYS reschedule next recurring occurrence BEFORE suppression checks so quiet hours
                 //    or temporary notification disabling NEVER terminate a recurrence chain!
                 if (app != null && settings != null && entityId > 0L) {
-                    rescheduleNextOccurrenceIfNeeded(app, settings, section, entityId, reqCode)
+                    rescheduleNextOccurrenceIfNeeded(app, settings, section, entityId, entitySubtype, reqCode)
                 }
 
                 // Abort display cleanly if the entity/occurrence was deleted or invalidated.
                 if (!entityValid) return@launch
 
                 // 4. Honor user notification toggles & quiet hours for DISPLAY only.
-                if (settings != null && shouldSuppressDisplay(settings, group, groupKey)) {
+                if (settings != null && shouldSuppressDisplay(settings, group, groupKey, quietPeriods = quietPeriods)) {
                     android.util.Log.i(TAG, "Suppressed display req=$reqCode section=$section group=$groupKey")
                     return@launch
                 }
@@ -205,6 +228,8 @@ class ReminderReceiver : BroadcastReceiver() {
                     nm.notify(reqCode, buildNotification(channelId))
                     posted = true
                     android.util.Log.i(TAG, "Posted notification req=$reqCode section=$section channel=$channelId")
+                } catch (se: SecurityException) {
+                    android.util.Log.w(TAG, "POST_NOTIFICATIONS permission denied for req=$reqCode section=$section", se)
                 } catch (e: Exception) {
                     android.util.Log.e(TAG, "Failed posting notification req=$reqCode section=$section channel=$channelId", e)
                 }
@@ -226,6 +251,8 @@ class ReminderReceiver : BroadcastReceiver() {
                         )
                         try {
                             nm.notify(reqCode, buildNotification(audibleChannel))
+                        } catch (se: SecurityException) {
+                            android.util.Log.w(TAG, "POST_NOTIFICATIONS denied for audible fallback req=$reqCode", se)
                         } catch (e: Exception) {
                             android.util.Log.e(TAG, "Failed posting audible fallback notification req=$reqCode", e)
                         }
@@ -241,11 +268,27 @@ class ReminderReceiver : BroadcastReceiver() {
         }
     }
 
+    private suspend fun validateEvent(
+        db: com.example.data.local.MawaqeetDatabase,
+        entityId: Long,
+        occurrenceDateIso: String?
+    ): Boolean {
+        val allEvents = db.calendarDao().getAllEventsIncludingTombstonesOnce()
+        val event = allEvents.firstOrNull { it.id == entityId }
+        return if (event == null || !event.reminderEnabled || event.isDeletedOccurrence) {
+            false
+        } else if (!event.isExceptionOverride && !occurrenceDateIso.isNullOrBlank()) {
+            val skipped = ReminderReconciler.collectSkippedDateIsos(event, allEvents)
+            occurrenceDateIso !in skipped
+        } else true
+    }
+
     private suspend fun rescheduleNextOccurrenceIfNeeded(
         app: MawaqeetApp,
         settings: com.example.data.local.AppSettingsEntity,
         section: String,
         entityId: Long,
+        entitySubtype: String,
         reqCode: Int
     ) {
         val scheduler = app.container.reminderScheduler
@@ -253,6 +296,12 @@ class ReminderReceiver : BroadcastReceiver() {
         val nextNow = System.currentTimeMillis() + 2_000L
         try {
             when (section) {
+                "ADHKAR" -> when (entitySubtype) {
+                    ReminderReconciler.SUBTYPE_ADHKAR_MORNING ->
+                        ReminderReconciler.scheduleMorningAdhkar(scheduler, settings, nextNow)
+                    ReminderReconciler.SUBTYPE_ADHKAR_EVENING ->
+                        ReminderReconciler.scheduleEveningAdhkar(scheduler, settings, nextNow)
+                }
                 "APPOINTMENT" -> {
                     val allEvents = db.calendarDao().getAllEventsIncludingTombstonesOnce()
                     allEvents.firstOrNull { it.id == entityId }?.let {
@@ -269,11 +318,13 @@ class ReminderReceiver : BroadcastReceiver() {
                     val med = db.lifeModulesDao().getMedicationOnce(entityId) ?: return
                     val customReminders = db.lifeModulesDao().getAllMedicationRemindersOnce()
                         .filter { it.medicationId == entityId }
-                    if (customReminders.isNotEmpty()) {
-                        customReminders.forEach { r ->
-                            ReminderReconciler.scheduleMedicationReminder(scheduler, r, med, settings.timeZoneId, nextNow)
+                    if (entitySubtype == ReminderReconciler.SUBTYPE_MED_REMINDER) {
+                        val remId = ReminderReconciler.medicationReminderIdFromRequestCode(reqCode)
+                        val matching = customReminders.firstOrNull { it.id == remId }
+                        if (matching != null) {
+                            ReminderReconciler.scheduleMedicationReminder(scheduler, matching, med, settings.timeZoneId, nextNow)
                         }
-                    } else {
+                    } else if (customReminders.isEmpty()) {
                         ReminderReconciler.scheduleMedication(scheduler, med, settings.timeZoneId, nextNow)
                     }
                 }
@@ -287,9 +338,19 @@ class ReminderReceiver : BroadcastReceiver() {
                     ReminderReconciler.scheduleNote(scheduler, it, nextNow)
                 }
                 "TRAVEL" -> {
-                    val tripsById = db.travelDao().observeTrips().first().associateBy { it.id }
-                    db.travelDao().observeAllReminders().first().firstOrNull { it.id == entityId }?.let { r ->
-                        tripsById[r.tripId]?.let { t -> ReminderReconciler.scheduleTripReminder(scheduler, r, t, nextNow) }
+                    when (entitySubtype) {
+                        ReminderReconciler.SUBTYPE_EVENT -> {
+                            val allEvents = db.calendarDao().getAllEventsIncludingTombstonesOnce()
+                            allEvents.firstOrNull { it.id == entityId }?.let {
+                                ReminderReconciler.scheduleEvent(scheduler, it, settings.timeZoneId, nextNow, allEvents)
+                            }
+                        }
+                        ReminderReconciler.SUBTYPE_TRIP_REMINDER -> {
+                            val tripsById = db.travelDao().observeTrips().first().associateBy { it.id }
+                            db.travelDao().observeAllReminders().first().firstOrNull { it.id == entityId }?.let { r ->
+                                tripsById[r.tripId]?.let { t -> ReminderReconciler.scheduleTripReminder(scheduler, r, t, nextNow) }
+                            }
+                        }
                     }
                 }
             }
@@ -313,14 +374,20 @@ class ReminderReceiver : BroadcastReceiver() {
             settings: com.example.data.local.AppSettingsEntity,
             group: com.example.data.local.NotificationGroupEntity?,
             groupKey: String,
-            nowInstant: Instant = Instant.now()
+            nowInstant: Instant = Instant.now(),
+            quietPeriods: List<com.example.data.local.QuietHoursPeriodEntity> = emptyList()
         ): Boolean {
             if (!settings.globalNotifsEnabled) return true
             if (group != null && !group.inheritGlobal && !group.enabledOverride) return true
             if (settings.quietHoursEnabled) {
                 val exempt = settings.quietHoursExemptCsv.split(',').map { it.trim() }.toSet()
-                if (groupKey !in exempt && isInQuietHours(settings.quietHoursStart, settings.quietHoursEnd, settings.timeZoneId, nowInstant)) {
-                    return true
+                if (groupKey !in exempt) {
+                    val inQuiet = if (quietPeriods.isNotEmpty()) {
+                        QuietHoursEvaluator.isInQuietHours(quietPeriods, settings.timeZoneId, nowInstant)
+                    } else {
+                        isInQuietHours(settings.quietHoursStart, settings.quietHoursEnd, settings.timeZoneId, nowInstant)
+                    }
+                    if (inQuiet) return true
                 }
             }
             return false

@@ -49,6 +49,7 @@ import com.example.platform.AudioPreviewPlayer
 import com.example.platform.ReminderScheduler
 import com.example.platform.ShakeDetector
 import com.example.platform.ShakePolicy
+import com.example.ui.components.CircularTimePickerDialog
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetSearchField
 import com.example.ui.components.SoundPickerField
@@ -115,7 +116,10 @@ fun SettingsScreen(
     onFullResetPreservingBackups: () -> Unit,
     customSounds: List<CustomSoundEntity> = emptyList(),
     onAddCustomSound: (CustomSoundEntity) -> Unit = {},
-    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {}
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {},
+    quietHoursPeriods: List<QuietHoursPeriodEntity> = emptyList(),
+    onUpsertQuietHoursPeriod: (QuietHoursPeriodEntity) -> Unit = {},
+    onDeleteQuietHoursPeriod: (QuietHoursPeriodEntity) -> Unit = {}
 ) {
     val tokens = LocalMawaqeetTokens.current
     var activeSubPage by remember { mutableStateOf<String?>(null) }
@@ -127,7 +131,16 @@ fun SettingsScreen(
             "support" -> SupportSubPage(settings, onBack = { activeSubPage = null })
             "appearance" -> AppearanceSubPage(settings, onSelectFontImmediate, onUpdateSettings, onBack = { activeSubPage = null })
             "time_date" -> TimeAndGeoSubPage(settings, onUpdateSettings, onSearchCities, onResolveTimeZone, onBack = { activeSubPage = null })
-            "notifications" -> NotificationsSubPage(settings, notificationGroups, onUpdateSettings, onUpsertNotificationGroup, onBack = { activeSubPage = null })
+            "notifications" -> NotificationsSubPage(
+                settings = settings,
+                groups = notificationGroups,
+                quietHoursPeriods = quietHoursPeriods,
+                onUpsertQuietHoursPeriod = onUpsertQuietHoursPeriod,
+                onDeleteQuietHoursPeriod = onDeleteQuietHoursPeriod,
+                onUpdateSettings = onUpdateSettings,
+                onUpsertGroup = onUpsertNotificationGroup,
+                onBack = { activeSubPage = null }
+            )
             "sound" -> SoundSubPage(settings, customSounds, onUpdateSettings, onAddCustomSound, onRemoveCustomSound, onBack = { activeSubPage = null })
             "home_nav" -> HomeAndNavSubPage(settings, onUpdateSettings, onBack = { activeSubPage = null })
             "widgets" -> WidgetsSubPage(settings, onUpdateSettings, onBack = { activeSubPage = null })
@@ -1023,6 +1036,9 @@ private fun TimeAndGeoSubPage(
 private fun NotificationsSubPage(
     settings: AppSettingsEntity,
     groups: List<NotificationGroupEntity>,
+    quietHoursPeriods: List<QuietHoursPeriodEntity> = emptyList(),
+    onUpsertQuietHoursPeriod: (QuietHoursPeriodEntity) -> Unit = {},
+    onDeleteQuietHoursPeriod: (QuietHoursPeriodEntity) -> Unit = {},
     onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
     onUpsertGroup: (NotificationGroupEntity) -> Unit,
     onBack: () -> Unit
@@ -1030,6 +1046,21 @@ private fun NotificationsSubPage(
     val tokens = LocalMawaqeetTokens.current
     val context = LocalContext.current
     val hasAccelerometer = remember(context) { ShakeDetector.isAccelerometerAvailable(context) }
+    var editingPeriod by remember { mutableStateOf<QuietHoursPeriodEntity?>(null) }
+    var addingPeriod by remember { mutableStateOf(false) }
+
+    if (addingPeriod || editingPeriod != null) {
+        QuietHoursPeriodDialog(
+            existing = editingPeriod,
+            use24Hour = settings.use24Hour,
+            onDismiss = { addingPeriod = false; editingPeriod = null },
+            onSave = { period ->
+                onUpsertQuietHoursPeriod(period)
+                addingPeriod = false
+                editingPeriod = null
+            }
+        )
+    }
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
         contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
@@ -1160,9 +1191,78 @@ private fun NotificationsSubPage(
                     Text("إخفاء المحتوى الحساس على شاشة القفل", modifier = Modifier.weight(1f))
                     Switch(checked = settings.hideSensitiveNotifContent, onCheckedChange = { onUpdateSettings { s -> s.copy(hideSensitiveNotifContent = it) } })
                 }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = tokens.cardBorderColor)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("أوقات الهدوء (${settings.quietHoursStart} - ${settings.quietHoursEnd})", modifier = Modifier.weight(1f))
-                    Switch(checked = settings.quietHoursEnabled, onCheckedChange = { onUpdateSettings { s -> s.copy(quietHoursEnabled = it) } })
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("أوقات الهدوء", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (quietHoursPeriods.isEmpty()) "افتراضي: ${settings.quietHoursStart} - ${settings.quietHoursEnd}"
+                            else "${quietHoursPeriods.count { it.isEnabled }} فترة مفعّلة من أصل ${quietHoursPeriods.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.secondaryText
+                        )
+                    }
+                    Switch(
+                        checked = settings.quietHoursEnabled,
+                        onCheckedChange = { onUpdateSettings { s -> s.copy(quietHoursEnabled = it) } },
+                        modifier = Modifier.testTag("settings_quiet_hours_master_switch")
+                    )
+                }
+                if (settings.quietHoursEnabled) {
+                    Spacer(Modifier.height(6.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        quietHoursPeriods.forEach { period ->
+                            val overnight = com.example.platform.QuietHoursEvaluator.isOvernight(period.startTime, period.endTime)
+                            Surface(
+                                shape = RoundedCornerShape(tokens.corners.small),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                modifier = Modifier.fillMaxWidth().testTag("quiet_period_row_${period.id}")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Switch(
+                                        checked = period.isEnabled,
+                                        onCheckedChange = { onUpsertQuietHoursPeriod(period.copy(isEnabled = it)) }
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable { editingPeriod = period }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = "${period.startTime} - ${period.endTime}" + (if (period.label.isNotBlank()) " • ${period.label}" else ""),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        if (overnight) {
+                                            Text(
+                                                "يمتد بعد منتصف الليل",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = tokens.goldText
+                                            )
+                                        }
+                                    }
+                                    IconButton(onClick = { editingPeriod = period }) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = "تعديل الفترة", tint = tokens.goldText)
+                                    }
+                                    IconButton(onClick = { onDeleteQuietHoursPeriod(period) }) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف الفترة", tint = tokens.errorColor)
+                                    }
+                                }
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { addingPeriod = true },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("quiet_hours_add_period_btn")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("إضافة فترة هدوء")
+                        }
+                    }
                 }
             }
         }
@@ -1511,3 +1611,87 @@ private fun WidgetsSubPage(
         }
     }
 }
+
+@Composable
+private fun QuietHoursPeriodDialog(
+    existing: QuietHoursPeriodEntity?,
+    use24Hour: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (QuietHoursPeriodEntity) -> Unit
+) {
+    var label by remember { mutableStateOf(existing?.label ?: "") }
+    var startTime by remember { mutableStateOf(existing?.startTime ?: "22:00") }
+    var endTime by remember { mutableStateOf(existing?.endTime ?: "06:00") }
+    var pickingField by remember { mutableStateOf<String?>(null) }
+
+    if (pickingField != null) {
+        val raw = if (pickingField == "START") startTime else endTime
+        val parts = raw.split(":")
+        val initH = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 22
+        val initM = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+        CircularTimePickerDialog(
+            initialHour24 = initH,
+            initialMinute = initM,
+            use24Hour = use24Hour,
+            title = if (pickingField == "START") "بداية فترة الهدوء" else "نهاية فترة الهدوء",
+            onDismiss = { pickingField = null },
+            onConfirm = { h, m ->
+                val formatted = "%02d:%02d".format(h, m)
+                if (pickingField == "START") startTime = formatted else endTime = formatted
+                pickingField = null
+            }
+        )
+    }
+
+    val isOvernight = com.example.platform.QuietHoursEvaluator.isOvernight(startTime, endTime)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "إضافة فترة هدوء" else "تعديل فترة الهدوء") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = label,
+                    onValueChange = { label = it },
+                    label = { Text("الاسم (اختياري)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("quiet_period_label_input")
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { pickingField = "START" },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("quiet_period_start_btn")
+                    ) { Text("من: $startTime") }
+                    OutlinedButton(
+                        onClick = { pickingField = "END" },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("quiet_period_end_btn")
+                    ) { Text("إلى: $endTime") }
+                }
+                if (isOvernight) {
+                    Text(
+                        "هذه الفترة تمتد عبر منتصف الليل حتى اليوم التالي.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = LocalMawaqeetTokens.current.goldText
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val item = (existing ?: QuietHoursPeriodEntity()).copy(
+                        label = label.trim(),
+                        startTime = startTime,
+                        endTime = endTime,
+                        isEnabled = existing?.isEnabled ?: true
+                    )
+                    onSave(item)
+                },
+                modifier = Modifier.testTag("quiet_period_save_btn")
+            ) { Text("حفظ") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
+}
+

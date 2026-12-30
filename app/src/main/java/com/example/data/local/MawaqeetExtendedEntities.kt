@@ -430,3 +430,32 @@ data class BallighooItemEntity(
     val sortOrder: Int = 0,
     val createdAtMillis: Long = System.currentTimeMillis()
 )
+
+// ==================== TASK COMPLETION SNAPSHOTS (EXACT ROLLBACK) ====================
+
+@Entity(
+    tableName = "task_completion_snapshots",
+    primaryKeys = ["parentTaskId", "childTaskId"],
+    indices = [Index("parentTaskId"), Index("childTaskId")]
+)
+data class TaskCompletionSnapshotEntity(
+    val parentTaskId: Long,
+    val childTaskId: Long,
+    val wasCompleted: Boolean,
+    val previousStatus: String,
+    val previousCompletedAtMillis: Long?,
+    val capturedAtMillis: Long = System.currentTimeMillis()
+)
+
+// ==================== MULTI-PERIOD QUIET HOURS ====================
+
+@Entity(tableName = "quiet_hours_periods")
+data class QuietHoursPeriodEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val label: String = "",
+    val startTime: String = "22:00", // HH:mm (24h)
+    val endTime: String = "06:00",   // HH:mm (24h); may cross midnight
+    val isEnabled: Boolean = true,
+    val sortOrder: Int = 0,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)

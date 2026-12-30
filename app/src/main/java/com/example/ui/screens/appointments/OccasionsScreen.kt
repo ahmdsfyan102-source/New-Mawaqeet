@@ -34,6 +34,7 @@ import com.example.domain.recurrence.RecurrenceRule
 import com.example.platform.LocalMediaStorage
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.mawaqeetBottomClearance
+import com.example.ui.components.mawaqeetFabBottomOffset
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.NearestEventCard
 import com.example.ui.components.RecurrenceConfigSection
@@ -292,7 +293,7 @@ fun OccasionsScreen(
             contentColor = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 20.dp, bottom = mawaqeetBottomClearance(extra = 0.dp))
+                .padding(start = 20.dp, bottom = mawaqeetFabBottomOffset(gap = 10.dp, insideScaffold = false))
                 .testTag("occasion_add_fab")
         ) { Icon(Icons.Rounded.Add, contentDescription = "إضافة مناسبة") }
     }

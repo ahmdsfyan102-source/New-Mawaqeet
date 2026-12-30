@@ -31,7 +31,7 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:fontFamily="@font/thmanyah_sans_bold"
-                android:text="المهام المعلقة"
+                android:text="مهام اليوم"
                 android:textColor="@color/espresso_brown"
                 android:textSize="15sp"
                 android:textStyle="bold" />
@@ -54,7 +54,7 @@
             android:layout_weight="1"
             android:fontFamily="@font/thmanyah_sans_bold"
             android:gravity="center"
-            android:text="لا توجد مهام معلقة حالياً"
+            android:text="لا توجد مهام اليوم"
             android:textColor="@color/espresso_brown"
             android:textSize="13sp"
             android:visibility="gone" />

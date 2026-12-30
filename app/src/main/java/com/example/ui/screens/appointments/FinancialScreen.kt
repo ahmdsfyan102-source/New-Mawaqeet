@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.*
 import com.example.domain.format.FormatUtils
@@ -29,6 +30,7 @@ import com.example.ui.components.MawaqeetSearchField
 import com.example.ui.components.NearestEventCard
 import com.example.ui.components.SoundPickerField
 import com.example.ui.components.mawaqeetBottomClearance
+import com.example.ui.components.mawaqeetFabBottomOffset
 import com.example.ui.theme.LocalMawaqeetTokens
 import java.time.Instant
 import java.time.LocalDate
@@ -491,7 +493,7 @@ fun FinancialScreen(
             contentColor = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 20.dp, bottom = mawaqeetBottomClearance(extra = 0.dp))
+                .padding(start = 20.dp, bottom = mawaqeetFabBottomOffset(gap = 10.dp, insideScaffold = false))
                 .testTag("financial_add_fab")
         ) { Icon(Icons.Rounded.Add, contentDescription = "إضافة التزام مالي") }
     }
@@ -602,7 +604,19 @@ private fun FinancialEditorDialog(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("SAR", "EGP", "USD", "AED").forEach { c ->
-                        FilterChip(selected = currency == c, onClick = { currency = c }, label = { Text(FormatUtils.currencyLabelAr(c)) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                        FilterChip(
+                            selected = currency == c,
+                            onClick = { currency = c },
+                            label = {
+                                Text(
+                                    FormatUtils.currencyLabelAr(c),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                            },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        )
                     }
                 }
                 CompactDatePickerField(
@@ -692,13 +706,13 @@ private fun FinancialEditorDialog(
                         FilterChip(
                             selected = missingDayPolicy == "LAST_DAY",
                             onClick = { missingDayPolicy = "LAST_DAY" },
-                            label = { Text("آخر يوم في الشهر القصير") },
+                            label = { Text("آخر يوم في الشهر القصير", maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                         )
                         FilterChip(
                             selected = missingDayPolicy == "SKIP",
                             onClick = { missingDayPolicy = "SKIP" },
-                            label = { Text("تخطي الشهر") },
+                            label = { Text("تخطي الشهر", maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                         )
                     }

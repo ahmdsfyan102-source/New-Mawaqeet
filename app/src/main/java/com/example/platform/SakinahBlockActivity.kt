@@ -74,12 +74,9 @@ class SakinahBlockActivity : ComponentActivity() {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
         isMultiWindowState.value = isInMultiWindowMode
         if (isInMultiWindowMode) {
-            val snap = SakinahSessionAuthority.state.value
-            if (snap.hasActiveSession) {
-                val decision = buildCurrentDecision(snap)
-                SakinahOverlayEnforcer.show(this, decision, overlaySettings)
-                SakinahAccessibilityService.instance?.enforceIfSessionActive("MULTI_WINDOW_DETECTED")
-            }
+            handleMultiWindowOrPipTrigger()
+        } else {
+            SakinahMultiWindowLockGuard.onConditionCleared(System.currentTimeMillis())
         }
     }
 
@@ -87,9 +84,36 @@ class SakinahBlockActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isMultiWindowState.value = isInPictureInPictureMode || isInMultiWindowMode
         if (isInPictureInPictureMode) {
-            val snap = SakinahSessionAuthority.state.value
-            if (snap.hasActiveSession) {
-                SakinahOverlayEnforcer.show(this, buildCurrentDecision(snap), overlaySettings)
+            handleMultiWindowOrPipTrigger()
+        } else if (!isInMultiWindowMode) {
+            SakinahMultiWindowLockGuard.onConditionCleared(System.currentTimeMillis())
+        }
+    }
+
+    private fun handleMultiWindowOrPipTrigger() {
+        val snap = SakinahSessionAuthority.state.value
+        if (!snap.hasActiveSession) return
+        SakinahOverlayEnforcer.dismiss()
+        val sessionId = snap.primarySession?.id ?: 0L
+        if (!SakinahMultiWindowLockGuard.tryAcquire(sessionId, System.currentTimeMillis())) return
+        val acc = SakinahAccessibilityService.instance
+        lifecycleScope.launch {
+            if (acc != null) {
+                runCatching { acc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME) }
+            } else {
+                runCatching {
+                    val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                        addCategory(Intent.CATEGORY_HOME)
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                    startActivity(homeIntent)
+                }
+            }
+            kotlinx.coroutines.delay(150L)
+            val locked = runCatching { SakinahDeviceAdminReceiver.tryLockScreenNow(this@SakinahBlockActivity) }.getOrDefault(false)
+            if (!locked) {
+                val decision = buildCurrentDecision(snap)
+                runCatching { startActivity(createIntent(this@SakinahBlockActivity, decision)) }
             }
         }
     }

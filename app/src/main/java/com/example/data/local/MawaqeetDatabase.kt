@@ -72,9 +72,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MedicationReminderEntity::class,
         TripPrepTaskEntity::class,
         // v11 Home-screen Notes widget pin mapping
-        WidgetNotePinEntity::class
+        WidgetNotePinEntity::class,
+        // v12 Exact parent-task completion rollback snapshots & multi-period quiet hours
+        TaskCompletionSnapshotEntity::class,
+        QuietHoursPeriodEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 abstract class MawaqeetDatabase : RoomDatabase() {
@@ -93,6 +96,7 @@ abstract class MawaqeetDatabase : RoomDatabase() {
     abstract fun occasionAttachmentDao(): OccasionAttachmentDao
     abstract fun ballighooDao(): BallighooDao
     abstract fun widgetNotePinDao(): WidgetNotePinDao
+    abstract fun quietHoursDao(): QuietHoursDao
 
     companion object {
         const val DB_NAME = "mawaqeet_local.db"
@@ -1059,6 +1063,53 @@ abstract class MawaqeetDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v11 -> v12: Adds independent Morning/Evening Adhkar daily reminder columns,
+         * exact parent-task completion rollback snapshots (`task_completion_snapshots`),
+         * and user-customizable multi-period quiet hours (`quiet_hours_periods`).
+         * Migrates any pre-existing quiet hours schedule into `quiet_hours_periods`.
+         */
+        val MIGRATION_11_12: Migration = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN morningAdhkarReminderEnabled INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN morningAdhkarReminderTime TEXT NOT NULL DEFAULT '06:00'")
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN eveningAdhkarReminderEnabled INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN eveningAdhkarReminderTime TEXT NOT NULL DEFAULT '17:00'")
+
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS task_completion_snapshots (
+                        parentTaskId INTEGER NOT NULL,
+                        childTaskId INTEGER NOT NULL,
+                        wasCompleted INTEGER NOT NULL,
+                        previousStatus TEXT NOT NULL,
+                        previousCompletedAtMillis INTEGER,
+                        capturedAtMillis INTEGER NOT NULL,
+                        PRIMARY KEY(parentTaskId, childTaskId)
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_task_completion_snapshots_parentTaskId ON task_completion_snapshots(parentTaskId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_task_completion_snapshots_childTaskId ON task_completion_snapshots(childTaskId)")
+
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS quiet_hours_periods (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        label TEXT NOT NULL,
+                        startTime TEXT NOT NULL,
+                        endTime TEXT NOT NULL,
+                        isEnabled INTEGER NOT NULL,
+                        sortOrder INTEGER NOT NULL,
+                        createdAtMillis INTEGER NOT NULL
+                    )"""
+                )
+                // Preserve any existing single quiet-hours configuration as the first editable period.
+                db.execSQL(
+                    """INSERT INTO quiet_hours_periods (label, startTime, endTime, isEnabled, sortOrder, createdAtMillis)
+                       SELECT 'فترة الهدوء الأساسية', quietHoursStart, quietHoursEnd, 1, 0, 0
+                       FROM app_settings WHERE id = 1"""
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: MawaqeetDatabase? = null
 
@@ -1079,7 +1130,8 @@ abstract class MawaqeetDatabase : RoomDatabase() {
                         MIGRATION_7_8,
                         MIGRATION_8_9,
                         MIGRATION_9_10,
-                        MIGRATION_10_11
+                        MIGRATION_10_11,
+                        MIGRATION_11_12
                     )
                     .build()
                     .also { INSTANCE = it }

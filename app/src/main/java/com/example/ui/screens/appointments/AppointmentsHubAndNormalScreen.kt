@@ -33,6 +33,7 @@ import com.example.ui.components.NearestEventCard
 import com.example.ui.components.RecurrenceConfigSection
 import com.example.ui.components.SoundPickerField
 import com.example.ui.components.mawaqeetBottomClearance
+import com.example.ui.components.mawaqeetFabBottomOffset
 import com.example.ui.theme.ApprovedAccentColors
 import com.example.ui.theme.LocalMawaqeetTokens
 import kotlinx.coroutines.delay
@@ -246,13 +247,14 @@ fun NormalAppointmentsScreen(
 
     Scaffold(
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
-        snackbarHost = { SnackbarHost(snackbarHostState, modifier = Modifier.padding(bottom = mawaqeetBottomClearance(extra = 8.dp))) },
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(snackbarHostState, modifier = Modifier.padding(bottom = mawaqeetFabBottomOffset(gap = 10.dp, insideScaffold = false))) },
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { showAdd = true },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.padding(bottom = mawaqeetBottomClearance(extra = 12.dp)).testTag("appt_add_fab")
+                modifier = Modifier.padding(bottom = mawaqeetFabBottomOffset(gap = 10.dp, insideScaffold = true)).testTag("appt_add_fab")
             ) { Icon(Icons.Rounded.Add, contentDescription = "إضافة موعد") }
         }
     ) { innerPad ->

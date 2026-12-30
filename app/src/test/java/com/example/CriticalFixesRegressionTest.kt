@@ -271,13 +271,15 @@ class CriticalFixesRegressionTest {
             assertNotNull("Prayer widget style=$style must inflate", inflated)
         }
 
+        val todayIso = com.example.data.local.MawaqeetRepository.todayIso(settings.timeZoneId)
         val tasksRv = MawaqeetTasksWidget.buildRemoteViews(
             context,
             settings,
-            listOf(TaskEntity(id = 11L, title = "مراجعة الدرس", isCompleted = false))
+            listOf(TaskEntity(id = 11L, title = "مراجعة الدرس", dueDateIso = todayIso, isCompleted = false)),
+            todayIso
         )
         val tasksView = tasksRv.apply(context, parent)
-        assertEquals("1", tasksView.findViewById<TextView>(R.id.widget_tasks_count).text.toString())
+        assertEquals("1/1", tasksView.findViewById<TextView>(R.id.widget_tasks_count).text.toString())
 
         val lockedNote = NoteEntity(
             id = 7L,

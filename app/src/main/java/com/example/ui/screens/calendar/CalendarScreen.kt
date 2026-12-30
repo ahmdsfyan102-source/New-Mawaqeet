@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -56,6 +57,7 @@ import com.example.ui.components.MawaqeetSearchField
 import com.example.ui.components.RecurrenceConfigSection
 import com.example.ui.components.SoundPickerField
 import com.example.ui.components.mawaqeetBottomClearance
+import com.example.ui.components.mawaqeetFabBottomOffset
 import com.example.ui.theme.*
 import java.time.Instant
 import java.time.LocalDate
@@ -135,7 +137,8 @@ fun CalendarScreen(
     var didToggleThisGesture by remember { mutableStateOf(false) }
 
     var anchorMillis by remember { mutableLongStateOf(startOfDay(System.currentTimeMillis(), tz)) }
-    var selectedDayMillis by remember { mutableLongStateOf(startOfDay(System.currentTimeMillis(), tz)) }
+    var selectedDayMillis by remember { mutableStateOf<Long?>(startOfDay(System.currentTimeMillis(), tz)) }
+    val effectiveSelectedDayMillis = selectedDayMillis ?: anchorMillis
     var showAddBlockDialog by remember { mutableStateOf(false) }
     var showCategoriesDialog by remember { mutableStateOf(false) }
     var showCalendarSettings by remember { mutableStateOf(false) }
@@ -211,7 +214,7 @@ fun CalendarScreen(
     if (showAddBlockDialog || editingBlock != null) {
         val currentEdit = editingBlock
         TimeBlockEditorDialog(
-            initialDayMillis = selectedDayMillis,
+            initialDayMillis = effectiveSelectedDayMillis,
             existing = currentEdit,
             prefilledRangeMillis = prefilledCreateRange,
             categories = categories,
@@ -453,7 +456,11 @@ fun CalendarScreen(
                             IconButton(
                                 onClick = {
                                     anchorMillis = shiftAnchor(anchorMillis, activeViewMode, -1, tz)
-                                    if (activeViewMode == "DAY") selectedDayMillis = anchorMillis
+                                    if (activeViewMode == "DAY") {
+                                        selectedDayMillis = anchorMillis
+                                    } else if (activeType == 0 && activeViewMode == "MONTH") {
+                                        selectedDayMillis = null
+                                    }
                                 },
                                 modifier = Modifier.testTag("calendar_prev_btn")
                             ) { Icon(Icons.Rounded.ChevronRight, contentDescription = "السابق") }
@@ -467,7 +474,11 @@ fun CalendarScreen(
                             IconButton(
                                 onClick = {
                                     anchorMillis = shiftAnchor(anchorMillis, activeViewMode, +1, tz)
-                                    if (activeViewMode == "DAY") selectedDayMillis = anchorMillis
+                                    if (activeViewMode == "DAY") {
+                                        selectedDayMillis = anchorMillis
+                                    } else if (activeType == 0 && activeViewMode == "MONTH") {
+                                        selectedDayMillis = null
+                                    }
                                 },
                                 modifier = Modifier.testTag("calendar_next_btn")
                             ) { Icon(Icons.Rounded.ChevronLeft, contentDescription = "التالي") }
@@ -570,7 +581,7 @@ fun CalendarScreen(
                                 set(Calendar.DAY_OF_MONTH, 1)
                             }
                             anchorMillis = startOfDay(c.timeInMillis, tz)
-                            selectedDayMillis = anchorMillis
+                            selectedDayMillis = null
                             onUpdateSettings { it.copy(traditionalCalendarView = "MONTH") }
                         },
                         modifier = Modifier.fillMaxSize().padding(bottom = mawaqeetBottomClearance(extra = 4.dp))
@@ -590,6 +601,14 @@ fun CalendarScreen(
                         use24Hour = settings.use24Hour,
                         isDark = tokens.isDark,
                         onSelectDay = { selectedDayMillis = it },
+                        onShiftPeriod = { delta ->
+                            anchorMillis = shiftAnchor(anchorMillis, activeViewMode, delta, tz)
+                            if (activeViewMode == "DAY") {
+                                selectedDayMillis = anchorMillis
+                            } else if (activeViewMode == "MONTH") {
+                                selectedDayMillis = null
+                            }
+                        },
                         onClickEvent = { editingBlock = it },
                         onToggleTask = onToggleTask,
                         onAddBlock = { prefilledCreateRange = null; showAddBlockDialog = true },
@@ -616,7 +635,7 @@ fun CalendarScreen(
                     "MONTH" -> Box(modifier = Modifier.fillMaxSize()) {
                         BlockTimeMonthlyView(
                             anchorMillis = anchorMillis,
-                            selectedDayMillis = selectedDayMillis,
+                            selectedDayMillis = effectiveSelectedDayMillis,
                             weekStartDay = settings.weekStartDay,
                             events = expandedEvents,
                             tz = tz,
@@ -639,7 +658,7 @@ fun CalendarScreen(
                             contentColor = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
-                                .padding(bottom = mawaqeetBottomClearance(extra = 0.dp))
+                                .padding(start = 16.dp, bottom = mawaqeetFabBottomOffset(gap = 10.dp, insideScaffold = false))
                                 .testTag("timeblock_add_fab")
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = "إضافة كتلة زمنية")
@@ -648,7 +667,7 @@ fun CalendarScreen(
                     "WEEK" -> Box(modifier = Modifier.fillMaxSize()) {
                         BlockTimeWeeklyView(
                             anchorMillis = anchorMillis,
-                            selectedDayMillis = selectedDayMillis,
+                            selectedDayMillis = effectiveSelectedDayMillis,
                             weekStartDay = settings.weekStartDay,
                             startHour = settings.timeBlockStartHour.coerceIn(0, 22),
                             endHour = settings.timeBlockEndHour.coerceIn(1, 24),
@@ -679,14 +698,14 @@ fun CalendarScreen(
                             contentColor = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
-                                .padding(bottom = mawaqeetBottomClearance(extra = 0.dp))
+                                .padding(start = 16.dp, bottom = mawaqeetFabBottomOffset(gap = 10.dp, insideScaffold = false))
                                 .testTag("timeblock_add_fab")
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = "إضافة كتلة زمنية")
                         }
                     }
                     else -> TimeBlocksDayBody(
-                        selectedDayMillis = selectedDayMillis,
+                        selectedDayMillis = effectiveSelectedDayMillis,
                         startHour = settings.timeBlockStartHour.coerceIn(0, 22),
                         endHour = settings.timeBlockEndHour.coerceIn(1, 24),
                         events = expandedEvents,
@@ -753,7 +772,7 @@ private fun TraditionalCalendarBody(
     viewMode: String,
     primaryCalendarSystem: String = "GREGORIAN",
     anchorMillis: Long,
-    selectedDayMillis: Long,
+    selectedDayMillis: Long?,
     weekStartDay: Int,
     hijriOffset: Int,
     showReligiousOccasions: Boolean,
@@ -763,6 +782,7 @@ private fun TraditionalCalendarBody(
     use24Hour: Boolean,
     isDark: Boolean,
     onSelectDay: (Long) -> Unit,
+    onShiftPeriod: (Int) -> Unit = {},
     onClickEvent: (CalendarEventEntity) -> Unit,
     onToggleTask: (TaskEntity) -> Unit,
     onAddBlock: () -> Unit,
@@ -772,12 +792,13 @@ private fun TraditionalCalendarBody(
     val dayOrder = remember(weekStartDay) { BlockTimeDateHelpers.weekDayOrder(weekStartDay) }
     val zoneId = remember(tz.id) { ZoneId.of(tz.id) }
     val isHijriPrimary = primaryCalendarSystem.equals("HIJRI", ignoreCase = true)
+    val navReferenceMillis = selectedDayMillis ?: anchorMillis
 
     val displayedDays = remember(anchorMillis, selectedDayMillis, viewMode, weekStartDay, tz, hijriOffset, isHijriPrimary) {
         when (viewMode) {
-            "DAY" -> listOf(startOfDay(selectedDayMillis, tz))
+            "DAY" -> listOf(startOfDay(navReferenceMillis, tz))
             "WEEK" -> {
-                val c = Calendar.getInstance(tz).apply { timeInMillis = selectedDayMillis }
+                val c = Calendar.getInstance(tz).apply { timeInMillis = navReferenceMillis }
                 val javaTimeDow = calendarDowToJavaTime(c.get(Calendar.DAY_OF_WEEK))
                 val offset = dayOrder.indexOf(javaTimeDow).coerceAtLeast(0)
                 c.add(Calendar.DAY_OF_MONTH, -offset)
@@ -796,14 +817,18 @@ private fun TraditionalCalendarBody(
         }
     }
 
-    val selectedIso = FormatUtils.formatIsoDate(selectedDayMillis, tz.id)
+    val selectedIso = selectedDayMillis?.let { FormatUtils.formatIsoDate(it, tz.id) }
     val dayEvents = remember(events, selectedDayMillis, zoneId) {
-        val dEnd = TimeBlockTimeMath.nextDayStartMillis(selectedDayMillis, zoneId)
-        events.filter { it.endEpochMillis > selectedDayMillis && it.startEpochMillis < dEnd }
-            .sortedBy { it.startEpochMillis }
+        if (selectedDayMillis == null) emptyList()
+        else {
+            val dEnd = TimeBlockTimeMath.nextDayStartMillis(selectedDayMillis, zoneId)
+            events.filter { it.endEpochMillis > selectedDayMillis && it.startEpochMillis < dEnd }
+                .sortedBy { it.startEpochMillis }
+        }
     }
     val dayTasks = remember(tasks, selectedIso) {
-        tasks.filter { it.dueDateIso == selectedIso }
+        if (selectedIso == null) emptyList()
+        else tasks.filter { it.dueDateIso == selectedIso }
             .sortedWith(compareBy({ it.isCompleted }, { !it.hasTime }, { it.dueTimeHour ?: 99 }, { it.id }))
     }
 
@@ -833,7 +858,33 @@ private fun TraditionalCalendarBody(
                     HijriCalendar.fromEpochMillis(anchorMillis, tz.id, hijriOffset)
                 }
                 val rows = displayedDays.chunked(7)
-                MawaqeetCard(contentPadding = 6.dp, modifier = Modifier.fillMaxWidth()) {
+                var swipeTotalDx by remember { mutableFloatStateOf(0f) }
+                val swipeThresholdPx = with(LocalDensity.current) { 56.dp.toPx() }
+                MawaqeetCard(
+                    contentPadding = 6.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(viewMode, swipeThresholdPx) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { swipeTotalDx = 0f },
+                                onDragCancel = { swipeTotalDx = 0f },
+                                onDragEnd = {
+                                    // RTL convention: drag right (dx > 0) advances to next month (+1),
+                                    // drag left (dx < 0) returns to previous month (-1), matching chevrons.
+                                    if (swipeTotalDx >= swipeThresholdPx) {
+                                        onShiftPeriod(+1)
+                                    } else if (swipeTotalDx <= -swipeThresholdPx) {
+                                        onShiftPeriod(-1)
+                                    }
+                                    swipeTotalDx = 0f
+                                },
+                                onHorizontalDrag = { _, dragAmount ->
+                                    swipeTotalDx += dragAmount
+                                }
+                            )
+                        }
+                        .testTag("calendar_month_swipe_grid")
+                ) {
                     rows.forEach { week ->
                         Row(modifier = Modifier.fillMaxWidth()) {
                             week.forEach { dayMs ->
@@ -898,18 +949,87 @@ private fun TraditionalCalendarBody(
                 }
             }
         }
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+        if (selectedDayMillis == null) {
+            item(key = "calendar_no_selection_prompt") {
+                MawaqeetCard(
+                    contentPadding = 14.dp,
+                    modifier = Modifier.fillMaxWidth().testTag("calendar_select_day_prompt")
                 ) {
-                    Text(
-                        "المواعيد (${FormatUtils.formatDateShortAr(selectedDayMillis, tz.id)})",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    TextButton(onClick = onAddBlock) { Text("+ إضافة") }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.TouchApp,
+                            contentDescription = null,
+                            tint = tokens.goldText,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text(
+                            "اختر يوماً من التقويم لعرض تفاصيله ومواعيده",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = tokens.secondaryText
+                        )
+                    }
+                }
+            }
+        } else {
+            item(key = "calendar_selected_day_summary") {
+                val selCal = remember(selectedDayMillis, tz) {
+                    Calendar.getInstance(tz).apply { timeInMillis = selectedDayMillis }
+                }
+                val dayNameAr = remember(selCal) {
+                    when (selCal.get(Calendar.DAY_OF_WEEK)) {
+                        Calendar.SATURDAY -> "السبت"
+                        Calendar.SUNDAY -> "الأحد"
+                        Calendar.MONDAY -> "الاثنين"
+                        Calendar.TUESDAY -> "الثلاثاء"
+                        Calendar.WEDNESDAY -> "الأربعاء"
+                        Calendar.THURSDAY -> "الخميس"
+                        Calendar.FRIDAY -> "الجمعة"
+                        else -> ""
+                    }
+                }
+                val gregFull = remember(selCal) {
+                    val d = selCal.get(Calendar.DAY_OF_MONTH)
+                    val m = HijriCalendar.gregorianMonthNamesAr[selCal.get(Calendar.MONTH)]
+                    val y = selCal.get(Calendar.YEAR)
+                    "$d $m $y م"
+                }
+                val hijriFull = remember(selectedDayMillis, tz.id, hijriOffset) {
+                    HijriCalendar.fromEpochMillis(selectedDayMillis, tz.id, hijriOffset).formattedAr()
+                }
+                MawaqeetCard(
+                    tintColor = tokens.goldContainer.copy(alpha = if (tokens.isDark) 0.4f else 0.65f),
+                    borderColor = tokens.gold.copy(alpha = 0.45f),
+                    contentPadding = 12.dp,
+                    modifier = Modifier.fillMaxWidth().testTag("calendar_selected_day_card")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = dayNameAr,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = tokens.onGoldContainer
+                            )
+                            Text(
+                                text = gregFull,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.primaryText
+                            )
+                            Text(
+                                text = hijriFull,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.goldText
+                            )
+                        }
+                        TextButton(onClick = onAddBlock) { Text("+ إضافة") }
+                    }
                 }
             }
             val selectedRelOcc = if (showReligiousOccasions) ReligiousOccasions.forDay(selectedDayMillis, tz.id, hijriOffset) else emptyList()
@@ -982,6 +1102,7 @@ private fun TraditionalCalendarBody(
                     }
                 }
             }
+        }
     }
 }
 
@@ -1312,7 +1433,7 @@ private fun TimeBlocksDayBody(
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(bottom = mawaqeetBottomClearance(extra = 0.dp))
+                    .padding(start = 16.dp, bottom = mawaqeetFabBottomOffset(gap = 10.dp, insideScaffold = false))
                     .testTag("timeblock_add_fab")
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = "إضافة كتلة زمنية")
@@ -1576,7 +1697,7 @@ private fun TimeBlockEditorDialog(
                             FilterChip(
                                 selected = shakeOnlyMode.equals(modeKey, ignoreCase = true),
                                 onClick = { shakeOnlyMode = modeKey },
-                                label = { Text(modeLabel, maxLines = 1) },
+                                label = { Text(modeLabel, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) },
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                     .testTag("block_shake_only_$modeKey")
                             )
@@ -1690,15 +1811,23 @@ private fun CalendarSettingsDialog(
         onDismissRequest = onDismiss,
         title = { Text("إعدادات التقويم") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text("إظهار المناسبات الدينية المحسوبة", modifier = Modifier.weight(1f))
                     Switch(checked = settings.showReligiousOccasions, onCheckedChange = { onUpdateSettings { s -> s.copy(showReligiousOccasions = it) } })
                 }
                 Text("الاحتفاظ بالمواعيد الماضية", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                     listOf("RETAIN_ALL" to "الاحتفاظ", "AUTO_DELETE" to "حذف تلقائي", "MANUAL" to "يدوي").forEach { (k, l) ->
-                        FilterChip(selected = settings.calendarPastRetentionMode == k, onClick = { onUpdateSettings { s -> s.copy(calendarPastRetentionMode = k) } }, label = { Text(l) }, modifier = Modifier.heightIn(min = 48.dp))
+                        FilterChip(
+                            selected = settings.calendarPastRetentionMode == k,
+                            onClick = { onUpdateSettings { s -> s.copy(calendarPastRetentionMode = k) } },
+                            label = { Text(l, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        )
                     }
                 }
                 Text("نطاق ساعات الكتل الزمنية (${settings.timeBlockStartHour}:00 - ${settings.timeBlockEndHour}:00)", style = MaterialTheme.typography.labelMedium)

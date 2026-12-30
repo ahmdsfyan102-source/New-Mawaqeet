@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.CustomSoundEntity
@@ -822,7 +823,7 @@ private fun PrayerNotificationEditorDialog(
                         FilterChip(
                             selected = triggerType == k,
                             onClick = { triggerType = k },
-                            label = { Text(lbl, maxLines = 1) },
+                            label = { Text(lbl, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                         )
                     }
@@ -841,7 +842,7 @@ private fun PrayerNotificationEditorDialog(
                         FilterChip(
                             selected = alertMode == k,
                             onClick = { alertMode = k },
-                            label = { Text(lbl, maxLines = 1) },
+                            label = { Text(lbl, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                         )
                     }
@@ -872,7 +873,7 @@ private fun PrayerNotificationEditorDialog(
                         FilterChip(
                             selected = shakeOnlyMode.equals(modeKey, ignoreCase = true),
                             onClick = { shakeOnlyMode = modeKey },
-                            label = { Text(modeLabel, maxLines = 1) },
+                            label = { Text(modeLabel, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                 .testTag("prayer_notif_shake_only_$modeKey")
                         )

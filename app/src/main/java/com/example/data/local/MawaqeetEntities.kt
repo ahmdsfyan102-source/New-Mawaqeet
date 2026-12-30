@@ -59,6 +59,11 @@ data class AppSettingsEntity(
     val quietHoursExemptCsv: String = "PRAYER,MEDICATION,SAKINAH",
     val hideSensitiveNotifContent: Boolean = false,
     val announcementsEnabled: Boolean = false,
+    // Independent Morning & Evening Adhkar daily reminders
+    val morningAdhkarReminderEnabled: Boolean = false,
+    val morningAdhkarReminderTime: String = "06:00",
+    val eveningAdhkarReminderEnabled: Boolean = false,
+    val eveningAdhkarReminderTime: String = "17:00",
     // Home & Bottom Navigation customization
     val homeGridLayout: String = "THREE_COL", // THREE_COL | TWO_COL
     val homeOrderCsv: String = DEFAULT_HOME_ORDER_CSV,

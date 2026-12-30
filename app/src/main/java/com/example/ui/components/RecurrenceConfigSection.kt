@@ -16,9 +16,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.recurrence.*
 import com.example.ui.theme.LocalMawaqeetTokens
@@ -120,7 +123,10 @@ fun RecurrenceConfigSection(
                     text = rule.summaryAr(),
                     style = MaterialTheme.typography.labelSmall,
                     color = tokens.goldText,
-                    maxLines = 1
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
             }
         }
@@ -194,42 +200,17 @@ fun RecurrenceConfigSection(
             }
 
             // Weekday multi-select (RTL Arabic order starting Saturday=6)
+            // Responsive: all 7 days are always visible without clipping or hiding.
             if (showWeekdays) {
                 Text("أيام الأسبوع", style = MaterialTheme.typography.labelMedium, color = tokens.secondaryText)
-                val rtlWeekOrder = listOf(6, 7, 1, 2, 3, 4, 5) // Sat..Fri
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    rtlWeekOrder.forEach { jtDow ->
-                        val active = jtDow in selectedWeekdays
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(if (active) tokens.gold else MaterialTheme.colorScheme.surface)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (active) tokens.gold else tokens.cardBorderColor,
-                                    shape = CircleShape
-                                )
-                                .clickable {
-                                    val next = if (active) selectedWeekdays - jtDow else selectedWeekdays + jtDow
-                                    onRuleChange(rule.copy(weekdaysCsv = next.sorted().joinToString(",")))
-                                }
-                                .testTag("recurrence_day_$jtDow"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = RecurrenceRule.weekdayShortAr(jtDow),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
+                ResponsiveWeekdaySelector(
+                    selectedDays = selectedWeekdays,
+                    onToggleDay = { jtDow ->
+                        val next = if (jtDow in selectedWeekdays) selectedWeekdays - jtDow else selectedWeekdays + jtDow
+                        onRuleChange(rule.copy(weekdaysCsv = next.sorted().joinToString(",")))
+                    },
+                    testTagPrefix = "recurrence_day"
+                )
             }
 
             // Missing-day policy for monthly recurrence
@@ -240,30 +221,63 @@ fun RecurrenceConfigSection(
                         FilterChip(
                             selected = rule.missingDayPolicy == p.id,
                             onClick = { onRuleChange(rule.copy(missingDayPolicy = p.id)) },
-                            label = { Text(p.labelAr, maxLines = 1) },
+                            label = {
+                                Text(
+                                    p.labelAr,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                         )
                     }
                 }
             }
 
-            // Start & End Date Bounds
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
-                    onClick = { showStartPicker = true },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("recurrence_start_date_btn")
-                ) {
-                    Text("البدء: $activeStartIso", maxLines = 1, style = MaterialTheme.typography.labelSmall)
-                }
-                OutlinedButton(
-                    onClick = { showEndPicker = true },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("recurrence_end_date_btn")
-                ) {
-                    Text(
-                        text = if (!rule.endDateIso.isNullOrBlank()) "الانتهاء: ${rule.endDateIso}" else "الانتهاء: بلا نهاية",
-                        maxLines = 1,
-                        style = MaterialTheme.typography.labelSmall
-                    )
+            // Start & End Date Bounds (stack cleanly on narrow dialog widths)
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val stackDates = maxWidth < 280.dp
+                if (stackDates) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { showStartPicker = true },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("recurrence_start_date_btn")
+                        ) {
+                            Text("البدء: $activeStartIso", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                        }
+                        OutlinedButton(
+                            onClick = { showEndPicker = true },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("recurrence_end_date_btn")
+                        ) {
+                            Text(
+                                text = if (!rule.endDateIso.isNullOrBlank()) "الانتهاء: ${rule.endDateIso}" else "الانتهاء: بلا نهاية",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { showStartPicker = true },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("recurrence_start_date_btn")
+                        ) {
+                            Text("البدء: $activeStartIso", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                        }
+                        OutlinedButton(
+                            onClick = { showEndPicker = true },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("recurrence_end_date_btn")
+                        ) {
+                            Text(
+                                text = if (!rule.endDateIso.isNullOrBlank()) "الانتهاء: ${rule.endDateIso}" else "الانتهاء: بلا نهاية",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
                 }
             }
 
@@ -278,5 +292,128 @@ fun RecurrenceConfigSection(
                 }
             }
         }
+    }
+}
+
+private fun weekdayCompactAr(javaTimeDow: Int): String = when (javaTimeDow) {
+    1 -> "اثنين"
+    2 -> "ثلاثاء"
+    3 -> "أربعاء"
+    4 -> "خميس"
+    5 -> "جمعة"
+    6 -> "سبت"
+    else -> "أحد"
+}
+
+/**
+ * Reusable 7-day RTL weekday selector (Saturday..Friday) that guarantees all 7 days
+ * stay visible and tappable across compact phones, dialogs, tablets, and large font scales.
+ */
+@Composable
+fun ResponsiveWeekdaySelector(
+    selectedDays: Set<Int>,
+    onToggleDay: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    testTagPrefix: String = "recurrence_day"
+) {
+    val rtlWeekOrder = remember { listOf(6, 7, 1, 2, 3, 4, 5) } // Sat..Fri
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val useTwoRows = maxWidth < 310.dp || fontScale >= 1.25f
+        if (!useTwoRows) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                rtlWeekOrder.forEach { jtDow ->
+                    WeekdaySelectorChip(
+                        label = RecurrenceRule.weekdayShortAr(jtDow),
+                        active = jtDow in selectedDays,
+                        onClick = { onToggleDay(jtDow) },
+                        compactLabel = false,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("${testTagPrefix}_$jtDow")
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    rtlWeekOrder.take(4).forEach { jtDow ->
+                        WeekdaySelectorChip(
+                            label = weekdayCompactAr(jtDow),
+                            active = jtDow in selectedDays,
+                            onClick = { onToggleDay(jtDow) },
+                            compactLabel = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("${testTagPrefix}_$jtDow")
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    rtlWeekOrder.drop(4).forEach { jtDow ->
+                        WeekdaySelectorChip(
+                            label = weekdayCompactAr(jtDow),
+                            active = jtDow in selectedDays,
+                            onClick = { onToggleDay(jtDow) },
+                            compactLabel = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("${testTagPrefix}_$jtDow")
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun WeekdaySelectorChip(
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    compactLabel: Boolean = false
+) {
+    val tokens = LocalMawaqeetTokens.current
+    val shape = RoundedCornerShape(tokens.corners.small)
+    val bgColor = if (active) tokens.gold else MaterialTheme.colorScheme.surface
+    val contentColor = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+    val borderColor = if (active) tokens.gold else tokens.cardBorderColor
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(bgColor)
+            .border(1.dp, borderColor, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = if (compactLabel) 3.dp else 2.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = if (compactLabel) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            color = contentColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
     }
 }

@@ -33,6 +33,7 @@ import com.example.domain.format.FormatUtils
 import com.example.domain.recurrence.RecurrenceRule
 import com.example.platform.PdfExporter
 import com.example.ui.components.CircularTimePickerDialog
+import com.example.ui.components.CompactDatePickerField
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.mawaqeetBottomClearance
 import com.example.ui.components.MawaqeetEmptyState
@@ -43,6 +44,7 @@ import com.example.ui.components.SoundPickerField
 import com.example.ui.theme.*
 import kotlinx.coroutines.delay
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Calendar
 import java.util.TimeZone
@@ -193,6 +195,9 @@ fun StudyScreen(
             use24Hour = settings.use24Hour,
             isDark = tokens.isDark,
             tz = tz,
+            primaryCalendarSystem = settings.primaryCalendarSystem,
+            hijriOffsetDays = settings.hijriOffset,
+            weekStartDay = settings.weekStartDay,
             customSounds = customSounds,
             onAddCustomSound = onAddCustomSound,
             onRemoveCustomSound = onRemoveCustomSound,
@@ -591,7 +596,10 @@ private fun SubjectEditorDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null) "مادة جديدة" else "تعديل المادة") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("اسم المادة") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = emoji, onValueChange = { emoji = it.take(2) }, label = { Text("رمز تعبيري اختياري (إيموجي)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Text("الأيقونة", style = MaterialTheme.typography.labelMedium)
@@ -641,6 +649,9 @@ private fun StudyItemEditorDialog(
     use24Hour: Boolean,
     isDark: Boolean,
     tz: TimeZone,
+    primaryCalendarSystem: String,
+    hijriOffsetDays: Int,
+    weekStartDay: Int,
     customSounds: List<CustomSoundEntity>,
     onAddCustomSound: (CustomSoundEntity) -> Unit,
     onRemoveCustomSound: (CustomSoundEntity) -> Unit,
@@ -653,14 +664,17 @@ private fun StudyItemEditorDialog(
     var colorKey by remember { mutableStateOf(existing?.colorKey ?: ApprovedAccentColors[1].key) }
     var selectedSubIds by remember { mutableStateOf(existingSubjectIds.toSet()) }
     var selectedSakinahId by remember { mutableStateOf(existing?.sakinahPresetId) }
-    val initCal = remember { Calendar.getInstance(tz).apply { timeInMillis = existing?.startEpochMillis ?: (System.currentTimeMillis() + 3_600_000L) } }
+    val initMillis = remember { existing?.startEpochMillis ?: (System.currentTimeMillis() + 3_600_000L) }
+    val initCal = remember { Calendar.getInstance(tz).apply { timeInMillis = initMillis } }
+    var selectedDate by remember {
+        mutableStateOf(
+            Instant.ofEpochMilli(initMillis).atZone(ZoneId.of(tz.id)).toLocalDate()
+        )
+    }
     var hour by remember { mutableIntStateOf(initCal.get(Calendar.HOUR_OF_DAY)) }
     var minute by remember { mutableIntStateOf(initCal.get(Calendar.MINUTE)) }
     var pickTime by remember { mutableStateOf(false) }
-    val defaultDateIso = remember(existing?.startEpochMillis, tz) {
-        Instant.ofEpochMilli(existing?.startEpochMillis ?: System.currentTimeMillis())
-            .atZone(ZoneId.of(tz.id)).toLocalDate().toString()
-    }
+    val defaultDateIso = remember(selectedDate) { selectedDate.toString() }
     var recRule by remember {
         mutableStateOf(
             RecurrenceRule(
@@ -693,6 +707,15 @@ private fun StudyItemEditorDialog(
                 if (itemType == "EXAM" || itemType == "ASSIGNMENT" || itemType == "PROJECT") {
                     OutlinedTextField(value = score, onValueChange = { score = it }, label = { Text("الدرجة (اختياري)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
+                CompactDatePickerField(
+                    label = "التاريخ",
+                    selectedDate = selectedDate,
+                    primaryCalendarSystem = primaryCalendarSystem,
+                    hijriOffsetDays = hijriOffsetDays,
+                    weekStartDay = weekStartDay,
+                    onSelect = { selectedDate = it },
+                    testTag = "study_item_date"
+                )
                 OutlinedButton(onClick = { pickTime = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text("الوقت: ${FormatUtils.formatHourMinute(hour, minute, use24Hour)}")
                 }
@@ -741,8 +764,8 @@ private fun StudyItemEditorDialog(
             Button(
                 onClick = {
                     val cal = Calendar.getInstance(tz).apply {
-                        timeInMillis = existing?.startEpochMillis ?: System.currentTimeMillis()
-                        set(Calendar.HOUR_OF_DAY, hour); set(Calendar.MINUTE, minute); set(Calendar.SECOND, 0)
+                        set(selectedDate.year, selectedDate.monthValue - 1, selectedDate.dayOfMonth, hour, minute, 0)
+                        set(Calendar.MILLISECOND, 0)
                     }
                     val item = existing?.copy(
                         title = title.trim(), description = desc.trim(), scoreText = score.trim(),

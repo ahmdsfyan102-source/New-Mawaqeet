@@ -25,6 +25,7 @@ class MawaqeetExtendedRepository(
     private val settingsDao = db.settingsDao()
     private val occasionAttDao = db.occasionAttachmentDao()
     private val ballighooDao = db.ballighooDao()
+    private val quietHoursDao = db.quietHoursDao()
     private val defaultsInitializationGate = SuspendOnceGate()
 
     // Streams
@@ -65,6 +66,7 @@ class MawaqeetExtendedRepository(
     val backupsFlow: Flow<List<BackupMetadataEntity>> = sysDao.observeBackups()
     val occasionAttachmentsFlow: Flow<List<OccasionAttachmentEntity>> = occasionAttDao.observeAll()
     val ballighooItemsFlow: Flow<List<BallighooItemEntity>> = ballighooDao.observeAll()
+    val quietHoursPeriodsFlow: Flow<List<QuietHoursPeriodEntity>> = quietHoursDao.observeAll()
 
     suspend fun ensureDefaults() = defaultsInitializationGate.run {
         db.withTransaction {
@@ -405,7 +407,131 @@ class MawaqeetExtendedRepository(
                 }
             }
             if (softTrash) tasksExtDao.trashTask(task.id, now) else calDao.deleteTask(task)
+            tasksExtDao.clearSnapshotsTouchingTask(task.id)
         }
+    }
+
+    /**
+     * Transaction-safe completion toggle with exact descendant snapshot & rollback.
+     * Returns all task IDs whose completion state changed (for alarm scheduling / widget refresh).
+     */
+    suspend fun toggleTaskCompletionWithSnapshot(taskId: Long, markCompleted: Boolean): List<Long> {
+        return db.withTransaction {
+            val allActive = tasksExtDao.getAllActiveTasksOnce()
+            val byId = allActive.associateBy { it.id }
+            val root = byId[taskId] ?: return@withTransaction emptyList()
+            val childrenByParent = allActive.groupBy { it.parentTaskId }
+            val now = System.currentTimeMillis()
+            val changedIds = mutableListOf<Long>()
+
+            val savedSnapshots = if (!markCompleted) {
+                tasksExtDao.getSnapshotsForParentOnce(taskId)
+            } else {
+                emptyList()
+            }
+            // Capture existing snapshots for markCompleted before clearing any ancestor row touching taskId.
+            val existingForParent = if (markCompleted) {
+                tasksExtDao.getSnapshotsForParentOnce(taskId)
+            } else {
+                emptyList()
+            }
+            // Clear ancestor snapshot rows targeting this task because the user explicitly toggled it.
+            tasksExtDao.clearSnapshotsTouchingTask(taskId)
+
+            if (markCompleted) {
+                val descendants = collectDescendants(taskId, childrenByParent)
+                if (descendants.isNotEmpty()) {
+                    if (existingForParent.isEmpty()) {
+                        val snapshots = descendants.map { child ->
+                            TaskCompletionSnapshotEntity(
+                                parentTaskId = taskId,
+                                childTaskId = child.id,
+                                wasCompleted = child.isCompleted,
+                                previousStatus = child.status,
+                                previousCompletedAtMillis = child.completedAtMillis,
+                                capturedAtMillis = now
+                            )
+                        }
+                        tasksExtDao.insertSnapshots(snapshots)
+                    } else {
+                        // Preserve original snapshot if already captured before this call.
+                        tasksExtDao.insertSnapshots(existingForParent)
+                    }
+                    descendants.forEach { child ->
+                        if (!child.isCompleted || child.status != "COMPLETED") {
+                            tasksExtDao.updateTaskCompletionState(
+                                taskId = child.id,
+                                isCompleted = true,
+                                status = "COMPLETED",
+                                completedAtMillis = child.completedAtMillis ?: now
+                            )
+                            changedIds.add(child.id)
+                        }
+                    }
+                }
+                tasksExtDao.updateTaskCompletionState(
+                    taskId = root.id,
+                    isCompleted = true,
+                    status = "COMPLETED",
+                    completedAtMillis = root.completedAtMillis ?: now
+                )
+                changedIds.add(root.id)
+            } else {
+                tasksExtDao.updateTaskCompletionState(
+                    taskId = root.id,
+                    isCompleted = false,
+                    status = if (root.status == "COMPLETED") "TODO" else root.status,
+                    completedAtMillis = null
+                )
+                changedIds.add(root.id)
+
+                savedSnapshots.forEach { snap ->
+                    val child = byId[snap.childTaskId] ?: return@forEach
+                    val restoredStatus = if (snap.wasCompleted) {
+                        snap.previousStatus.ifBlank { "COMPLETED" }
+                    } else {
+                        if (snap.previousStatus == "COMPLETED") "TODO" else snap.previousStatus
+                    }
+                    tasksExtDao.updateTaskCompletionState(
+                        taskId = child.id,
+                        isCompleted = snap.wasCompleted,
+                        status = restoredStatus,
+                        completedAtMillis = if (snap.wasCompleted) snap.previousCompletedAtMillis else null
+                    )
+                    changedIds.add(child.id)
+                }
+            }
+            changedIds.distinct()
+        }
+    }
+
+    suspend fun clearTaskSnapshotsFor(taskId: Long) = tasksExtDao.clearSnapshotsTouchingTask(taskId)
+
+    // ==================== MULTI-PERIOD QUIET HOURS ====================
+    suspend fun upsertQuietHoursPeriod(period: QuietHoursPeriodEntity): Long = quietHoursDao.upsert(period)
+    suspend fun deleteQuietHoursPeriod(period: QuietHoursPeriodEntity) = quietHoursDao.delete(period)
+    suspend fun getAllQuietHoursPeriodsOnce(): List<QuietHoursPeriodEntity> = quietHoursDao.getAllOnce()
+
+    private fun collectDescendants(
+        rootId: Long,
+        childrenByParent: Map<Long?, List<TaskEntity>>
+    ): List<TaskEntity> {
+        val result = mutableListOf<TaskEntity>()
+        val visited = HashSet<Long>()
+        visited.add(rootId)
+        val queue = ArrayDeque<Long>()
+        childrenByParent[rootId].orEmpty().forEach { queue.add(it.id) }
+        val byId = childrenByParent.values.flatten().associateBy { it.id }
+        while (queue.isNotEmpty()) {
+            val id = queue.removeFirst()
+            if (!visited.add(id)) continue
+            val task = byId[id] ?: continue
+            result.add(task)
+            childrenByParent[id].orEmpty().forEach { child ->
+                if (child.id !in visited) queue.add(child.id)
+            }
+        }
+        return result
     }
 
     suspend fun restoreTask(task: TaskEntity) = tasksExtDao.restoreTask(task.id)
@@ -475,7 +601,8 @@ class MawaqeetExtendedRepository(
                 "prayer_notifications", "medication_reminders",
                 "sakinah_app_lists", "sakinah_presets", "sakinah_schedules", "sakinah_active_sessions",
                 "sakinah_blocked_websites", "sakinah_daily_limits",
-                "tasbeeh_items", "dhikr_items", "ballighoo_items", "notification_groups"
+                "tasbeeh_items", "dhikr_items", "ballighoo_items", "notification_groups",
+                "task_completion_snapshots", "quiet_hours_periods"
             )
             val sdb = db.openHelper.writableDatabase
             tables.forEach { sdb.execSQL("DELETE FROM $it") }

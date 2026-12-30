@@ -284,6 +284,7 @@ object SakinahSessionAuthority {
 
         if (primary == null) {
             SakinahOverlayEnforcer.dismiss()
+            SakinahMultiWindowLockGuard.reset()
             SakinahGuardService.stop(context)
         } else {
             SakinahGuardService.ensureRunning(context)

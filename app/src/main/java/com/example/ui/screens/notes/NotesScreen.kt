@@ -48,13 +48,14 @@ import com.example.platform.PdfExporter
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.MawaqeetSearchField
 import com.example.ui.components.mawaqeetBottomClearance
+import com.example.ui.components.mawaqeetFabBottomOffset
 import com.example.ui.theme.ContrastUtils
 import com.example.ui.theme.EspressoBrown
 import com.example.ui.theme.LocalMawaqeetTokens
 import kotlin.math.abs
 
 /**
- * Google Keep-inspired Notes workspace adapted to MAWAQEET's Arabic RTL visual identity:
+ * MAWAQEET Notes workspace adapted to Arabic RTL visual identity:
  * - Clean staggered masonry grid / list presentation with unmistakable card separation
  * - Natural card previews (rich formatted text, checklist items, inline tables, drawings)
  * - Expandable (+) creation menu: Text Note, Checklist, Drawing
@@ -176,7 +177,7 @@ fun NotesScreen(
         } else {
             isCreating = false
             editorOpensDrawing = false
-            editorStartsInEditMode = false // Google Keep rule: ALWAYS open existing notes in View Mode!
+            editorStartsInEditMode = false // Always open existing notes in View Mode first
             openedNote = note
         }
     }
@@ -354,7 +355,7 @@ fun NotesScreen(
                 .fillMaxSize()
                 .padding(horizontal = tokens.spacing.screenPadding)
         ) {
-            // Top Google Keep-style search bar with inline View toggle & Folders
+            // Top search bar with inline View toggle & Folders
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -470,7 +471,7 @@ fun NotesScreen(
                             )
                         }
                         items(pinnedNotes, key = { it.id }) { note ->
-                            KeepNoteCard(
+                            MawaqeetNoteCard(
                                 note = note,
                                 isDark = tokens.isDark,
                                 timeZoneId = settings.timeZoneId,
@@ -495,7 +496,7 @@ fun NotesScreen(
                         }
                     }
                     items(otherNotes, key = { it.id }) { note ->
-                        KeepNoteCard(
+                        MawaqeetNoteCard(
                             note = note,
                             isDark = tokens.isDark,
                             timeZoneId = settings.timeZoneId,
@@ -519,7 +520,7 @@ fun NotesScreen(
                             Text("المثبتة", style = MaterialTheme.typography.labelMedium, color = tokens.secondaryText, fontWeight = FontWeight.SemiBold)
                         }
                         items(pinnedNotes, key = { it.id }) { note ->
-                            KeepNoteCard(
+                            MawaqeetNoteCard(
                                 note = note,
                                 isDark = tokens.isDark,
                                 timeZoneId = settings.timeZoneId,
@@ -538,7 +539,7 @@ fun NotesScreen(
                         }
                     }
                     items(otherNotes, key = { it.id }) { note ->
-                        KeepNoteCard(
+                        MawaqeetNoteCard(
                             note = note,
                             isDark = tokens.isDark,
                             timeZoneId = settings.timeZoneId,
@@ -554,7 +555,7 @@ fun NotesScreen(
             }
         }
 
-        // Scrim when Google Keep expandable (+) creation menu is open
+        // Scrim when expandable (+) creation menu is open
         AnimatedVisibility(
             visible = showCreateMenu,
             enter = fadeIn(),
@@ -573,13 +574,13 @@ fun NotesScreen(
             )
         }
 
-        // Google Keep Expandable (+) Creation Menu (Text Note, Checklist, Drawing)
+        // Expandable (+) Creation Menu (Text Note, Checklist, Drawing)
         Column(
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = mawaqeetBottomClearance(extra = 8.dp))
+                .padding(end = 20.dp, bottom = mawaqeetFabBottomOffset(gap = 10.dp, insideScaffold = false))
         ) {
             AnimatedVisibility(
                 visible = showCreateMenu,
@@ -659,7 +660,7 @@ private fun CreateSpeedDialOption(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun KeepNoteCard(
+private fun MawaqeetNoteCard(
     note: NoteEntity,
     isDark: Boolean,
     timeZoneId: String,
@@ -703,7 +704,7 @@ private fun KeepNoteCard(
             .testTag("note_card_${note.id}"),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Optional Title Row (just like Google Keep — omitted when title is blank!)
+        // Optional Title Row (omitted when title is blank)
         val showTitle = when {
             note.isLocked && note.lockVisibilityMode == "ANONYMOUS" -> "ملاحظة مقفلة"
             note.title.isNotBlank() -> note.title

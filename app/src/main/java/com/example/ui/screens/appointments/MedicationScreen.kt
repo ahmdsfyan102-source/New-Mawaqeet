@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.*
 import com.example.domain.format.FormatUtils
@@ -27,8 +28,10 @@ import com.example.ui.components.CompactDatePickerField
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.NearestEventCard
+import com.example.ui.components.ResponsiveWeekdaySelector
 import com.example.ui.components.SoundPickerField
 import com.example.ui.components.mawaqeetBottomClearance
+import com.example.ui.components.mawaqeetFabBottomOffset
 import com.example.ui.theme.LocalMawaqeetTokens
 import java.time.LocalDate
 import java.time.LocalTime
@@ -400,7 +403,7 @@ fun MedicationScreen(
             contentColor = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 20.dp, bottom = mawaqeetBottomClearance(extra = 0.dp))
+                .padding(start = 20.dp, bottom = mawaqeetFabBottomOffset(gap = 10.dp, insideScaffold = false))
                 .testTag("medication_add_fab")
         ) { Icon(Icons.Rounded.Add, contentDescription = "إضافة دواء") }
     }
@@ -481,7 +484,7 @@ private fun MedicationEditorDialog(
                         FilterChip(
                             selected = pattern == k,
                             onClick = { pattern = k },
-                            label = { Text(lbl, maxLines = 1) },
+                            label = { Text(lbl, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                         )
                     }
@@ -670,17 +673,13 @@ private fun MedicationReminderEditorDialog(
                     }
                 }
                 if (recurrenceType == "WEEKLY") {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        items(WeekdayLabels) { (dVal, dName) ->
-                            val sel = dVal in selectedDays
-                            FilterChip(
-                                selected = sel,
-                                onClick = { selectedDays = if (sel) selectedDays - dVal else selectedDays + dVal },
-                                label = { Text(dName) },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            )
-                        }
-                    }
+                    ResponsiveWeekdaySelector(
+                        selectedDays = selectedDays,
+                        onToggleDay = { dVal ->
+                            selectedDays = if (dVal in selectedDays) selectedDays - dVal else selectedDays + dVal
+                        },
+                        testTagPrefix = "med_rem_day"
+                    )
                 }
                 if (recurrenceType == "MONTHLY") {
                     OutlinedTextField(
@@ -738,7 +737,7 @@ private fun MedicationReminderEditorDialog(
                         FilterChip(
                             selected = alertMode == k,
                             onClick = { alertMode = k },
-                            label = { Text(lbl, maxLines = 1) },
+                            label = { Text(lbl, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                         )
                     }

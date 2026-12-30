@@ -102,7 +102,7 @@ internal fun noteCardTint(colorKey: String, isDark: Boolean): Color? = when (col
 }
 
 /**
- * Complete Google Keep-style Note View & Single Continuous Editing Canvas:
+ * Complete MAWAQEET Note View & Single Continuous Editing Canvas:
  * - Opens existing notes in calm VIEW mode with a visible Pencil edit icon.
  * - Creates new notes straight into a borderless single continuous editing canvas (optional title).
  * - Automatic saving to local Room DB (zero duplicate rows, zero "Save Note" button).
@@ -828,7 +828,7 @@ internal fun NoteRichEditorScreen(
         )
     }
 
-    // Main Full-Screen Google Keep Canvas Layout
+    // Main Full-Screen MAWAQEET Note Canvas Layout
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1358,12 +1358,12 @@ internal fun NoteRichEditorScreen(
             ContextualFormattingToolbar(
                 visible = hasTextSelection,
                 activeStyles = activeStyles,
+                noteDefaultFontKey = document.fontKey,
                 onToggleFormat = { toggle ->
                     val bId = activeTextBlockId ?: return@ContextualFormattingToolbar
                     val tfv = textFieldStates[bId] ?: return@ContextualFormattingToolbar
                     if (!tfv.selection.collapsed) {
                         mutateDoc { it.applyFormatToggle(bId, tfv.selection.min, tfv.selection.max, toggle) }
-                        // Preserve exact selection on the TextFieldValue
                         textFieldStates[bId] = tfv
                     }
                 },
@@ -1383,6 +1383,38 @@ internal fun NoteRichEditorScreen(
                         textFieldStates[bId] = tfv
                     }
                 },
+                onAdjustFontSize = { delta ->
+                    val bId = activeTextBlockId ?: return@ContextualFormattingToolbar
+                    val tfv = textFieldStates[bId] ?: return@ContextualFormattingToolbar
+                    if (!tfv.selection.collapsed) {
+                        mutateDoc { it.applyFontSizeDelta(bId, tfv.selection.min, tfv.selection.max, delta) }
+                        textFieldStates[bId] = tfv
+                    }
+                },
+                onSelectHeading = { level ->
+                    val bId = activeTextBlockId ?: return@ContextualFormattingToolbar
+                    val tfv = textFieldStates[bId] ?: return@ContextualFormattingToolbar
+                    if (!tfv.selection.collapsed) {
+                        mutateDoc { it.applyHeading(bId, tfv.selection.min, tfv.selection.max, level) }
+                        textFieldStates[bId] = tfv
+                    }
+                },
+                onSelectFontFamily = { fk ->
+                    val bId = activeTextBlockId ?: return@ContextualFormattingToolbar
+                    val tfv = textFieldStates[bId] ?: return@ContextualFormattingToolbar
+                    if (!tfv.selection.collapsed) {
+                        mutateDoc { it.applySpanFontFamily(bId, tfv.selection.min, tfv.selection.max, fk) }
+                        textFieldStates[bId] = tfv
+                    }
+                },
+                onSelectFontWeight = { weight ->
+                    val bId = activeTextBlockId ?: return@ContextualFormattingToolbar
+                    val tfv = textFieldStates[bId] ?: return@ContextualFormattingToolbar
+                    if (!tfv.selection.collapsed) {
+                        mutateDoc { it.applySpanFontWeight(bId, tfv.selection.min, tfv.selection.max, weight) }
+                        textFieldStates[bId] = tfv
+                    }
+                },
                 onClearSelectionDone = {
                     val bId = activeTextBlockId ?: return@ContextualFormattingToolbar
                     textFieldStates[bId]?.let { tfv ->
@@ -1391,7 +1423,7 @@ internal fun NoteRichEditorScreen(
                 }
             )
 
-            // Slim Google Keep Bottom Utility Bar (NO "Save Note" button, NO permanent formatting controls!)
+            // Slim MAWAQEET Note Bottom Utility Bar (no permanent formatting controls)
             if (isEditing && !hasTextSelection) {
                 Surface(
                     color = baseBg,

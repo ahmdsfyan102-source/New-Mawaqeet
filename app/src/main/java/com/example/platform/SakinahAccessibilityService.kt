@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -115,6 +116,8 @@ class SakinahAccessibilityService : AccessibilityService() {
                         enforceBlock(targetPkg, windowDecision, now, isMultiWindowBypass, settings)
                     }
                     return@launch
+                } else {
+                    SakinahMultiWindowLockGuard.onConditionCleared(now)
                 }
 
                 // 2. Fallback check on the event package itself (for OEMs where getWindows() omits transient windows)
@@ -173,9 +176,9 @@ class SakinahAccessibilityService : AccessibilityService() {
                                     nowMs = now
                                 )
                             ) {
-                                // Step back inside browser before overlaying so the blocked tab doesn't stay active
+                                // Step back inside browser so the blocked tab does not stay active (no screen lock for websites)
                                 runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
-                                enforceBlock(key, webDecision, now, isMultiWindowBypass = true, settings = settings)
+                                enforceBlock(key, webDecision, now, isMultiWindowBypass = false, settings = settings)
                             }
                             return@launch
                         }
@@ -332,13 +335,28 @@ class SakinahAccessibilityService : AccessibilityService() {
         lastBlockedAtMs = now
         SakinahSessionAuthority.recordLastBlockEvent(decision.blockedPackage, decision.blockedDomain)
 
-        // When split-screen / pop-up / PiP bypass happens, return to Home first AND raise full-screen overlay
+        // Always ensure any legacy overlay window is dismissed (never display overlay/green window).
+        SakinahOverlayEnforcer.dismiss()
+
+        // Multi-window / split-screen / PiP bypass during active session:
+        // One-shot sequence: 1) close/exit triggering app (HOME), 2) lock screen if Device Admin is active,
+        // 3) fall back ONLY to normal SakinahBlockActivity if Device Admin is inactive or fails.
         if (isMultiWindowBypass) {
-            runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
-            SakinahOverlayEnforcer.show(this, decision, settings)
-        } else if (decision.fullPhone) {
-            // Avoid stacking a translucent system overlay over the full-screen Activity.
-            SakinahOverlayEnforcer.dismiss()
+            if (!SakinahMultiWindowLockGuard.tryAcquire(decision.sessionId ?: 0L, now)) {
+                return
+            }
+            serviceScope.launch {
+                runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+                delay(150L)
+                val locked = runCatching {
+                    SakinahDeviceAdminReceiver.tryLockScreenNow(this@SakinahAccessibilityService)
+                }.getOrDefault(false)
+                if (!locked) {
+                    val blockIntent = SakinahBlockActivity.createIntent(this@SakinahAccessibilityService, decision)
+                    runCatching { startActivity(blockIntent) }
+                }
+            }
+            return
         }
 
         val blockIntent = SakinahBlockActivity.createIntent(this, decision)

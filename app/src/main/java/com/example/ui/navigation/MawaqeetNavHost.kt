@@ -111,8 +111,11 @@ internal fun MawaqeetNavHost(
 
         composable("adhkar_hub") {
             val allDhikrs by vm.allDhikrs.collectAsStateWithLifecycle()
+            val settings by settingsState
             AdhkarHubScreen(
                 allDhikrs = allDhikrs,
+                settings = settings,
+                onUpdateSettings = vm::updateSettings,
                 onOpenCategory = { key, title -> navController.navigate("adhkar_list/$key/$title") },
                 onOpenMosqueHub = { navController.navigate("mosque_adhkar_hub") },
                 onOpenWadhkuru = { navController.navigate("wadhkuru_allah") }
@@ -199,7 +202,7 @@ internal fun MawaqeetNavHost(
                 onDeleteCategory = vm::deleteCategory,
                 onChangeBlockColorSingle = vm::changeBlockColorSingle,
                 onChangeCategoryAndAllBlocksColor = vm::changeCategoryAndAllBlocksColor,
-                onToggleTask = { t -> vm.upsertTask(t.copy(isCompleted = !t.isCompleted)) },
+                onToggleTask = { t -> vm.toggleTaskCompletion(t) },
                 onAddCustomSound = vm::upsertCustomSound,
                 onRemoveCustomSound = vm::deleteCustomSound
             )
@@ -222,6 +225,7 @@ internal fun MawaqeetNavHost(
                 customSounds = customSounds,
                 onUpdateSettings = vm::updateSettings,
                 onUpsertTask = vm::upsertTask,
+                onToggleTaskCompletion = { t -> vm.toggleTaskCompletion(t) },
                 onDeleteParentTask = vm::deleteParentTask,
                 onRestoreTask = vm::restoreTask,
                 onDeleteTaskPermanent = vm::deleteTaskPermanent,
@@ -316,6 +320,7 @@ internal fun MawaqeetNavHost(
             val notificationGroups by vm.notificationGroups.collectAsStateWithLifecycle()
             val backupHistory by vm.backupHistory.collectAsStateWithLifecycle()
             val customSounds by vm.customSounds.collectAsStateWithLifecycle()
+            val quietHoursPeriods by vm.quietHoursPeriods.collectAsStateWithLifecycle()
             val context = LocalContext.current
             val db = remember(context) { (context.applicationContext as MawaqeetApp).container.database }
             SettingsScreen(
@@ -342,7 +347,10 @@ internal fun MawaqeetNavHost(
                 onFullResetPreservingBackups = vm::fullResetPreservingBackups,
                 customSounds = customSounds,
                 onAddCustomSound = vm::upsertCustomSound,
-                onRemoveCustomSound = vm::deleteCustomSound
+                onRemoveCustomSound = vm::deleteCustomSound,
+                quietHoursPeriods = quietHoursPeriods,
+                onUpsertQuietHoursPeriod = vm::upsertQuietHoursPeriod,
+                onDeleteQuietHoursPeriod = vm::deleteQuietHoursPeriod
             )
         }
         composable("trash_hub") {

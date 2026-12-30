@@ -64,16 +64,84 @@ val AdhkarSections = listOf(
 @Composable
 fun AdhkarHubScreen(
     allDhikrs: List<DhikrItemEntity> = emptyList(),
+    settings: AppSettingsEntity = AppSettingsEntity(),
+    onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit = {},
     onOpenCategory: (String, String) -> Unit,
     onOpenMosqueHub: () -> Unit = { onOpenCategory(DefaultAdhkarCatalog.KEY_MOSQUE, "أذكار المسجد") },
     onOpenWadhkuru: () -> Unit
 ) {
     val tokens = LocalMawaqeetTokens.current
+    var pickingAdhkarTimeFor by remember { mutableStateOf<String?>(null) }
+
+    if (pickingAdhkarTimeFor != null) {
+        val isMorning = pickingAdhkarTimeFor == "MORNING"
+        val current = if (isMorning) settings.morningAdhkarReminderTime else settings.eveningAdhkarReminderTime
+        val parts = current.split(":")
+        val initH = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: if (isMorning) 6 else 17
+        val initM = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+        CircularTimePickerDialog(
+            initialHour24 = initH,
+            initialMinute = initM,
+            use24Hour = settings.use24Hour,
+            title = if (isMorning) "وقت تذكير أذكار الصباح" else "وقت تذكير أذكار المساء",
+            onDismiss = { pickingAdhkarTimeFor = null },
+            onConfirm = { h, m ->
+                val formatted = "%02d:%02d".format(h, m)
+                if (isMorning) {
+                    onUpdateSettings { it.copy(morningAdhkarReminderTime = formatted) }
+                } else {
+                    onUpdateSettings { it.copy(eveningAdhkarReminderTime = formatted) }
+                }
+                pickingAdhkarTimeFor = null
+            }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
         contentPadding = PaddingValues(top = 8.dp, bottom = mawaqeetBottomClearance(extra = 12.dp)),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.itemGap)
     ) {
+        item(key = "adhkar_daily_reminders") {
+            MawaqeetCard(
+                contentPadding = 12.dp,
+                modifier = Modifier.fillMaxWidth().testTag("adhkar_daily_reminders_card")
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "التذكيرات اليومية لأذكار الصباح والمساء",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.goldText
+                    )
+                    AdhkarReminderRow(
+                        label = "تذكير أذكار الصباح",
+                        timeText = settings.morningAdhkarReminderTime,
+                        use24Hour = settings.use24Hour,
+                        enabled = settings.morningAdhkarReminderEnabled,
+                        icon = Icons.Rounded.WbSunny,
+                        testTagPrefix = "adhkar_morning_reminder",
+                        onToggle = { checked ->
+                            onUpdateSettings { it.copy(morningAdhkarReminderEnabled = checked) }
+                        },
+                        onPickTime = { pickingAdhkarTimeFor = "MORNING" }
+                    )
+                    HorizontalDivider(color = tokens.cardBorderColor)
+                    AdhkarReminderRow(
+                        label = "تذكير أذكار المساء",
+                        timeText = settings.eveningAdhkarReminderTime,
+                        use24Hour = settings.use24Hour,
+                        enabled = settings.eveningAdhkarReminderEnabled,
+                        icon = Icons.Rounded.NightsStay,
+                        testTagPrefix = "adhkar_evening_reminder",
+                        onToggle = { checked ->
+                            onUpdateSettings { it.copy(eveningAdhkarReminderEnabled = checked) }
+                        },
+                        onPickTime = { pickingAdhkarTimeFor = "EVENING" }
+                    )
+                }
+            }
+        }
         items(AdhkarSections) { sec ->
             val sectionItems = remember(allDhikrs, sec.key) {
                 if (sec.key == DefaultAdhkarCatalog.KEY_MOSQUE) {
@@ -1231,3 +1299,48 @@ private fun OverlaySampleBubble(
         )
     }
 }
+
+@Composable
+private fun AdhkarReminderRow(
+    label: String,
+    timeText: String,
+    use24Hour: Boolean,
+    enabled: Boolean,
+    icon: ImageVector,
+    testTagPrefix: String,
+    onToggle: (Boolean) -> Unit,
+    onPickTime: () -> Unit
+) {
+    val tokens = LocalMawaqeetTokens.current
+    val parts = timeText.split(":")
+    val hour = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 6
+    val minute = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+    val formattedTime = com.example.domain.format.FormatUtils.formatHourMinute(hour, minute, use24Hour)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Icon(icon, contentDescription = label, tint = tokens.goldText, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(
+                text = if (enabled) "يومياً الساعة $formattedTime" else "متوقف • $formattedTime",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (enabled) tokens.goldText else tokens.secondaryText
+            )
+        }
+        TextButton(
+            onClick = onPickTime,
+            modifier = Modifier.heightIn(min = 48.dp).testTag("${testTagPrefix}_time_btn")
+        ) {
+            Text(formattedTime)
+        }
+        Switch(
+            checked = enabled,
+            onCheckedChange = onToggle,
+            modifier = Modifier.testTag("${testTagPrefix}_switch")
+        )
+    }
+}
+

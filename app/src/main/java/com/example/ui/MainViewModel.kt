@@ -206,6 +206,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val customSounds: StateFlow<List<CustomSoundEntity>> = repository.customSoundsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val quietHoursPeriods: StateFlow<List<QuietHoursPeriodEntity>> = extRepository.quietHoursPeriodsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Subscription to persisted entries exists only when Home needs the carousel,
     // and only for categories selected by the user.
@@ -318,10 +320,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val notificationControlsChanged =
                     previousSettings.globalNotifsEnabled != updatedSettings.globalNotifsEnabled ||
+                    previousSettings.timeZoneId != updatedSettings.timeZoneId ||
                     previousSettings.quietHoursEnabled != updatedSettings.quietHoursEnabled ||
                     previousSettings.quietHoursStart != updatedSettings.quietHoursStart ||
                     previousSettings.quietHoursEnd != updatedSettings.quietHoursEnd ||
-                    previousSettings.quietHoursExemptCsv != updatedSettings.quietHoursExemptCsv
+                    previousSettings.quietHoursExemptCsv != updatedSettings.quietHoursExemptCsv ||
+                    previousSettings.morningAdhkarReminderEnabled != updatedSettings.morningAdhkarReminderEnabled ||
+                    previousSettings.morningAdhkarReminderTime != updatedSettings.morningAdhkarReminderTime ||
+                    previousSettings.eveningAdhkarReminderEnabled != updatedSettings.eveningAdhkarReminderEnabled ||
+                    previousSettings.eveningAdhkarReminderTime != updatedSettings.eveningAdhkarReminderTime
 
                 if (notificationControlsChanged) {
                     ReminderReconciler.reconcileAll(app.applicationContext)
@@ -659,13 +666,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun upsertMedication(med: MedicationEntity) = viewModelScope.launch {
         val id = repository.upsertMedication(med)
         val saved = med.copy(id = if (med.id == 0L) id else med.id)
-        ReminderReconciler.scheduleMedication(scheduler, saved, settings.value.timeZoneId)
+        val customReminders = app.container.database.lifeModulesDao().getAllMedicationRemindersOnce()
+            .filter { it.medicationId == saved.id }
+        if (customReminders.isNotEmpty()) {
+            ReminderReconciler.cancelMedication(scheduler, saved.id)
+            customReminders.forEach { r ->
+                ReminderReconciler.scheduleMedicationReminder(scheduler, r, saved, settings.value.timeZoneId)
+            }
+        } else {
+            ReminderReconciler.scheduleMedication(scheduler, saved, settings.value.timeZoneId)
+        }
     }
     fun deleteMedication(med: MedicationEntity) = viewModelScope.launch {
         ReminderReconciler.cancelMedication(scheduler, med.id)
-        medicationReminders.value.filter { it.medicationId == med.id }.forEach {
-            ReminderReconciler.cancelMedicationReminder(scheduler, it.id)
-        }
+        app.container.database.lifeModulesDao().getAllMedicationRemindersOnce()
+            .filter { it.medicationId == med.id }
+            .forEach { ReminderReconciler.cancelMedicationReminder(scheduler, it.id) }
         repository.deleteMedication(med)
     }
     fun upsertMedicationReminder(reminder: MedicationReminderEntity) = viewModelScope.launch {
@@ -724,22 +740,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun upsertTrip(t: TripEntity) = viewModelScope.launch {
         val id = extRepository.upsertTripWithCalendar(t)
         val savedTrip = t.copy(id = if (t.id == 0L) id else t.id)
-        tripReminders.value.filter { it.tripId == savedTrip.id }.forEach {
+        val travelDao = app.container.database.travelDao()
+        travelDao.observeAllReminders().first().filter { it.tripId == savedTrip.id }.forEach {
             ReminderReconciler.scheduleTripReminder(scheduler, it, savedTrip)
+        }
+        travelDao.observeAllPrepTasks().first().filter { it.tripId == savedTrip.id }.forEach {
+            ReminderReconciler.scheduleTripPrepTaskReminder(scheduler, it, savedTrip)
         }
     }
     fun deleteTrip(t: TripEntity, deleteLinkedTasks: Boolean, softTrash: Boolean = true) = viewModelScope.launch {
-        tripReminders.value.filter { it.tripId == t.id }.forEach { ReminderReconciler.cancelTripReminder(scheduler, it.id) }
-        tripPrepTasks.value.filter { it.tripId == t.id }.forEach { ReminderReconciler.cancelTripPrepTaskReminder(scheduler, it.id) }
+        val travelDao = app.container.database.travelDao()
+        travelDao.observeAllReminders().first().filter { it.tripId == t.id }.forEach {
+            ReminderReconciler.cancelTripReminder(scheduler, it.id)
+        }
+        travelDao.observeAllPrepTasks().first().filter { it.tripId == t.id }.forEach {
+            ReminderReconciler.cancelTripPrepTaskReminder(scheduler, it.id)
+        }
         extRepository.deleteTrip(t, deleteLinkedTasks, softTrash)
     }
     fun restoreTrip(t: TripEntity, restoreLinkedTasks: Boolean) = viewModelScope.launch {
         extRepository.restoreTrip(t, restoreLinkedTasks)
-        tripReminders.value.filter { it.tripId == t.id }.forEach {
-            ReminderReconciler.scheduleTripReminder(scheduler, it, t.copy(trashDeletedAtMillis = null))
+        val restoredTrip = t.copy(trashDeletedAtMillis = null)
+        val travelDao = app.container.database.travelDao()
+        travelDao.observeAllReminders().first().filter { it.tripId == t.id }.forEach {
+            ReminderReconciler.scheduleTripReminder(scheduler, it, restoredTrip)
         }
-        tripPrepTasks.value.filter { it.tripId == t.id }.forEach {
-            ReminderReconciler.scheduleTripPrepTaskReminder(scheduler, it, t.copy(trashDeletedAtMillis = null))
+        travelDao.observeAllPrepTasks().first().filter { it.tripId == t.id }.forEach {
+            ReminderReconciler.scheduleTripPrepTaskReminder(scheduler, it, restoredTrip)
         }
     }
     fun upsertTripStop(s: TripStopEntity) = viewModelScope.launch { extRepository.upsertTripStop(s) }
@@ -808,6 +835,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun restoreNotes(ids: List<Long>) = viewModelScope.launch {
         extRepository.restoreNotes(ids)
+        val restoredSet = ids.toSet()
+        app.container.database.calendarDao().observeNotes().first()
+            .filter { it.id in restoredSet }
+            .forEach { ReminderReconciler.scheduleNote(scheduler, it) }
         com.example.platform.MawaqeetNotesWidget.requestRefresh(getApplication())
     }
     fun upsertNoteFolder(f: NoteFolderEntity) = viewModelScope.launch { extRepository.upsertNoteFolder(f) }
@@ -824,17 +855,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Tasks (enforce cycle prevention before persisting parent links)
     fun upsertTask(task: TaskEntity) = viewModelScope.launch {
+        val existing = tasks.value.firstOrNull { it.id == task.id && task.id != 0L }
         val safeTask = if (MawaqeetExtendedRepository.wouldCreateTaskCycle(tasks.value, task.id, task.parentTaskId)) {
-            task.copy(parentTaskId = tasks.value.firstOrNull { it.id == task.id }?.parentTaskId)
+            task.copy(parentTaskId = existing?.parentTaskId)
         } else task
+        val completionChanged = existing != null && existing.isCompleted != safeTask.isCompleted
         val id = repository.upsertTask(safeTask)
         val saved = safeTask.copy(id = if (safeTask.id == 0L) id else safeTask.id)
-        ReminderReconciler.scheduleTask(scheduler, saved, settings.value.timeZoneId)
-        if (saved.isCompleted) extRepository.logTaskHistory(saved.id, saved.title, "COMPLETED")
+        if (completionChanged) {
+            val affectedIds = extRepository.toggleTaskCompletionWithSnapshot(saved.id, saved.isCompleted)
+            val allTasks = app.container.database.tasksExtendedDao().getAllActiveTasksOnce().associateBy { it.id }
+            affectedIds.forEach { tid ->
+                val t = allTasks[tid]
+                if (t == null || t.isCompleted) ReminderReconciler.cancelTask(scheduler, tid)
+                else ReminderReconciler.scheduleTask(scheduler, t, settings.value.timeZoneId)
+            }
+            extRepository.logTaskHistory(saved.id, saved.title, if (saved.isCompleted) "COMPLETED" else "REOPENED")
+        } else {
+            ReminderReconciler.scheduleTask(scheduler, saved, settings.value.timeZoneId)
+            if (saved.isCompleted && existing == null) extRepository.logTaskHistory(saved.id, saved.title, "COMPLETED")
+        }
         com.example.platform.MawaqeetTasksWidget.requestRefresh(getApplication())
+    }
+    fun toggleTaskCompletion(task: TaskEntity, markCompleted: Boolean = !task.isCompleted) = viewModelScope.launch {
+        val affectedIds = extRepository.toggleTaskCompletionWithSnapshot(task.id, markCompleted)
+        val allTasks = app.container.database.tasksExtendedDao().getAllActiveTasksOnce().associateBy { it.id }
+        affectedIds.forEach { tid ->
+            val t = allTasks[tid]
+            if (t == null || t.isCompleted) ReminderReconciler.cancelTask(scheduler, tid)
+            else ReminderReconciler.scheduleTask(scheduler, t, settings.value.timeZoneId)
+        }
+        extRepository.logTaskHistory(task.id, task.title, if (markCompleted) "COMPLETED" else "REOPENED")
+        com.example.platform.MawaqeetTasksWidget.requestRefresh(getApplication())
+    }
+    fun upsertQuietHoursPeriod(period: QuietHoursPeriodEntity) = viewModelScope.launch {
+        extRepository.upsertQuietHoursPeriod(period)
+        ReminderReconciler.reconcileAll(app.applicationContext)
+    }
+    fun deleteQuietHoursPeriod(period: QuietHoursPeriodEntity) = viewModelScope.launch {
+        extRepository.deleteQuietHoursPeriod(period)
+        ReminderReconciler.reconcileAll(app.applicationContext)
     }
     fun deleteTaskPermanent(task: TaskEntity) = viewModelScope.launch {
         ReminderReconciler.cancelTask(scheduler, task.id)
+        extRepository.clearTaskSnapshotsFor(task.id)
         repository.deleteTask(task)
         com.example.platform.MawaqeetTasksWidget.requestRefresh(getApplication())
     }
@@ -846,6 +910,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     fun restoreTask(task: TaskEntity) = viewModelScope.launch {
         extRepository.restoreTask(task)
+        val restored = app.container.database.calendarDao().observeTasks().first().firstOrNull { it.id == task.id }
+            ?: task.copy(trashDeletedAtMillis = null)
+        ReminderReconciler.scheduleTask(scheduler, restored, settings.value.timeZoneId)
         com.example.platform.MawaqeetTasksWidget.requestRefresh(getApplication())
     }
     fun upsertTaskFolder(f: TaskFolderEntity) = viewModelScope.launch { extRepository.upsertTaskFolder(f) }

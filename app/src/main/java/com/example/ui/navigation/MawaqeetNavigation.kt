@@ -6,12 +6,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import com.example.data.local.AppSettingsEntity
 import com.example.ui.MainViewModel
+import com.example.ui.components.LocalFloatingNavBarHeight
 import com.example.ui.components.MawaqeetFloatingBottomBar
 import com.example.ui.components.MawaqeetScreenBackground
 import com.example.ui.components.MawaqeetTopBar
@@ -116,43 +120,59 @@ internal fun MawaqeetNavigation(
         else -> 2
     }
 
-    MawaqeetScreenBackground(variant = bgVariant) {
-        Scaffold(
-            containerColor = Color.Transparent,
-            topBar = {
-                val isDarkCurrent = LocalMawaqeetTokens.current.isDark
-                MawaqeetTopBar(
-                    title = pageTitle,
-                    showBack = !isRootDestination,
-                    onBack = { navController.popBackStack() },
-                    isDark = isDarkCurrent,
-                    onToggleDark = {
-                        val nextDark = !isDarkCurrent
-                        vm.updateSettings {
-                            it.copy(isDarkMode = nextDark, themeMode = if (nextDark) "DARK" else "LIGHT")
+    val density = LocalDensity.current
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    var measuredFloatingBarVisualHeight by remember { mutableStateOf(76.dp) }
+    val showBottomBar = !(route == "notes" && hideBottomBarForNoteEditor)
+    val effectiveBarHeight = if (showBottomBar) measuredFloatingBarVisualHeight else 0.dp
+
+    CompositionLocalProvider(LocalFloatingNavBarHeight provides effectiveBarHeight) {
+        MawaqeetScreenBackground(variant = bgVariant) {
+            Scaffold(
+                containerColor = Color.Transparent,
+                topBar = {
+                    val isDarkCurrent = LocalMawaqeetTokens.current.isDark
+                    MawaqeetTopBar(
+                        title = pageTitle,
+                        showBack = !isRootDestination,
+                        onBack = { navController.popBackStack() },
+                        isDark = isDarkCurrent,
+                        onToggleDark = {
+                            val nextDark = !isDarkCurrent
+                            vm.updateSettings {
+                                it.copy(isDarkMode = nextDark, themeMode = if (nextDark) "DARK" else "LIGHT")
+                            }
                         }
-                    }
+                    )
+                }
+            ) { innerPadding ->
+                MawaqeetNavHost(
+                    navController = navController,
+                    vm = vm,
+                    settingsState = settingsState,
+                    innerPadding = innerPadding,
+                    onEditorOpenChanged = { hideBottomBarForNoteEditor = it },
+                    modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding())
                 )
             }
-        ) { innerPadding ->
-            MawaqeetNavHost(
-                navController = navController,
-                vm = vm,
-                settingsState = settingsState,
-                innerPadding = innerPadding,
-                onEditorOpenChanged = { hideBottomBarForNoteEditor = it },
-                modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding())
-            )
-        }
 
-        // Customizable Floating navigation bar (hidden only during full-screen Note view/edit canvas)
-        if (!(route == "notes" && hideBottomBarForNoteEditor)) {
-            MawaqeetFloatingBottomBar(
-                items = bottomNavItems,
-                currentRoute = route,
-                onNavigate = navController::navigatePrimaryTab,
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
+            // Customizable Floating navigation bar (hidden only during full-screen Note view/edit canvas)
+            if (showBottomBar) {
+                MawaqeetFloatingBottomBar(
+                    items = bottomNavItems,
+                    currentRoute = route,
+                    onNavigate = navController::navigatePrimaryTab,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .onSizeChanged { size ->
+                            val totalDp = with(density) { size.height.toDp() }
+                            val visualDp = (totalDp - navBarBottom).coerceAtLeast(56.dp)
+                            if (visualDp != measuredFloatingBarVisualHeight) {
+                                measuredFloatingBarVisualHeight = visualDp
+                            }
+                        }
+                )
+            }
         }
     }
 }

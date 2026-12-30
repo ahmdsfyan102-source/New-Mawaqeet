@@ -7,11 +7,95 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
 import com.example.data.local.NoteEntity
 import com.example.ui.theme.AppBackgroundPresets
+import com.example.ui.theme.AppFontOption
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
+
+/**
+ * Genuine bundled font weights per family matching [com.example.ui.theme.AppFontOption] and res/font/.
+ * Only real font weight files bundled inside the APK are exposed here — zero synthetic weights.
+ */
+object NoteFontCatalog {
+    data class WeightOption(val value: Int, val labelAr: String)
+
+    val allFamilies: List<Pair<String, String>> = listOf(
+        "THMANYAH" to "ثمانية",
+        "CAIRO" to "القاهرة",
+        "TAJAWAL" to "تجوال",
+        "IBM_PLEX" to "آي بي إم",
+        "ALMARAI" to "المراعي",
+        "AMIRI" to "أميري"
+    )
+
+    private val weightsByFamily: Map<String, List<WeightOption>> = mapOf(
+        "THMANYAH" to listOf(
+            WeightOption(300, "خفيف"),
+            WeightOption(400, "عادي"),
+            WeightOption(500, "متوسط"),
+            WeightOption(700, "عريض"),
+            WeightOption(900, "أسود")
+        ),
+        "CAIRO" to listOf(
+            WeightOption(200, "شديد الخفة"),
+            WeightOption(300, "خفيف"),
+            WeightOption(400, "عادي"),
+            WeightOption(500, "متوسط"),
+            WeightOption(600, "شبه عريض"),
+            WeightOption(700, "عريض"),
+            WeightOption(800, "عريض جداً"),
+            WeightOption(900, "أسود")
+        ),
+        "TAJAWAL" to listOf(
+            WeightOption(200, "شديد الخفة"),
+            WeightOption(300, "خفيف"),
+            WeightOption(400, "عادي"),
+            WeightOption(500, "متوسط"),
+            WeightOption(700, "عريض"),
+            WeightOption(800, "عريض جداً"),
+            WeightOption(900, "أسود")
+        ),
+        "IBM_PLEX" to listOf(
+            WeightOption(100, "رفيع"),
+            WeightOption(200, "شديد الخفة"),
+            WeightOption(300, "خفيف"),
+            WeightOption(400, "عادي"),
+            WeightOption(500, "متوسط"),
+            WeightOption(600, "شبه عريض"),
+            WeightOption(700, "عريض")
+        ),
+        "ALMARAI" to listOf(
+            WeightOption(300, "خفيف"),
+            WeightOption(400, "عادي"),
+            WeightOption(700, "عريض"),
+            WeightOption(800, "عريض جداً")
+        ),
+        "AMIRI" to listOf(
+            WeightOption(400, "عادي"),
+            WeightOption(700, "عريض")
+        )
+    )
+
+    fun weightsFor(fontKey: String): List<WeightOption> =
+        weightsByFamily[fontKey] ?: weightsByFamily["THMANYAH"]!!
+
+    fun nearestSupportedWeight(fontKey: String, requestedWeight: Int): Int {
+        if (requestedWeight <= 0) return 0
+        val options = weightsFor(fontKey)
+        return options.minByOrNull { kotlin.math.abs(it.value - requestedWeight) }?.value ?: 400
+    }
+
+    fun headingFontSizeSp(headingLevel: Int): Float? = when (headingLevel) {
+        1 -> 24f
+        2 -> 20f
+        3 -> 18f
+        else -> null
+    }
+}
 
 /**
  * Genuine range-based inline formatting span applying ONLY to [start, end) characters
@@ -25,10 +109,17 @@ data class InlineTextSpan(
     val underline: Boolean = false,
     val strikethrough: Boolean = false,
     val colorHex: String = "",
-    val highlightHex: String = ""
+    val highlightHex: String = "",
+    val fontSizeSp: Float? = null,
+    val headingLevel: Int = 0,
+    val fontKey: String = "",
+    val fontWeightValue: Int = 0
 ) {
     fun hasAnyStyle(): Boolean =
-        bold || italic || underline || strikethrough || colorHex.isNotBlank() || highlightHex.isNotBlank()
+        bold || italic || underline || strikethrough ||
+            colorHex.isNotBlank() || highlightHex.isNotBlank() ||
+            fontSizeSp != null || headingLevel in 1..3 ||
+            fontKey.isNotBlank() || fontWeightValue > 0
 
     fun hasSameStyleAs(other: InlineTextSpan): Boolean =
         bold == other.bold &&
@@ -36,7 +127,11 @@ data class InlineTextSpan(
             underline == other.underline &&
             strikethrough == other.strikethrough &&
             colorHex == other.colorHex &&
-            highlightHex == other.highlightHex
+            highlightHex == other.highlightHex &&
+            fontSizeSp == other.fontSizeSp &&
+            headingLevel == other.headingLevel &&
+            fontKey == other.fontKey &&
+            fontWeightValue == other.fontWeightValue
 }
 
 enum class InlineFormatToggle { BOLD, ITALIC, UNDERLINE, STRIKETHROUGH, CLEAR }
@@ -47,7 +142,11 @@ data class ActiveInlineStyles(
     val underline: Boolean = false,
     val strikethrough: Boolean = false,
     val colorHex: String = "",
-    val highlightHex: String = ""
+    val highlightHex: String = "",
+    val fontSizeSp: Float? = null,
+    val headingLevel: Int = 0,
+    val fontKey: String = "",
+    val fontWeightValue: Int = 0
 )
 
 data class NoteChecklistItem(
@@ -128,7 +227,11 @@ object InlineSpanEngine {
                 underline = covering.any { it.underline },
                 strikethrough = covering.any { it.strikethrough },
                 colorHex = covering.lastOrNull { it.colorHex.isNotBlank() }?.colorHex.orEmpty(),
-                highlightHex = covering.lastOrNull { it.highlightHex.isNotBlank() }?.highlightHex.orEmpty()
+                highlightHex = covering.lastOrNull { it.highlightHex.isNotBlank() }?.highlightHex.orEmpty(),
+                fontSizeSp = covering.lastOrNull { it.fontSizeSp != null }?.fontSizeSp,
+                headingLevel = covering.lastOrNull { it.headingLevel in 1..3 }?.headingLevel ?: 0,
+                fontKey = covering.lastOrNull { it.fontKey.isNotBlank() }?.fontKey.orEmpty(),
+                fontWeightValue = covering.lastOrNull { it.fontWeightValue > 0 }?.fontWeightValue ?: 0
             )
             if (!merged.hasAnyStyle()) continue
             val prev = out.lastOrNull()
@@ -228,12 +331,16 @@ object InlineSpanEngine {
         }
         val firstMatch = norm.firstOrNull { it.end > s && it.start < e }
         return ActiveInlineStyles(
-            bold = allCovered { it.bold },
+            bold = allCovered { it.bold || it.fontWeightValue >= 700 },
             italic = allCovered { it.italic },
             underline = allCovered { it.underline },
             strikethrough = allCovered { it.strikethrough },
             colorHex = firstMatch?.colorHex.orEmpty(),
-            highlightHex = firstMatch?.highlightHex.orEmpty()
+            highlightHex = firstMatch?.highlightHex.orEmpty(),
+            fontSizeSp = firstMatch?.fontSizeSp,
+            headingLevel = firstMatch?.headingLevel ?: 0,
+            fontKey = firstMatch?.fontKey.orEmpty(),
+            fontWeightValue = firstMatch?.fontWeightValue ?: 0
         )
     }
 
@@ -287,6 +394,86 @@ object InlineSpanEngine {
         return transformRange(spans, s, e, textLength) { it.copy(highlightHex = highlightHex) }
     }
 
+    fun applyFontSizeDeltaOnRange(
+        spans: List<InlineTextSpan>,
+        selStart: Int,
+        selEnd: Int,
+        textLength: Int,
+        deltaSp: Float,
+        defaultSizeSp: Float = 16f
+    ): List<InlineTextSpan> {
+        val s = minOf(selStart, selEnd).coerceIn(0, textLength)
+        val e = maxOf(selStart, selEnd).coerceIn(0, textLength)
+        if (e <= s) return normalize(spans, textLength)
+        return transformRange(spans, s, e, textLength) { sp ->
+            val current = sp.fontSizeSp ?: NoteFontCatalog.headingFontSizeSp(sp.headingLevel) ?: defaultSizeSp
+            val next = (current + deltaSp).coerceIn(10f, 40f)
+            sp.copy(fontSizeSp = next)
+        }
+    }
+
+    fun applyHeadingOnRange(
+        spans: List<InlineTextSpan>,
+        selStart: Int,
+        selEnd: Int,
+        textLength: Int,
+        level: Int
+    ): List<InlineTextSpan> {
+        val s = minOf(selStart, selEnd).coerceIn(0, textLength)
+        val e = maxOf(selStart, selEnd).coerceIn(0, textLength)
+        if (e <= s) return normalize(spans, textLength)
+        val safeLevel = level.coerceIn(0, 3)
+        val currentActive = activeStylesInRange(spans, s, e, textLength)
+        val targetLevel = if (safeLevel > 0 && currentActive.headingLevel == safeLevel) 0 else safeLevel
+        return transformRange(spans, s, e, textLength) { sp ->
+            sp.copy(
+                headingLevel = targetLevel,
+                fontSizeSp = NoteFontCatalog.headingFontSizeSp(targetLevel)
+            )
+        }
+    }
+
+    fun applyFontFamilyOnRange(
+        spans: List<InlineTextSpan>,
+        selStart: Int,
+        selEnd: Int,
+        textLength: Int,
+        fontKey: String
+    ): List<InlineTextSpan> {
+        val s = minOf(selStart, selEnd).coerceIn(0, textLength)
+        val e = maxOf(selStart, selEnd).coerceIn(0, textLength)
+        if (e <= s) return normalize(spans, textLength)
+        return transformRange(spans, s, e, textLength) { sp ->
+            val nextWeight = if (sp.fontWeightValue > 0 && fontKey.isNotBlank()) {
+                NoteFontCatalog.nearestSupportedWeight(fontKey, sp.fontWeightValue)
+            } else {
+                sp.fontWeightValue
+            }
+            sp.copy(fontKey = fontKey, fontWeightValue = nextWeight)
+        }
+    }
+
+    fun applyFontWeightOnRange(
+        spans: List<InlineTextSpan>,
+        selStart: Int,
+        selEnd: Int,
+        textLength: Int,
+        weightValue: Int,
+        fallbackFontKey: String = "THMANYAH"
+    ): List<InlineTextSpan> {
+        val s = minOf(selStart, selEnd).coerceIn(0, textLength)
+        val e = maxOf(selStart, selEnd).coerceIn(0, textLength)
+        if (e <= s) return normalize(spans, textLength)
+        return transformRange(spans, s, e, textLength) { sp ->
+            val effectiveFamily = sp.fontKey.ifBlank { fallbackFontKey }
+            val safeWeight = if (weightValue <= 0) 0 else NoteFontCatalog.nearestSupportedWeight(effectiveFamily, weightValue)
+            sp.copy(
+                fontWeightValue = safeWeight,
+                bold = if (safeWeight > 0) safeWeight >= 700 else sp.bold
+            )
+        }
+    }
+
     private fun transformRange(
         spans: List<InlineTextSpan>,
         s: Int,
@@ -335,10 +522,24 @@ object InlineSpanEngine {
                 }
                 val fg = AppBackgroundPresets.parseHexOrNull(sp.colorHex) ?: defaultColor
                 val bg = AppBackgroundPresets.parseHexOrNull(sp.highlightHex) ?: Color.Unspecified
+                val resolvedWeight = when {
+                    sp.fontWeightValue > 0 -> FontWeight(sp.fontWeightValue.coerceIn(100, 900))
+                    sp.bold -> FontWeight.Bold
+                    sp.headingLevel in 1..3 -> FontWeight.Bold
+                    else -> null
+                }
+                val resolvedSize = when {
+                    sp.fontSizeSp != null -> sp.fontSizeSp.sp
+                    sp.headingLevel in 1..3 -> NoteFontCatalog.headingFontSizeSp(sp.headingLevel)?.sp ?: TextUnit.Unspecified
+                    else -> TextUnit.Unspecified
+                }
+                val resolvedFamily = if (sp.fontKey.isNotBlank()) AppFontOption.fromKey(sp.fontKey).family else null
                 addStyle(
                     SpanStyle(
-                        fontWeight = if (sp.bold) FontWeight.Bold else null,
+                        fontWeight = resolvedWeight,
                         fontStyle = if (sp.italic) FontStyle.Italic else null,
+                        fontSize = resolvedSize,
+                        fontFamily = resolvedFamily,
                         textDecoration = dec,
                         color = fg,
                         background = bg
@@ -497,6 +698,42 @@ data class NoteDocument(
         return copy(blocks = updated)
     }
 
+    fun applyFontSizeDelta(blockId: String, selStart: Int, selEnd: Int, deltaSp: Float): NoteDocument {
+        val updated = blocks.map { b ->
+            if (b is NoteBlock.TextBlock && b.id == blockId) {
+                b.copy(spans = InlineSpanEngine.applyFontSizeDeltaOnRange(b.spans, selStart, selEnd, b.text.length, deltaSp, fontSizeSp))
+            } else b
+        }
+        return copy(blocks = updated)
+    }
+
+    fun applyHeading(blockId: String, selStart: Int, selEnd: Int, level: Int): NoteDocument {
+        val updated = blocks.map { b ->
+            if (b is NoteBlock.TextBlock && b.id == blockId) {
+                b.copy(spans = InlineSpanEngine.applyHeadingOnRange(b.spans, selStart, selEnd, b.text.length, level))
+            } else b
+        }
+        return copy(blocks = updated)
+    }
+
+    fun applySpanFontFamily(blockId: String, selStart: Int, selEnd: Int, spanFontKey: String): NoteDocument {
+        val updated = blocks.map { b ->
+            if (b is NoteBlock.TextBlock && b.id == blockId) {
+                b.copy(spans = InlineSpanEngine.applyFontFamilyOnRange(b.spans, selStart, selEnd, b.text.length, spanFontKey))
+            } else b
+        }
+        return copy(blocks = updated)
+    }
+
+    fun applySpanFontWeight(blockId: String, selStart: Int, selEnd: Int, weightValue: Int): NoteDocument {
+        val updated = blocks.map { b ->
+            if (b is NoteBlock.TextBlock && b.id == blockId) {
+                b.copy(spans = InlineSpanEngine.applyFontWeightOnRange(b.spans, selStart, selEnd, b.text.length, weightValue, fontKey))
+            } else b
+        }
+        return copy(blocks = updated)
+    }
+
     fun updateTableCell(tableId: String, rowIdx: Int, colIdx: Int, value: String): NoteDocument =
         updateTable(tableId) { rows ->
             rows.mapIndexed { ri, r ->
@@ -612,6 +849,10 @@ data class NoteDocument(
                                 if (sp.strikethrough) put("st", true)
                                 if (sp.colorHex.isNotBlank()) put("c", sp.colorHex)
                                 if (sp.highlightHex.isNotBlank()) put("h", sp.highlightHex)
+                                if (sp.fontSizeSp != null) put("sz", sp.fontSizeSp.toDouble())
+                                if (sp.headingLevel in 1..3) put("hd", sp.headingLevel)
+                                if (sp.fontKey.isNotBlank()) put("fk", sp.fontKey)
+                                if (sp.fontWeightValue > 0) put("fw", sp.fontWeightValue)
                             }
                         )
                     }
@@ -780,7 +1021,11 @@ data class NoteDocument(
                                     underline = so.optBoolean("u", false),
                                     strikethrough = so.optBoolean("st", false),
                                     colorHex = so.optString("c", ""),
-                                    highlightHex = so.optString("h", "")
+                                    highlightHex = so.optString("h", ""),
+                                    fontSizeSp = if (so.has("sz")) so.optDouble("sz", 16.0).toFloat().coerceIn(10f, 40f) else null,
+                                    headingLevel = so.optInt("hd", 0).coerceIn(0, 3),
+                                    fontKey = so.optString("fk", ""),
+                                    fontWeightValue = so.optInt("fw", 0).coerceIn(0, 900)
                                 )
                             )
                         }

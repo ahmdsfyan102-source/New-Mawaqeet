@@ -271,7 +271,8 @@ private fun SmallTableActionChip(
 }
 
 /**
- * Authentic Google Keep-style interactive checklist block (supports checking/unchecking in both
+ * Interactive inline checklist block supporting checking/unchecking in both
+ * view and editing modes inside the note document.
  * view and edit mode, reordering, inline adding, and visual completion separation).
  */
 @Composable
@@ -611,31 +612,35 @@ internal fun FullDrawingCanvasDialog(
 }
 
 /**
- * Contextual Google Keep-style bottom formatting toolbar.
+ * Contextual MAWAQEET bottom formatting toolbar.
  * Shown ONLY when text is actively selected (selection.length > 0).
- * Every control sets `focusProperties { canFocus = false }` so toggling B/I/U/S/color/highlight
+ * Every control sets `focusProperties { canFocus = false }` so toggling styles
  * NEVER clears focus or drops the user's text selection.
  */
 @Composable
 internal fun ContextualFormattingToolbar(
     visible: Boolean,
     activeStyles: ActiveInlineStyles,
+    noteDefaultFontKey: String = "THMANYAH",
     onToggleFormat: (InlineFormatToggle) -> Unit,
     onSelectColor: (String) -> Unit,
     onSelectHighlight: (String) -> Unit,
+    onAdjustFontSize: (Float) -> Unit = {},
+    onSelectHeading: (Int) -> Unit = {},
+    onSelectFontFamily: (String) -> Unit = {},
+    onSelectFontWeight: (Int) -> Unit = {},
     onClearSelectionDone: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalMawaqeetTokens.current
-    var showColorStrip by remember { mutableStateOf(false) }
-    var showHighlightStrip by remember { mutableStateOf(false) }
+    var activeStrip by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(visible) {
-        if (!visible) {
-            showColorStrip = false
-            showHighlightStrip = false
-        }
+        if (!visible) activeStrip = null
     }
+
+    val effectiveFamily = activeStyles.fontKey.ifBlank { noteDefaultFontKey }
+    val supportedWeights = remember(effectiveFamily) { NoteFontCatalog.weightsFor(effectiveFamily) }
 
     AnimatedVisibility(
         visible = visible,
@@ -660,8 +665,8 @@ internal fun ContextualFormattingToolbar(
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (showColorStrip) {
-                    LazyRow(
+                when (activeStrip) {
+                    "COLOR" -> LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                     ) {
@@ -685,9 +690,7 @@ internal fun ContextualFormattingToolbar(
                             }
                         }
                     }
-                }
-                if (showHighlightStrip) {
-                    LazyRow(
+                    "HIGHLIGHT" -> LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                     ) {
@@ -711,68 +714,210 @@ internal fun ContextualFormattingToolbar(
                             }
                         }
                     }
+                    "HEADING" -> LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                    ) {
+                        items(listOf(0 to "عادي", 1 to "H1", 2 to "H2", 3 to "H3")) { (lvl, lbl) ->
+                            val sel = activeStyles.headingLevel == lvl
+                            Surface(
+                                onClick = { onSelectHeading(lvl) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (sel) tokens.goldContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                border = BorderStroke(1.dp, if (sel) tokens.gold else tokens.cardBorderColor),
+                                modifier = Modifier.heightIn(min = 48.dp).focusProperties { canFocus = false }.testTag("format_heading_$lvl")
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                    Text(lbl, fontWeight = if (lvl > 0) FontWeight.Bold else FontWeight.Normal, color = if (sel) tokens.onGoldContainer else MaterialTheme.colorScheme.onSurface)
+                                }
+                            }
+                        }
+                        item {
+                            Surface(
+                                onClick = { onAdjustFontSize(-2f) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.heightIn(min = 48.dp).focusProperties { canFocus = false }.testTag("format_size_dec_btn")
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                    Text("A-", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        item {
+                            Surface(
+                                onClick = { onAdjustFontSize(+2f) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.heightIn(min = 48.dp).focusProperties { canFocus = false }.testTag("format_size_inc_btn")
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                    Text("A+", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                    "FONT" -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        ) {
+                            item {
+                                val sel = activeStyles.fontKey.isBlank()
+                                Surface(
+                                    onClick = { onSelectFontFamily("") },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (sel) tokens.goldContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = BorderStroke(1.dp, if (sel) tokens.gold else tokens.cardBorderColor),
+                                    modifier = Modifier.heightIn(min = 48.dp).focusProperties { canFocus = false }.testTag("format_font_DEFAULT")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                        Text("افتراضي", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
+                            items(NoteFontCatalog.allFamilies) { (key, label) ->
+                                val sel = activeStyles.fontKey == key
+                                Surface(
+                                    onClick = { onSelectFontFamily(key) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (sel) tokens.goldContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = BorderStroke(1.dp, if (sel) tokens.gold else tokens.cardBorderColor),
+                                    modifier = Modifier.heightIn(min = 48.dp).focusProperties { canFocus = false }.testTag("format_font_$key")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                        Text(
+                                            label,
+                                            fontFamily = com.example.ui.theme.AppFontOption.fromKey(key).family,
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        // Independent font-weight strip showing ONLY genuine bundled weights for the active family
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                        ) {
+                            items(supportedWeights) { w ->
+                                val sel = activeStyles.fontWeightValue == w.value
+                                Surface(
+                                    onClick = { onSelectFontWeight(w.value) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (sel) tokens.goldContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = BorderStroke(1.dp, if (sel) tokens.gold else tokens.cardBorderColor),
+                                    modifier = Modifier.heightIn(min = 48.dp).focusProperties { canFocus = false }.testTag("format_weight_${w.value}")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                        Text(
+                                            w.labelAr,
+                                            fontFamily = com.example.ui.theme.AppFontOption.fromKey(effectiveFamily).family,
+                                            fontWeight = FontWeight(w.value),
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
-                Row(
+                LazyRow(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceEvenly
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    FormatBarToggleButton(
-                        active = activeStyles.bold,
-                        testTag = "format_bold_btn",
-                        onClick = { onToggleFormat(InlineFormatToggle.BOLD) }
-                    ) {
-                        Text("B", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                    item {
+                        FormatBarToggleButton(
+                            active = activeStyles.bold,
+                            testTag = "format_bold_btn",
+                            onClick = { onToggleFormat(InlineFormatToggle.BOLD) }
+                        ) {
+                            Text("B", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                        }
                     }
-                    FormatBarToggleButton(
-                        active = activeStyles.italic,
-                        testTag = "format_italic_btn",
-                        onClick = { onToggleFormat(InlineFormatToggle.ITALIC) }
-                    ) {
-                        Text("I", fontStyle = FontStyle.Italic, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                    item {
+                        FormatBarToggleButton(
+                            active = activeStyles.italic,
+                            testTag = "format_italic_btn",
+                            onClick = { onToggleFormat(InlineFormatToggle.ITALIC) }
+                        ) {
+                            Text("I", fontStyle = FontStyle.Italic, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                        }
                     }
-                    FormatBarToggleButton(
-                        active = activeStyles.underline,
-                        testTag = "format_underline_btn",
-                        onClick = { onToggleFormat(InlineFormatToggle.UNDERLINE) }
-                    ) {
-                        Text("U", textDecoration = TextDecoration.Underline, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                    item {
+                        FormatBarToggleButton(
+                            active = activeStyles.underline,
+                            testTag = "format_underline_btn",
+                            onClick = { onToggleFormat(InlineFormatToggle.UNDERLINE) }
+                        ) {
+                            Text("U", textDecoration = TextDecoration.Underline, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                        }
                     }
-                    FormatBarToggleButton(
-                        active = activeStyles.strikethrough,
-                        testTag = "format_strike_btn",
-                        onClick = { onToggleFormat(InlineFormatToggle.STRIKETHROUGH) }
-                    ) {
-                        Text("S", textDecoration = TextDecoration.LineThrough, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                    item {
+                        FormatBarToggleButton(
+                            active = activeStyles.strikethrough,
+                            testTag = "format_strike_btn",
+                            onClick = { onToggleFormat(InlineFormatToggle.STRIKETHROUGH) }
+                        ) {
+                            Text("S", textDecoration = TextDecoration.LineThrough, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                        }
                     }
-                    FormatBarToggleButton(
-                        active = showColorStrip || activeStyles.colorHex.isNotBlank(),
-                        testTag = "format_color_toggle_btn",
-                        onClick = { showColorStrip = !showColorStrip; if (showColorStrip) showHighlightStrip = false }
-                    ) {
-                        Icon(Icons.Rounded.FormatColorText, contentDescription = "لون النص", modifier = Modifier.size(20.dp))
+                    item {
+                        FormatBarToggleButton(
+                            active = activeStrip == "HEADING" || activeStyles.headingLevel > 0 || activeStyles.fontSizeSp != null,
+                            testTag = "format_heading_toggle_btn",
+                            onClick = { activeStrip = if (activeStrip == "HEADING") null else "HEADING" }
+                        ) {
+                            Text("H", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        }
                     }
-                    FormatBarToggleButton(
-                        active = showHighlightStrip || activeStyles.highlightHex.isNotBlank(),
-                        testTag = "format_highlight_toggle_btn",
-                        onClick = { showHighlightStrip = !showHighlightStrip; if (showHighlightStrip) showColorStrip = false }
-                    ) {
-                        Icon(Icons.Rounded.BorderColor, contentDescription = "تمييز النص", modifier = Modifier.size(19.dp))
+                    item {
+                        FormatBarToggleButton(
+                            active = activeStrip == "FONT" || activeStyles.fontKey.isNotBlank() || activeStyles.fontWeightValue > 0,
+                            testTag = "format_font_toggle_btn",
+                            onClick = { activeStrip = if (activeStrip == "FONT") null else "FONT" }
+                        ) {
+                            Icon(Icons.Rounded.FontDownload, contentDescription = "الخط والوزن", modifier = Modifier.size(19.dp))
+                        }
                     }
-                    FormatBarToggleButton(
-                        active = false,
-                        testTag = "format_clear_btn",
-                        onClick = { onToggleFormat(InlineFormatToggle.CLEAR) }
-                    ) {
-                        Icon(Icons.Rounded.FormatClear, contentDescription = "إزالة التنسيق", modifier = Modifier.size(20.dp))
+                    item {
+                        FormatBarToggleButton(
+                            active = activeStrip == "COLOR" || activeStyles.colorHex.isNotBlank(),
+                            testTag = "format_color_toggle_btn",
+                            onClick = { activeStrip = if (activeStrip == "COLOR") null else "COLOR" }
+                        ) {
+                            Icon(Icons.Rounded.FormatColorText, contentDescription = "لون النص", modifier = Modifier.size(20.dp))
+                        }
                     }
-                    FormatBarToggleButton(
-                        active = false,
-                        testTag = "format_close_btn",
-                        onClick = onClearSelectionDone
-                    ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "إغلاق التنسيق", modifier = Modifier.size(20.dp))
+                    item {
+                        FormatBarToggleButton(
+                            active = activeStrip == "HIGHLIGHT" || activeStyles.highlightHex.isNotBlank(),
+                            testTag = "format_highlight_toggle_btn",
+                            onClick = { activeStrip = if (activeStrip == "HIGHLIGHT") null else "HIGHLIGHT" }
+                        ) {
+                            Icon(Icons.Rounded.BorderColor, contentDescription = "تمييز النص", modifier = Modifier.size(19.dp))
+                        }
+                    }
+                    item {
+                        FormatBarToggleButton(
+                            active = false,
+                            testTag = "format_clear_btn",
+                            onClick = { onToggleFormat(InlineFormatToggle.CLEAR) }
+                        ) {
+                            Icon(Icons.Rounded.FormatClear, contentDescription = "إزالة التنسيق", modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    item {
+                        FormatBarToggleButton(
+                            active = false,
+                            testTag = "format_close_btn",
+                            onClick = onClearSelectionDone
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "إغلاق التنسيق", modifier = Modifier.size(20.dp))
+                        }
                     }
                 }
             }

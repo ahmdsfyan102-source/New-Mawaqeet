@@ -15,6 +15,9 @@ import android.graphics.RectF
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.StrikethroughSpan
 import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
@@ -22,7 +25,10 @@ import androidx.compose.ui.graphics.toArgb
 import com.example.MainActivity
 import com.example.R
 import com.example.data.local.AppSettingsEntity
+import com.example.data.local.GeoNamesStore
 import com.example.data.local.MawaqeetDatabase
+import com.example.data.local.MawaqeetExtendedRepository
+import com.example.data.local.MawaqeetRepository
 import com.example.data.local.NoteEntity
 import com.example.data.local.TasbeehEntity
 import com.example.data.local.TaskEntity
@@ -162,14 +168,14 @@ class MawaqeetTasksWidget : AppWidgetProvider() {
                     val pending = goAsync()
                     InteractiveWidgetStyle.scope.launch {
                         try {
-                            completeTaskAndRefresh(context, taskId)
+                            toggleTaskAndRefresh(context, taskId)
                         } finally {
                             pending.finish()
                         }
                     }
                 }
             }
-            ACTION_REFRESH -> {
+            ACTION_REFRESH, Intent.ACTION_DATE_CHANGED -> {
                 val mgr = AppWidgetManager.getInstance(context)
                 val ids = mgr.getAppWidgetIds(ComponentName(context, MawaqeetTasksWidget::class.java))
                 if (ids.isNotEmpty()) onUpdate(context, mgr, ids)
@@ -192,74 +198,121 @@ class MawaqeetTasksWidget : AppWidgetProvider() {
             R.id.task_text_0, R.id.task_text_1, R.id.task_text_2, R.id.task_text_3, R.id.task_text_4
         )
 
-        suspend fun completeTaskAndRefresh(context: Context, taskId: Long): Boolean {
-            val db = MawaqeetDatabase.getInstance(context.applicationContext)
-            val task = db.calendarDao().observeTasks().first().firstOrNull { it.id == taskId } ?: return false
-            if (task.isCompleted || task.trashDeletedAtMillis != null) return false
-            db.calendarDao().updateTask(
-                task.copy(
-                    isCompleted = true,
-                    status = "COMPLETED",
-                    completedAtMillis = System.currentTimeMillis()
+        /** Filter tasks belonging to [todayIso], keeping completed items visible until end of day. */
+        fun filterTodayTasks(tasks: List<TaskEntity>, todayIso: String): List<TaskEntity> {
+            return tasks
+                .filter {
+                    it.trashDeletedAtMillis == null &&
+                        it.status != "CANCELLED" &&
+                        it.dueDateIso == todayIso
+                }
+                .sortedWith(
+                    compareBy<TaskEntity>(
+                        { it.isCompleted },
+                        { !it.hasTime },
+                        { it.dueTimeHour ?: 99 },
+                        { it.dueTimeMinute ?: 99 },
+                        { it.sortOrder },
+                        { it.id }
+                    )
                 )
-            )
-            runCatching { ReminderReconciler.cancelTask(ReminderScheduler(context), taskId) }
+        }
+
+        suspend fun completeTaskAndRefresh(context: Context, taskId: Long): Boolean {
+            return toggleTaskAndRefresh(context, taskId)
+        }
+
+        suspend fun toggleTaskAndRefresh(context: Context, taskId: Long): Boolean {
+            val appContext = context.applicationContext
+            val db = MawaqeetDatabase.getInstance(appContext)
+            val task = db.tasksExtendedDao().getTaskByIdOnce(taskId) ?: return false
+            if (task.trashDeletedAtMillis != null) return false
+            val settings = runCatching { db.settingsDao().getSettingsOnce() }.getOrNull() ?: AppSettingsEntity()
+            val extRepo = MawaqeetExtendedRepository(db, GeoNamesStore(appContext))
+            val markCompleted = !task.isCompleted
+            val affectedIds = extRepo.toggleTaskCompletionWithSnapshot(taskId, markCompleted)
+            val scheduler = ReminderScheduler(appContext)
+            val allActive = db.tasksExtendedDao().getAllActiveTasksOnce().associateBy { it.id }
+            affectedIds.forEach { tid ->
+                val t = allActive[tid]
+                runCatching {
+                    if (t == null || t.isCompleted) ReminderReconciler.cancelTask(scheduler, tid)
+                    else ReminderReconciler.scheduleTask(scheduler, t, settings.timeZoneId)
+                }
+            }
             val mgr = AppWidgetManager.getInstance(context)
             val ids = mgr.getAppWidgetIds(ComponentName(context, MawaqeetTasksWidget::class.java))
             if (ids.isNotEmpty()) updateWidgets(context, mgr, ids)
-            return true
+            return affectedIds.isNotEmpty()
         }
 
         fun buildRemoteViews(
             context: Context,
             settings: AppSettingsEntity,
-            tasks: List<TaskEntity>
+            tasks: List<TaskEntity>,
+            todayIso: String = MawaqeetRepository.todayIso(settings.timeZoneId)
         ): RemoteViews {
             val palette = InteractiveWidgetStyle.resolvePalette(context, settings)
             val rv = RemoteViews(context.packageName, R.layout.widget_tasks)
             rv.setImageViewBitmap(R.id.widget_bg_image, palette.bgBitmap)
+            rv.setTextViewText(R.id.widget_tasks_title, "مهام اليوم")
+            rv.setTextViewText(R.id.widget_tasks_empty, "لا توجد مهام اليوم")
             rv.setTextColor(R.id.widget_tasks_title, palette.primaryText)
             rv.setTextColor(R.id.widget_tasks_count, palette.accentText)
             rv.setTextColor(R.id.widget_tasks_empty, palette.secondaryText)
 
-            val pendingTasks = tasks
-                .filter { !it.isCompleted && it.trashDeletedAtMillis == null && it.status != "CANCELLED" }
-                .take(5)
-            val totalPending = tasks.count { !it.isCompleted && it.trashDeletedAtMillis == null && it.status != "CANCELLED" }
-            rv.setTextViewText(R.id.widget_tasks_count, totalPending.toString())
+            val todayTasks = filterTodayTasks(tasks, todayIso)
+            val visibleTasks = todayTasks.take(5)
+            val remainingCount = todayTasks.count { !it.isCompleted }
+            val countLabel = if (todayTasks.isEmpty()) "0" else "$remainingCount/${todayTasks.size}"
+            rv.setTextViewText(R.id.widget_tasks_count, countLabel)
 
             val openTasksPi = InteractiveWidgetStyle.openRouteIntent(context, "tasks", 9201)
             rv.setOnClickPendingIntent(R.id.widget_tasks_root, openTasksPi)
             rv.setOnClickPendingIntent(R.id.widget_tasks_header, openTasksPi)
             rv.setOnClickPendingIntent(R.id.widget_tasks_empty, openTasksPi)
 
-            if (pendingTasks.isEmpty()) {
+            if (visibleTasks.isEmpty()) {
                 rv.setViewVisibility(R.id.widget_tasks_empty, View.VISIBLE)
                 rv.setViewVisibility(R.id.widget_tasks_list, View.GONE)
             } else {
                 rv.setViewVisibility(R.id.widget_tasks_empty, View.GONE)
                 rv.setViewVisibility(R.id.widget_tasks_list, View.VISIBLE)
                 for (i in rowIds.indices) {
-                    val item = pendingTasks.getOrNull(i)
+                    val item = visibleTasks.getOrNull(i)
                     if (item == null) {
                         rv.setViewVisibility(rowIds[i], View.GONE)
                     } else {
                         rv.setViewVisibility(rowIds[i], View.VISIBLE)
-                        rv.setTextViewText(textIds[i], item.title)
-                        rv.setTextColor(textIds[i], palette.primaryText)
-                        rv.setTextColor(checkIds[i], palette.accentText)
-                        val completeIntent = Intent(context, MawaqeetTasksWidget::class.java).apply {
+                        val displayTitle: CharSequence = if (item.isCompleted) {
+                            SpannableString(item.title).apply {
+                                setSpan(StrikethroughSpan(), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            }
+                        } else {
+                            item.title
+                        }
+                        rv.setTextViewText(textIds[i], displayTitle)
+                        rv.setTextColor(
+                            textIds[i],
+                            if (item.isCompleted) palette.secondaryText else palette.primaryText
+                        )
+                        rv.setTextViewText(checkIds[i], if (item.isCompleted) "✓" else "○")
+                        rv.setTextColor(
+                            checkIds[i],
+                            if (item.isCompleted) palette.secondaryText else palette.accentText
+                        )
+                        val toggleIntent = Intent(context, MawaqeetTasksWidget::class.java).apply {
                             action = ACTION_COMPLETE_TASK
-                            data = Uri.parse("mawaqeet://widget/task/complete/${item.id}")
+                            data = Uri.parse("mawaqeet://widget/task/toggle/${item.id}")
                             putExtra(EXTRA_TASK_ID, item.id)
                         }
-                        val completePi = PendingIntent.getBroadcast(
+                        val togglePi = PendingIntent.getBroadcast(
                             context,
                             9300 + (item.id.toInt() and 0xFFF),
-                            completeIntent,
+                            toggleIntent,
                             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                         )
-                        rv.setOnClickPendingIntent(checkIds[i], completePi)
+                        rv.setOnClickPendingIntent(checkIds[i], togglePi)
                         rv.setOnClickPendingIntent(textIds[i], openTasksPi)
                     }
                 }

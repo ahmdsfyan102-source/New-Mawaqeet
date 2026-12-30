@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -308,14 +309,34 @@ fun MawaqeetFloatingBottomBar(
     }
 }
 
-/** Reserved visual height for the floating bottom navigation bar above system insets. */
-val FloatingNavReservedHeight: Dp = 96.dp
+/** Measured visual height of the floating bottom navigation bar card + vertical margins (excluding system insets). */
+val LocalFloatingNavBarHeight = compositionLocalOf { 76.dp }
 
-/** Unified bottom clearance helper accounting for floating bottom bar + system navigation bar insets. */
+/** Reserved visual height fallback for the floating bottom navigation bar above system insets. */
+val FloatingNavReservedHeight: Dp = 88.dp
+
+/** Unified bottom clearance helper for scrollable content, accounting for floating bar + system navigation bar insets. */
 @Composable
 fun mawaqeetBottomClearance(extra: Dp = 0.dp): Dp {
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    return navBarBottom + FloatingNavReservedHeight + extra
+    val effectiveBar = LocalFloatingNavBarHeight.current.coerceAtLeast(0.dp)
+    return navBarBottom + effectiveBar + extra
+}
+
+/**
+ * Consistent FAB bottom offset placing the Add (+) button directly above the floating bottom
+ * navigation bar with a small comfortable [gap].
+ *
+ * When [insideScaffold] is true (for inner `Scaffold(floatingActionButton = ...)` with
+ * `contentWindowInsets = WindowInsets(0, 0, 0, 0)`), subtracts Material 3 Scaffold's built-in
+ * `16.dp` FAB margin so `Box`-hosted and `Scaffold`-hosted FABs align at the exact same height.
+ */
+@Composable
+fun mawaqeetFabBottomOffset(gap: Dp = 10.dp, insideScaffold: Boolean = false): Dp {
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val effectiveBar = LocalFloatingNavBarHeight.current.coerceAtLeast(0.dp)
+    val scaffoldMargin = if (insideScaffold) 16.dp else 0.dp
+    return (navBarBottom + effectiveBar + gap - scaffoldMargin).coerceAtLeast(0.dp)
 }
 
 /**
@@ -456,7 +477,7 @@ fun NearestEventCard(
                         text = eventTitle,
                         style = MaterialTheme.typography.titleSmall,
                         color = contentColor.copy(alpha = 0.94f),
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     if (!eventDateTime.isNullOrBlank()) {

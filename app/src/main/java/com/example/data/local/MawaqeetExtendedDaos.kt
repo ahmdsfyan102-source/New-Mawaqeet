@@ -257,6 +257,24 @@ interface TasksExtendedDao {
     @Query("SELECT * FROM tasks WHERE id = :id")
     suspend fun getTaskByIdOnce(id: Long): TaskEntity?
 
+    @Query("SELECT * FROM tasks WHERE trashDeletedAtMillis IS NULL")
+    suspend fun getAllActiveTasksOnce(): List<TaskEntity>
+
+    @Query("SELECT * FROM task_completion_snapshots WHERE parentTaskId = :parentId")
+    suspend fun getSnapshotsForParentOnce(parentId: Long): List<TaskCompletionSnapshotEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSnapshots(snapshots: List<TaskCompletionSnapshotEntity>)
+
+    @Query("DELETE FROM task_completion_snapshots WHERE parentTaskId = :parentId")
+    suspend fun clearSnapshotsForParent(parentId: Long)
+
+    @Query("DELETE FROM task_completion_snapshots WHERE childTaskId = :taskId OR parentTaskId = :taskId")
+    suspend fun clearSnapshotsTouchingTask(taskId: Long)
+
+    @Query("UPDATE tasks SET isCompleted = :isCompleted, status = :status, completedAtMillis = :completedAtMillis WHERE id = :taskId")
+    suspend fun updateTaskCompletionState(taskId: Long, isCompleted: Boolean, status: String, completedAtMillis: Long?)
+
     @Query("UPDATE tasks SET parentTaskId = :newParentId WHERE parentTaskId = :oldParentId")
     suspend fun reparentChildren(oldParentId: Long, newParentId: Long?)
 
@@ -427,4 +445,22 @@ interface BallighooDao {
 
     @Delete
     suspend fun delete(item: BallighooItemEntity)
+}
+
+@Dao
+interface QuietHoursDao {
+    @Query("SELECT * FROM quiet_hours_periods ORDER BY sortOrder ASC, id ASC")
+    fun observeAll(): Flow<List<QuietHoursPeriodEntity>>
+
+    @Query("SELECT * FROM quiet_hours_periods ORDER BY sortOrder ASC, id ASC")
+    suspend fun getAllOnce(): List<QuietHoursPeriodEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(period: QuietHoursPeriodEntity): Long
+
+    @Delete
+    suspend fun delete(period: QuietHoursPeriodEntity)
+
+    @Query("DELETE FROM quiet_hours_periods WHERE id = :id")
+    suspend fun deleteById(id: Long)
 }

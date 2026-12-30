@@ -34,6 +34,7 @@ import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.NearestEventCard
 import com.example.ui.components.SoundPickerField
 import com.example.ui.components.mawaqeetBottomClearance
+import com.example.ui.components.mawaqeetFabBottomOffset
 import com.example.ui.theme.LocalMawaqeetTokens
 import java.time.Instant
 import java.time.LocalDate
@@ -323,7 +324,7 @@ fun TravelScreen(
             contentColor = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 20.dp, bottom = mawaqeetBottomClearance(extra = 0.dp))
+                .padding(start = 20.dp, bottom = mawaqeetFabBottomOffset(gap = 10.dp, insideScaffold = false))
                 .testTag("travel_add_fab")
         ) { Icon(Icons.Rounded.Add, contentDescription = "إضافة رحلة") }
     }
@@ -438,7 +439,12 @@ private fun TripDetailsScreen(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TripAlertModes.forEach { (k, lbl) ->
-                            FilterChip(selected = rMode == k, onClick = { rMode = k }, label = { Text(lbl, maxLines = 1) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                            FilterChip(
+                                selected = rMode == k,
+                                onClick = { rMode = k },
+                                label = { Text(lbl, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            )
                         }
                     }
                     SoundPickerField(
