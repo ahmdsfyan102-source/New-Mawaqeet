@@ -1,6 +1,11 @@
 package com.example.ui.navigation
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -8,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -20,6 +26,7 @@ import com.example.ui.components.MawaqeetFloatingBottomBar
 import com.example.ui.components.MawaqeetScreenBackground
 import com.example.ui.components.MawaqeetTopBar
 import com.example.ui.screens.home.HomeAndNavRegistry
+import com.example.ui.screens.settings.SettingsDestination
 import com.example.ui.theme.LocalMawaqeetTokens
 
 internal const val HOME_ROUTE = "home"
@@ -39,7 +46,21 @@ internal val PRIMARY_TAB_ROOTS = setOf(
 
 /** Switch top-level tabs without growing the active stack on every tap. */
 internal fun NavController.navigatePrimaryTab(target: String) {
-    if (target !in PRIMARY_TAB_ROOTS || currentDestination?.route == target) return
+    if (target !in PRIMARY_TAB_ROOTS) return
+    val currentRoute = currentDestination?.route
+    val isAlreadyOnTarget = currentRoute == target ||
+        (target == "settings" && currentRoute?.startsWith("settings?") == true)
+    if (isAlreadyOnTarget) {
+        if (target == "settings" && currentRoute != "settings") {
+            // Reset contextual settings back to main Settings hub when user explicitly taps Settings tab
+            navigate("settings") {
+                popUpTo(graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+                restoreState = false
+            }
+        }
+        return
+    }
     // Tapping the root of the currently open subsection takes the user back to it.
     if (target != HOME_ROUTE && runCatching { getBackStackEntry(target) }.isSuccess) {
         if (popBackStack(target, inclusive = false)) return
@@ -63,7 +84,12 @@ internal fun MawaqeetNavigation(
 ) {
     val bottomNavCsv = settingsState.value.bottomNavCsv
     val backEntry by navController.currentBackStackEntryAsState()
-    val route = backEntry?.destination?.route ?: HOME_ROUTE
+    val rawRoute = backEntry?.destination?.route ?: HOME_ROUTE
+    val isSettingsRoute = rawRoute == "settings" || rawRoute.startsWith("settings?")
+    val route = if (isSettingsRoute) "settings" else rawRoute
+    val contextualDest = remember(rawRoute) {
+        if (isSettingsRoute) null else SettingsDestination.contextualDestinationForRoute(rawRoute)
+    }
     val isRootDestination = route in PRIMARY_TAB_ROOTS
     var hideBottomBarForNoteEditor by remember { mutableStateOf(false) }
 
@@ -134,6 +160,7 @@ internal fun MawaqeetNavigation(
                     val isDarkCurrent = LocalMawaqeetTokens.current.isDark
                     MawaqeetTopBar(
                         title = pageTitle,
+                        subtitle = if (route == "sakinah") "التركيز الهادئ وتنظيم استخدام الهاتف" else null,
                         showBack = !isRootDestination,
                         onBack = { navController.popBackStack() },
                         isDark = isDarkCurrent,
@@ -142,7 +169,25 @@ internal fun MawaqeetNavigation(
                             vm.updateSettings {
                                 it.copy(isDarkMode = nextDark, themeMode = if (nextDark) "DARK" else "LIGHT")
                             }
-                        }
+                        },
+                        trailingAction = if (contextualDest != null) {
+                            {
+                                IconButton(
+                                    onClick = {
+                                        navController.navigate(SettingsDestination.routeFor(contextualDest)) {
+                                            launchSingleTop = true
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("top_bar_contextual_settings_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Settings,
+                                        contentDescription = "إعدادات ${contextualDest.titleAr}",
+                                        tint = MaterialTheme.colorScheme.onBackground
+                                    )
+                                }
+                            }
+                        } else null
                     )
                 }
             ) { innerPadding ->

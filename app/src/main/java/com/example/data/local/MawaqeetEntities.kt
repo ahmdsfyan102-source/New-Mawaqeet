@@ -166,6 +166,7 @@ data class AppSettingsEntity(
     val widgetDesignKey: String = "CLASSIC", // CLASSIC | MINIMAL | DETAILED
     val widgetTransparency: Float = 0.92f,
     val widgetAccentKey: String = "IDENTITY",
+    val widgetBgColorHex: String = "", // Empty = follow app/theme background
     // Support & About
     val supportTelegramUrl: String = "",
     val aboutVersion: String = "1.0.0",

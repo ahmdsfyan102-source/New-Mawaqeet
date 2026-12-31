@@ -154,7 +154,8 @@ fun MawaqeetTopBar(
     onBack: () -> Unit,
     isDark: Boolean,
     onToggleDark: () -> Unit,
-    trailingAction: (@Composable RowScope.() -> Unit)? = null
+    trailingAction: (@Composable RowScope.() -> Unit)? = null,
+    subtitle: String? = null
 ) {
     val tokens = LocalMawaqeetTokens.current
     Surface(
@@ -184,14 +185,24 @@ fun MawaqeetTopBar(
                 MawaqeetLogoImage(size = 36.dp, modifier = Modifier.padding(end = 8.dp))
             }
 
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
-            )
+            Column(modifier = Modifier.weight(1f).padding(horizontal = 6.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.secondaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
 
             trailingAction?.invoke(this)
 

@@ -369,58 +369,7 @@ fun SakinahScreen(
         contentPadding = PaddingValues(top = 6.dp, bottom = mawaqeetBottomClearance(extra = 16.dp)),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.itemGap)
     ) {
-        // Official unmodified MAWAQEET Logo Header
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.mawaqeet_logo),
-                    contentDescription = "شعار مواقيت",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .border(1.dp, tokens.gold.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "سكينة",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-                    )
-                    Text(
-                        if (activeSessions.isNotEmpty()) "جلسة قفل نشطة الآن" else "التركيز الهادئ وتنظيم استخدام الهاتف",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (activeSessions.isNotEmpty()) tokens.goldText else tokens.secondaryText
-                    )
-                }
-                if (activeSessions.isNotEmpty()) {
-                    FilledTonalIconButton(
-                        onClick = {
-                            val primary = activeSessions.first()
-                            val decision = SakinahBlockDecision(
-                                shouldBlock = true,
-                                title = primary.title,
-                                message = primary.customMessage,
-                                strict = primary.mode == "STRICT",
-                                fullPhone = primary.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE,
-                                reasonType = primary.sourceType,
-                                endEpochMillis = primary.endEpochMillis,
-                                sessionId = primary.id
-                            )
-                            runCatching { context.startActivity(SakinahBlockActivity.createIntent(context, decision)) }
-                        },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(Icons.Rounded.Lock, contentDescription = "فتح شاشة القفل النشطة", tint = tokens.goldText)
-                    }
-                }
-            }
-        }
-
-        // 5-Section RTL Navigation
+        // 5-Section RTL Navigation (redundant header removed; title & subtitle live in top bar)
         item {
             val tabs = listOf(
                 TAB_QUICK to "القفل السريع",
@@ -478,7 +427,24 @@ fun SakinahScreen(
                 } else {
                     sess.endEpochMillis?.let { (it - nowMillis).coerceAtLeast(0L) }
                 }
-                SakinahCard(tintColor = tokens.selectedContainer, borderColor = tokens.gold, contentPadding = 12.dp) {
+                SakinahCard(
+                    tintColor = tokens.selectedContainer,
+                    borderColor = tokens.gold,
+                    contentPadding = 12.dp,
+                    onClick = {
+                        val decision = SakinahBlockDecision(
+                            shouldBlock = true,
+                            title = sess.title,
+                            message = sess.customMessage,
+                            strict = sess.mode == "STRICT",
+                            fullPhone = sess.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE,
+                            reasonType = sess.sourceType,
+                            endEpochMillis = sess.endEpochMillis,
+                            sessionId = sess.id
+                        )
+                        runCatching { context.startActivity(SakinahBlockActivity.createIntent(context, decision)) }
+                    }
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(if (sess.mode == "STRICT") Icons.Rounded.Lock else Icons.Rounded.Shield, contentDescription = null, tint = tokens.goldText)
                         Column(modifier = Modifier.weight(1f)) {

@@ -67,15 +67,27 @@ private object InteractiveWidgetStyle {
                 Configuration.UI_MODE_NIGHT_YES
         }
         val highContrast = settings.highContrast
-        val bgRgb = when {
+        val defaultBgRgb = when {
             highContrast && isDark -> HighContrastDarkCard.toArgb()
             highContrast && !isDark -> HighContrastLightCard.toArgb()
             isDark -> NightCard.toArgb()
             else -> WarmIvoryCard.toArgb()
         }
+        val bgRgb = if (highContrast || settings.widgetBgColorHex.isBlank()) {
+            defaultBgRgb
+        } else {
+            val cleaned = settings.widgetBgColorHex.trim().removePrefix("#")
+            runCatching {
+                if (cleaned.length == 6 || cleaned.length == 8) Color.parseColor("#$cleaned") else defaultBgRgb
+            }.getOrDefault(defaultBgRgb)
+        }
         val surfaceCompose = androidx.compose.ui.graphics.Color(bgRgb)
         val surfaceIsDark = ContrastUtils.relativeLuminance(surfaceCompose) < 0.35
-        val rawAccent = if (surfaceIsDark) NightGoldText else MutedGoldTextDay
+        val rawAccent = if (settings.widgetAccentKey == "IDENTITY") {
+            if (surfaceIsDark) NightGoldText else MutedGoldTextDay
+        } else {
+            com.example.ui.theme.accentColorByKey(settings.widgetAccentKey).resolve(surfaceIsDark)
+        }
         val minRatio = if (highContrast) 7.0 else 4.5
         val accent = ContrastUtils.ensureReadableText(rawAccent, surfaceCompose, surfaceIsDark, minRatio).toArgb()
         val primary = ContrastUtils.onColor(

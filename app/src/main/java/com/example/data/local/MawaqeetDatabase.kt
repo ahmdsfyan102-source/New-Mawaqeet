@@ -77,7 +77,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TaskCompletionSnapshotEntity::class,
         QuietHoursPeriodEntity::class
     ],
-    version = 13,
+    version = 14,
     exportSchema = false
 )
 abstract class MawaqeetDatabase : RoomDatabase() {
@@ -1145,6 +1145,16 @@ abstract class MawaqeetDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v13 -> v14: Add dedicated widgetBgColorHex column for home-screen widget background
+         * customization without altering app-wide background or losing existing user data.
+         */
+        val MIGRATION_13_14: Migration = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN widgetBgColorHex TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var INSTANCE: MawaqeetDatabase? = null
 
@@ -1167,7 +1177,8 @@ abstract class MawaqeetDatabase : RoomDatabase() {
                         MIGRATION_9_10,
                         MIGRATION_10_11,
                         MIGRATION_11_12,
-                        MIGRATION_12_13
+                        MIGRATION_12_13,
+                        MIGRATION_13_14
                     )
                     .build()
                     .also { INSTANCE = it }

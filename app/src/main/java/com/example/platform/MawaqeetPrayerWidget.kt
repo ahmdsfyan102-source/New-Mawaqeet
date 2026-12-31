@@ -146,7 +146,9 @@ object MawaqeetWidgetRenderer {
         val bgBaseRgb = if (isHighContrast) {
             defaultCardArgb
         } else {
-            parseWidgetBackground(settings.appBgMode, settings.appBgColorHex) ?: defaultCardArgb
+            parseWidgetBackground("CUSTOM", settings.widgetBgColorHex)
+                ?: parseWidgetBackground(settings.appBgMode, settings.appBgColorHex)
+                ?: defaultCardArgb
         }
         val surfaceCompose = androidx.compose.ui.graphics.Color(bgBaseRgb)
         val surfaceIsDark = ContrastUtils.relativeLuminance(surfaceCompose) < 0.35

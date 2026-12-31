@@ -27,6 +27,7 @@ import com.example.ui.screens.home.HomeScreen
 import com.example.ui.screens.notes.NotesScreen
 import com.example.ui.screens.prayer.*
 import com.example.ui.screens.sakinah.SakinahScreen
+import com.example.ui.screens.settings.SettingsDestination
 import com.example.ui.screens.settings.SettingsScreen
 import com.example.ui.screens.settings.TrashHubScreen
 import com.example.ui.screens.study.StudyScreen
@@ -312,7 +313,17 @@ internal fun MawaqeetNavHost(
                 onDeleteDailyLimit = vm::deleteDailyLimit
             )
         }
-        composable("settings") {
+        composable(
+            route = SettingsDestination.ROUTE_PATTERN,
+            arguments = listOf(
+                navArgument(SettingsDestination.ARG_DEST) {
+                    type = NavType.StringType
+                    defaultValue = SettingsDestination.HOME.routeKey
+                }
+            )
+        ) { entry ->
+            val destKey = entry.arguments?.getString(SettingsDestination.ARG_DEST)
+            val initialDest = remember(destKey) { SettingsDestination.fromRouteKey(destKey) }
             val settings by settingsState
             val tasks by vm.tasks.collectAsStateWithLifecycle()
             val notes by vm.notes.collectAsStateWithLifecycle()
@@ -321,6 +332,9 @@ internal fun MawaqeetNavHost(
             val backupHistory by vm.backupHistory.collectAsStateWithLifecycle()
             val customSounds by vm.customSounds.collectAsStateWithLifecycle()
             val quietHoursPeriods by vm.quietHoursPeriods.collectAsStateWithLifecycle()
+            val sakinahAppLists by vm.sakinahAppLists.collectAsStateWithLifecycle()
+            val sakinahSessions by vm.sakinahSessions.collectAsStateWithLifecycle()
+            val sakinahBlockedWebsites by vm.sakinahBlockedWebsites.collectAsStateWithLifecycle()
             val context = LocalContext.current
             val db = remember(context) { (context.applicationContext as MawaqeetApp).container.database }
             SettingsScreen(
@@ -350,7 +364,15 @@ internal fun MawaqeetNavHost(
                 onRemoveCustomSound = vm::deleteCustomSound,
                 quietHoursPeriods = quietHoursPeriods,
                 onUpsertQuietHoursPeriod = vm::upsertQuietHoursPeriod,
-                onDeleteQuietHoursPeriod = vm::deleteQuietHoursPeriod
+                onDeleteQuietHoursPeriod = vm::deleteQuietHoursPeriod,
+                sakinahAppLists = sakinahAppLists,
+                sakinahSessions = sakinahSessions,
+                sakinahBlockedWebsites = sakinahBlockedWebsites,
+                onUpsertSakinahAppEntry = vm::upsertSakinahAppEntry,
+                onDeleteSakinahAppEntry = vm::deleteSakinahAppEntry,
+                onOpenSakinahModule = { navController.navigatePrimaryTab("sakinah") },
+                initialDestination = initialDest,
+                onExitSettings = { navController.popBackStack() }
             )
         }
         composable("trash_hub") {

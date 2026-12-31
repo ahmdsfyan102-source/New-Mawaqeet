@@ -623,19 +623,63 @@ fun TrashHubScreen(
     val trashedNotes = remember(notes) { notes.filter { it.trashDeletedAtMillis != null } }
     val trashedTasks = remember(tasks) { tasks.filter { it.trashDeletedAtMillis != null } }
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(top = 6.dp, bottom = mawaqeetBottomClearance(extra = 12.dp)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    var pendingPermanentDelete by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+
+    pendingPermanentDelete?.let { (itemLabel, action) ->
+        AlertDialog(
+            onDismissRequest = { pendingPermanentDelete = null },
+            title = { Text("تأكيد الحذف النهائي") },
+            text = { Text("هل أنت متأكد من حذف «$itemLabel» نهائياً؟ لا يمكن التراجع عن هذا الإجراء.") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = tokens.errorColor),
+                    onClick = {
+                        pendingPermanentDelete = null
+                        action()
+                    }
+                ) { Text("حذف نهائي") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPermanentDelete = null }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
+        contentPadding = PaddingValues(top = 6.dp, bottom = mawaqeetBottomClearance(extra = 12.dp)),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         item { SubPageHeader("سلة المهملات والبيانات المحذوفة", onBack) }
         item {
             MawaqeetCard {
-                Text("الملاحظات: ${trashedNotes.size} (تُحذف نهائياً بعد 30 يوماً) • المهام: ${trashedTasks.size} • الرحلات: ${trashedTrips.size}", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
+                Text(
+                    "الملاحظات: ${trashedNotes.size} (تُحذف نهائياً بعد 30 يوماً) • المهام: ${trashedTasks.size} • الرحلات: ${trashedTrips.size}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.secondaryText
+                )
+            }
+        }
+        if (trashedNotes.isEmpty() && trashedTasks.isEmpty() && trashedTrips.isEmpty()) {
+            item {
+                MawaqeetCard {
+                    Text(
+                        "سلة المهملات فارغة حالياً.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tokens.secondaryText
+                    )
+                }
             }
         }
         items(trashedNotes, key = { "tn_${it.id}" }) { n ->
+            val label = n.title.ifBlank { "ملاحظة بدون عنوان" }
             MawaqeetCard(contentPadding = 12.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("ملاحظة: ${n.title.ifBlank { "بدون عنوان" }}", modifier = Modifier.weight(1f))
+                    Text("ملاحظة: $label", modifier = Modifier.weight(1f))
                     TextButton(onClick = { onRestoreNotes(listOf(n.id)) }) { Text("استعادة") }
-                    IconButton(onClick = { onDeleteNotePermanent(n) }) { Icon(Icons.Rounded.DeleteForever, contentDescription = "حذف نهائي", tint = tokens.errorColor) }
+                    IconButton(onClick = {
+                        pendingPermanentDelete = label to { onDeleteNotePermanent(n) }
+                    }) { Icon(Icons.Rounded.DeleteForever, contentDescription = "حذف نهائي", tint = tokens.errorColor) }
                 }
             }
         }
@@ -644,7 +688,9 @@ fun TrashHubScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("مهمة: ${t.title}", modifier = Modifier.weight(1f))
                     TextButton(onClick = { onRestoreTask(t) }) { Text("استعادة") }
-                    IconButton(onClick = { onDeleteTaskPermanent(t) }) { Icon(Icons.Rounded.DeleteForever, contentDescription = "حذف نهائي", tint = tokens.errorColor) }
+                    IconButton(onClick = {
+                        pendingPermanentDelete = t.title to { onDeleteTaskPermanent(t) }
+                    }) { Icon(Icons.Rounded.DeleteForever, contentDescription = "حذف نهائي", tint = tokens.errorColor) }
                 }
             }
         }
@@ -653,7 +699,9 @@ fun TrashHubScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("رحلة: ${tr.title}", modifier = Modifier.weight(1f))
                     TextButton(onClick = { onRestoreTrip(tr, true) }) { Text("استعادة") }
-                    IconButton(onClick = { onDeleteTripPermanent(tr, false, false) }) { Icon(Icons.Rounded.DeleteForever, contentDescription = "حذف نهائي", tint = tokens.errorColor) }
+                    IconButton(onClick = {
+                        pendingPermanentDelete = tr.title to { onDeleteTripPermanent(tr, false, false) }
+                    }) { Icon(Icons.Rounded.DeleteForever, contentDescription = "حذف نهائي", tint = tokens.errorColor) }
                 }
             }
         }
@@ -664,44 +712,137 @@ fun TrashHubScreen(
 internal fun ResetSubPage(
     onResetSettingsOnly: () -> Unit,
     onFullResetPreservingBackups: () -> Unit,
+    onResetAppearanceOnly: () -> Unit = {},
+    onResetSakinahPrefsOnly: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val tokens = LocalMawaqeetTokens.current
-    var confirmFull by remember { mutableStateOf(false) }
+    var pendingReset by remember { mutableStateOf<Triple<String, String, () -> Unit>?>(null) }
+    var statusNotice by remember { mutableStateOf<String?>(null) }
 
-    if (confirmFull) {
+    pendingReset?.let { (title, description, action) ->
         AlertDialog(
-            onDismissRequest = { confirmFull = false },
-            title = { Text("تأكيد إعادة الضبط الكاملة") },
-            text = { Text("سيتم حذف جميع بيانات التطبيق المحلية وإعادة التهيئة. تبقى ملفات النسخ الاحتياطي الخارجية وقاعدة GeoNames دون حذف.") },
+            onDismissRequest = { pendingReset = null },
+            title = { Text(title) },
+            text = { Text(description) },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = tokens.errorColor),
-                    onClick = { confirmFull = false; onFullResetPreservingBackups() }
-                ) { Text("حذف وإعادة الضبط") }
+                    onClick = {
+                        pendingReset = null
+                        action()
+                    }
+                ) { Text("تأكيد إعادة الضبط") }
             },
-            dismissButton = { TextButton(onClick = { confirmFull = false }) { Text("إلغاء") } }
+            dismissButton = {
+                TextButton(onClick = { pendingReset = null }) { Text("إلغاء") }
+            }
         )
     }
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { SubPageHeader("إعادة الضبط (3 مستويات آمنة)", onBack) }
-        item {
-            MawaqeetCard {
-                Text("المستوى 1: إعادة ضبط الإعدادات فقط", style = MaterialTheme.typography.titleSmall)
-                Text("يعيد المظهر والأصوات والخطوط للافتراضي مع الاحتفاظ بجميع ملاحظاتك ومهامك ومواعيدك.", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
-                Spacer(Modifier.height(6.dp))
-                OutlinedButton(onClick = onResetSettingsOnly, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("إعادة ضبط الإعدادات فقط") }
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
+        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item { SubPageHeader("إعادة الضبط", onBack) }
+        if (statusNotice != null) {
+            item {
+                MawaqeetCard(tintColor = tokens.goldContainer) {
+                    Text(statusNotice!!, style = MaterialTheme.typography.bodySmall, color = tokens.onGoldContainer)
+                }
             }
         }
         item {
             MawaqeetCard {
-                Text("المستوى 2: إعادة ضبط شاملة للتطبيق", style = MaterialTheme.typography.titleSmall, color = tokens.errorColor)
-                Text("يحذف البيانات الداخلية ويحفظ النسخ الاحتياطية الخارجية وقاعدة المدن العالمية.", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
+                Text("1. إعادة ضبط المظهر والويدجات فقط", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "يعيد الألوان، الخطوط، الزوايا، وإعدادات الويدجات للوضع الافتراضي دون المساس بالبيانات أو التنبيهات.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.secondaryText
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        pendingReset = Triple(
+                            "تأكيد إعادة ضبط المظهر",
+                            "سيتم إعادة المظهر والخطوط والزوايا وتنسيق الويدجات إلى القيم الافتراضية فقط.",
+                            {
+                                onResetAppearanceOnly()
+                                statusNotice = "تمت إعادة ضبط المظهر والويدجات إلى الافتراضي."
+                            }
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) { Text("إعادة ضبط المظهر والويدجات") }
+            }
+        }
+        item {
+            MawaqeetCard {
+                Text("2. إعادة ضبط تفضيلات سكينة فقط", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "يعيد نصوص وأصوات وسلوك سكينة للقيم الافتراضية مع الاحتفاظ بقوائم التطبيقات والجداول المحفوظة.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.secondaryText
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        pendingReset = Triple(
+                            "تأكيد إعادة ضبط تفضيلات سكينة",
+                            "سيتم إعادة نصوص وأصوات وسلوك قفل سكينة للافتراضي دون حذف بياناتك الأخرى.",
+                            {
+                                onResetSakinahPrefsOnly()
+                                statusNotice = "تمت إعادة ضبط تفضيلات سكينة إلى الافتراضي."
+                            }
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) { Text("إعادة ضبط تفضيلات سكينة") }
+            }
+        }
+        item {
+            MawaqeetCard {
+                Text("3. إعادة ضبط جميع الإعدادات فقط", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "يعيد المظهر والأصوات والخطوط وكافة التفضيلات للافتراضي مع الاحتفاظ بجميع ملاحظاتك ومهامك ومواعيدك.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.secondaryText
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        pendingReset = Triple(
+                            "تأكيد إعادة ضبط الإعدادات فقط",
+                            "سيتم إعادة كافة إعدادات التطبيق إلى الوضع الافتراضي مع بقاء بياناتك الشخصية محفوظة.",
+                            {
+                                onResetSettingsOnly()
+                                statusNotice = "تمت إعادة ضبط الإعدادات إلى الوضع الافتراضي."
+                            }
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) { Text("إعادة ضبط الإعدادات فقط") }
+            }
+        }
+        item {
+            MawaqeetCard {
+                Text("4. إعادة ضبط شاملة للتطبيق", style = MaterialTheme.typography.titleSmall, color = tokens.errorColor)
+                Text(
+                    "يحذف كافة البيانات المحلية ويعيد التهيئة. تبقى ملفات النسخ الاحتياطي الخارجية وقاعدة المدن العالمية محفوظة.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.secondaryText
+                )
                 Spacer(Modifier.height(6.dp))
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = tokens.errorColor),
-                    onClick = { confirmFull = true },
+                    onClick = {
+                        pendingReset = Triple(
+                            "تأكيد إعادة الضبط الكاملة",
+                            "سيتم حذف جميع بيانات التطبيق المحلية وإعادة التهيئة. تبقى ملفات النسخ الاحتياطي الخارجية وقاعدة GeoNames دون حذف.",
+                            onFullResetPreservingBackups
+                        )
+                    },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) { Text("إعادة ضبط كاملة") }
             }
@@ -716,15 +857,25 @@ internal fun AboutSubPage(settings: AppSettingsEntity, onBack: () -> Unit) {
     var cacheBytes by remember { mutableStateOf(folderSize(context.cacheDir)) }
     val dbFile = remember { context.getDatabasePath(MawaqeetDatabase.DB_NAME) }
     val dbSizeMb = remember(dbFile) { if (dbFile.exists()) dbFile.length() / (1024f * 1024f) else 0f }
+    val versionName = com.example.BuildConfig.VERSION_NAME
+    val versionCode = com.example.BuildConfig.VERSION_CODE
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
+        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         item { SubPageHeader("حول مواقيت", onBack) }
         item {
             MawaqeetCard {
-                Text("مواقيت (MAWAQEET)", style = MaterialTheme.typography.titleLarge)
-                Text("الإصدار: ${settings.aboutVersion}", style = MaterialTheme.typography.bodyMedium, color = tokens.goldText)
+                Text("مواقيت (MAWAQEET)", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("الإصدار: $versionName (رقم البناء: $versionCode)", style = MaterialTheme.typography.bodyMedium, color = tokens.goldText)
                 Spacer(Modifier.height(8.dp))
-                Text("تطبيق أندرويد محلي بالكامل يعمل دون إنترنت، بدون إعلانات أو حسابات أو تتبّع سحابي.", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
+                Text(
+                    "تطبيق أندرويد محلي بالكامل يعمل دون إنترنت، بدون إعلانات أو حسابات أو تتبّع سحابي.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.secondaryText
+                )
                 Spacer(Modifier.height(10.dp))
                 Text("حجم قاعدة البيانات المحلية (شاملة GeoNames): ${"%.1f".format(dbSizeMb)} م.ب", style = MaterialTheme.typography.bodySmall)
                 Text("حجم الذاكرة المؤقتة (Cache): ${cacheBytes / 1024} ك.ب", style = MaterialTheme.typography.bodySmall)

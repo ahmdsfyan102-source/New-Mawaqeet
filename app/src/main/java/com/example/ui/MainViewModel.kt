@@ -365,7 +365,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     previousSettings.appBgColorHex != updatedSettings.appBgColorHex ||
                     previousSettings.widgetAccentKey != updatedSettings.widgetAccentKey ||
                     previousSettings.widgetTransparency != updatedSettings.widgetTransparency ||
-                    previousSettings.widgetDesignKey != updatedSettings.widgetDesignKey
+                    previousSettings.widgetDesignKey != updatedSettings.widgetDesignKey ||
+                    previousSettings.widgetBgColorHex != updatedSettings.widgetBgColorHex
 
                 val prayerWidgetDataChanged = prayerScheduleChanged ||
                     previousSettings.hijriOffset != updatedSettings.hijriOffset ||

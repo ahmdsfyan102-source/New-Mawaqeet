@@ -60,6 +60,58 @@ class SakinahRedesignRegressionTest {
     }
 
     @Test
+    fun semicircleSelectors_alignSelectedValueWithColonAxisAndDragBothDirections() {
+        val cy = 120f
+        val r = 100f
+
+        // Selected value (slotDelta == 0) must sit precisely on the horizontal colon axis y == cy
+        val leftCenter = DurationDialMath.slotPosition(0f, cy, r, 0f, faceRight = true)
+        val rightCenter = DurationDialMath.slotPosition(100f, cy, r, 0f, faceRight = false)
+        assertEquals(cy, leftCenter.y, 0.001f)
+        assertEquals(cy, rightCenter.y, 0.001f)
+        assertTrue("Left center faces right toward colon", leftCenter.x > 0f)
+        assertTrue("Right center faces left toward colon", rightCenter.x < 100f)
+
+        // Neighboring slots: negative delta is ABOVE center, positive delta is BELOW center on BOTH wheels
+        assertTrue(DurationDialMath.slotPosition(0f, cy, r, -1f, faceRight = true).y < cy)
+        assertTrue(DurationDialMath.slotPosition(0f, cy, r, 1f, faceRight = true).y > cy)
+        assertTrue(DurationDialMath.slotPosition(100f, cy, r, -1f, faceRight = false).y < cy)
+        assertTrue(DurationDialMath.slotPosition(100f, cy, r, 1f, faceRight = false).y > cy)
+
+        // Dragging UP increases value on BOTH left (hours) and right (minutes) semicircles
+        val leftUpDelta = DurationDialMath.computeSemicircleStepDelta(
+            cx = 0f, cy = cy, radius = r, prevX = 72f, prevY = 140f, currX = 72f, currY = 100f, faceRight = true
+        )
+        val rightUpDelta = DurationDialMath.computeSemicircleStepDelta(
+            cx = 100f, cy = cy, radius = r, prevX = 28f, prevY = 140f, currX = 28f, currY = 100f, faceRight = false
+        )
+        assertTrue("Dragging up on hours semicircle must increase value, got $leftUpDelta", leftUpDelta > 0f)
+        assertTrue("Dragging up on minutes semicircle must increase value, got $rightUpDelta", rightUpDelta > 0f)
+
+        // Dragging DOWN decreases value on BOTH wheels
+        val leftDownDelta = DurationDialMath.computeSemicircleStepDelta(
+            cx = 0f, cy = cy, radius = r, prevX = 72f, prevY = 100f, currX = 72f, currY = 140f, faceRight = true
+        )
+        val rightDownDelta = DurationDialMath.computeSemicircleStepDelta(
+            cx = 100f, cy = cy, radius = r, prevX = 28f, prevY = 100f, currX = 28f, currY = 140f, faceRight = false
+        )
+        assertTrue("Dragging down on hours semicircle must decrease value, got $leftDownDelta", leftDownDelta < 0f)
+        assertTrue("Dragging down on minutes semicircle must decrease value, got $rightDownDelta", rightDownDelta < 0f)
+
+        // Continuous wheel position maps straight to authoritative rounded value with wrap-around
+        assertEquals(0, DurationDialMath.wheelPositionToValue(23.7f, DurationDialMath.HOURS_COUNT))
+        assertEquals(17, DurationDialMath.wheelPositionToValue(17.4f, DurationDialMath.MINUTES_COUNT))
+        assertEquals(18, DurationDialMath.wheelPositionToValue(17.6f, DurationDialMath.MINUTES_COUNT))
+
+        // Shortest wrapped delta crosses midnight/hour boundaries naturally
+        assertEquals(2f, DurationDialMath.shortestWrappedDelta(59f, 1, DurationDialMath.MINUTES_COUNT), 0.001f)
+        assertEquals(-2f, DurationDialMath.shortestWrappedDelta(1f, 59, DurationDialMath.MINUTES_COUNT), 0.001f)
+        assertEquals(0, DurationDialMath.tapOffsetSteps(0f, cy, r, 72f, cy, faceRight = true))
+        assertTrue(DurationDialMath.tapOffsetSteps(0f, cy, r, 66f, cy - 32f, faceRight = true) < 0)
+        assertTrue(DurationDialMath.tapOffsetSteps(100f, cy, r, 34f, cy + 32f, faceRight = false) > 0)
+    }
+
+    @Test
     fun formatSakinahHms_alwaysUsesStrictHoursMinutesSeconds() {
         val ms1 = (1 * 3600 + 24 * 60 + 36) * 1000L
         val ms2 = (15 * 60 + 9) * 1000L
