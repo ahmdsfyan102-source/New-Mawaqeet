@@ -45,7 +45,7 @@ enum class AudioUsageCategory(
 
     companion object {
         fun forSection(section: String): AudioUsageCategory = when (section.trim().uppercase()) {
-            "PRAYER", "MEDICATION", "ALARM" -> ALARM
+            "PRAYER", "MEDICATION", "APPOINTMENT", "ALARM" -> ALARM
             "RINGTONE", "CALL" -> RINGTONE
             "MEDIA", "AUDIO_PREVIEW_MEDIA" -> MEDIA
             else -> NOTIFICATION
@@ -202,7 +202,8 @@ class AudioPreviewPlayer(private val context: Context) {
             else -> AudioUsageCategory.NOTIFICATION
         },
         looping: Boolean = false,
-        ignoreTransientFocusLoss: Boolean = false
+        ignoreTransientFocusLoss: Boolean = false,
+        onPlaybackCompleted: ((completedCycles: Int) -> Boolean)? = null
     ): PlaybackResult {
         stop()
         if (soundKey == BuiltInSounds.KEY_SILENT) {
@@ -236,8 +237,21 @@ class AudioPreviewPlayer(private val context: Context) {
                     setDataSource(context, resolvedUri)
                     setVolume(vol, vol)
                     isLooping = looping
+                    var completedCycles = 0
                     setOnCompletionListener {
-                        if (!looping) stop()
+                        completedCycles += 1
+                        val continuePlayback = onPlaybackCompleted?.invoke(completedCycles) ?: false
+                        if (looping || continuePlayback) {
+                            runCatching {
+                                seekTo(0)
+                                start()
+                            }.onFailure {
+                                android.util.Log.e("AudioPreviewPlayer", "Could not restart completed alarm audio", it)
+                                stop()
+                            }
+                        } else {
+                            stop()
+                        }
                     }
                     setOnErrorListener { _, what, extra ->
                         android.util.Log.e("AudioPreviewPlayer", "MediaPlayer error what=$what extra=$extra key=$soundKey")
