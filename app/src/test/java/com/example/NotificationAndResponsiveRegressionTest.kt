@@ -123,6 +123,7 @@ class NotificationAndResponsiveRegressionTest {
     }
 
     @Test
+    @Suppress("DEPRECATION") // Robolectric ScheduledAlarm exposes this test-only operation field as deprecated.
     fun `travel entities with identical id remain isolated by request code and subtype`() {
         val now = System.currentTimeMillis()
         val future = now + 3_600_000L
