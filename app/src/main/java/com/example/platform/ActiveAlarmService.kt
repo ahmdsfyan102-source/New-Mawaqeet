@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.app.AlarmManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -77,6 +79,7 @@ class ActiveAlarmService : Service() {
     private var shakeDetector: ShakeDetector? = null
     private var timeoutJob: Job? = null
     private var activeReqCode: Int? = null
+    private var alarmWakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -98,11 +101,25 @@ class ActiveAlarmService : Service() {
                 }
                 return START_NOT_STICKY
             }
-            ACTION_START_ALARM, null -> {
+            ACTION_START_ALARM -> {
                 if (intent != null) {
+                    // Promote before DB reads and MediaPlayer.prepare().
+                    ensureChannel()
+                    startForegroundCompat(buildStartingNotification(intent))
+                    acquireAlarmWakeLock()
                     startAlarmSession(intent)
-                } else if (_activeState.value == null) {
+                } else {
                     stopSelf()
+                }
+                return START_STICKY
+            }
+            null -> {
+                val active = _activeState.value
+                if (active == null) stopSelf()
+                else {
+                    ensureChannel()
+                    startForegroundCompat(buildOngoingNotification(active))
+                    acquireAlarmWakeLock()
                 }
                 return START_STICKY
             }
@@ -141,9 +158,11 @@ class ActiveAlarmService : Service() {
             runBlocking { db.settingsDao().observeSettings().first() }
         }.getOrDefault(AppSettingsEntity()) ?: AppSettingsEntity()
 
-        val repeatDurationMin = intent.getIntExtra("repeat_duration_minutes", settings.alarmRepeatDurationMinutes)
-            .let { if (it <= 0) settings.alarmRepeatDurationMinutes else it }
-            .coerceIn(1, 60)
+        val repeatDurationMin = if (intent.hasExtra("repeat_duration_minutes")) {
+            intent.getIntExtra("repeat_duration_minutes", settings.alarmRepeatDurationMinutes).coerceIn(0, 60)
+        } else {
+            settings.alarmRepeatDurationMinutes.coerceIn(0, 60)
+        }
         val repeatCount = intent.getIntExtra("repeat_count", settings.alarmRepeatCount)
             .let { if (it < 0) settings.alarmRepeatCount else it }
             .coerceIn(0, 100)
@@ -170,8 +189,10 @@ class ActiveAlarmService : Service() {
             ((intentShakeEnabled || settings.alarmShakeToDismissEnabled) && hasAccelerometer)
 
         val isAdhanAudio = section == "PRAYER" && soundKey in BuiltInSounds.adhanSounds.map { it.key }
+        val isAppointmentAlarm = section.equals("APPOINTMENT", ignoreCase = true)
         val shouldLoop = !isAdhanAudio && soundKey != BuiltInSounds.KEY_SILENT &&
-            (section == "MEDICATION" || alertMode.equals("FULLSCREEN", ignoreCase = true) || repeatCount > 0 || repeatDurationMin > 0)
+            if (isAppointmentAlarm) repeatCount == 0
+            else (section == "MEDICATION" || alertMode.equals("FULLSCREEN", ignoreCase = true) || repeatCount > 0 || repeatDurationMin > 0)
 
         var audioWarningAr: String? = null
         val player = AudioPreviewPlayer(this)
@@ -186,7 +207,10 @@ class ActiveAlarmService : Service() {
             isAdhan = isAdhanAudio,
             usageCategory = usageCategory,
             looping = shouldLoop,
-            ignoreTransientFocusLoss = true
+            ignoreTransientFocusLoss = true,
+            onPlaybackCompleted = if (isAppointmentAlarm && repeatCount > 0) {
+                { completedCycles -> completedCycles <= repeatCount }
+            } else null
         )
         if (result.status == PlaybackStatus.PLAYING_FALLBACK_MISSING_URI || result.status == PlaybackStatus.FAILED) {
             audioWarningAr = result.messageAr ?: audioWarningAr
@@ -249,20 +273,17 @@ class ActiveAlarmService : Service() {
 
     private fun scheduleRepeatTimeout(state: ActiveAlarmState) {
         timeoutJob?.cancel()
-        if (state.shakeOnlyActive) {
-            // Shake-only alarms keep ringing until the required shake count is completed
-            // (subject to Android OS background limits).
-            return
+        // Zero means continue until manual dismissal; retain a strict one-hour safety watchdog,
+        // including for shake-only sessions.
+        val requestedDurationMs = if (state.repeatDurationMinutes <= 0) {
+            MAX_SESSION_DURATION_MS
+        } else {
+            state.repeatDurationMinutes.coerceAtMost(60) * 60_000L
         }
-        val durationMs = state.repeatDurationMinutes.coerceIn(1, 60) * 60_000L
-        val maxMs = if (state.repeatCount > 0) {
-            // Each cycle is treated as up to 30s when repeatCount is explicitly capped
-            (state.repeatCount * 30_000L).coerceAtMost(durationMs)
-        } else durationMs
-
+        val maxMs = requestedDurationMs.coerceAtMost(MAX_SESSION_DURATION_MS)
         timeoutJob = serviceScope.launch {
             delay(maxMs)
-            Log.i(TAG, "Alarm repeat duration elapsed (${maxMs}ms) for req=${state.reqCode}; stopping")
+            Log.i(TAG, "Alarm safety/duration timeout elapsed (${maxMs}ms) for req=${state.reqCode}; stopping")
             stopAlarmSession(cancelNotification = true)
         }
     }
@@ -281,7 +302,7 @@ class ActiveAlarmService : Service() {
         }.coerceIn(1, 120)
 
         val nextAttempt = state.snoozeAttempt + 1
-        ReminderScheduler(this).scheduleSingleReminder(
+        val snoozeScheduled = ReminderScheduler(this).scheduleSingleReminder(
             requestCode = ReminderScheduler.SNOOZE_REQ_BASE + (state.reqCode and 0xFFFFF),
             triggerMillis = System.currentTimeMillis() + minutes * 60_000L,
             section = state.section,
@@ -303,8 +324,47 @@ class ActiveAlarmService : Service() {
             snoozeMaxCount = state.snoozeMaxCount,
             snoozeAttempt = nextAttempt
         )
-        stopAlarmSession(cancelNotification = true)
+        if (snoozeScheduled) {
+            stopAlarmSession(cancelNotification = true)
+        } else {
+            Log.e(TAG, "Snooze scheduling failed for req=${state.reqCode}; keeping current alarm active")
+        }
     }
+
+    private fun buildStartingNotification(intent: Intent): Notification =
+        NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(ReminderReceiver.smallIconForSection(intent.getStringExtra("section") ?: "APPOINTMENT"))
+            .setContentTitle(intent.getStringExtra("title") ?: "منبّه مواقيت")
+            .setContentText("جارٍ تشغيل التنبيه")
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .build()
+
+    private fun acquireAlarmWakeLock() {
+        if (alarmWakeLock?.isHeld == true) return
+        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        alarmWakeLock = powerManager.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "MAWAQEET:ActiveAppointmentAlarm"
+        ).apply {
+            setReferenceCounted(false)
+            acquire(MAX_SESSION_DURATION_MS)
+        }
+    }
+
+    private fun releaseAlarmWakeLock() {
+        val held = alarmWakeLock
+        alarmWakeLock = null
+        if (held?.isHeld == true) runCatching { held.release() }
+    }
+
+    private fun canUseFullScreenIntent(): Boolean =
+        Build.VERSION.SDK_INT < 34 ||
+            runCatching {
+                (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).canUseFullScreenIntent()
+            }.getOrDefault(false)
 
     private fun buildOngoingNotification(state: ActiveAlarmState): Notification {
         val openIntent = Intent(this, AlertActivity::class.java).apply {
@@ -343,7 +403,11 @@ class ActiveAlarmService : Service() {
             .setOngoing(true)
             .setAutoCancel(false)
             .setContentIntent(openPi)
-            .setFullScreenIntent(openPi, true)
+            .apply {
+                if ((state.alertMode.equals("FULLSCREEN", true) || state.alertMode.equals("POPUP", true)) &&
+                    canUseFullScreenIntent()
+                ) setFullScreenIntent(openPi, true)
+            }
 
         if (!state.shakeOnlyActive) {
             val dismissIntent = Intent(this, ActiveAlarmService::class.java).apply {
@@ -397,10 +461,21 @@ class ActiveAlarmService : Service() {
             startForeground(
                 NOTIFICATION_ID,
                 notification,
-                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                preferredForegroundServiceType()
             )
         } else {
             startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun preferredForegroundServiceType(): Int {
+        val exactAlarmEligible = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            runCatching { (getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms() }
+                .getOrDefault(false)
+        return if (exactAlarmEligible) {
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED
+        } else {
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         }
     }
 
@@ -416,6 +491,7 @@ class ActiveAlarmService : Service() {
     private fun stopAlarmSession(cancelNotification: Boolean) {
         val prevReq = activeReqCode
         stopMediaAndSensors()
+        releaseAlarmWakeLock()
         activeReqCode = null
         _activeState.value = null
         if (cancelNotification && prevReq != null) {
@@ -435,6 +511,7 @@ class ActiveAlarmService : Service() {
 
     override fun onDestroy() {
         stopMediaAndSensors()
+        releaseAlarmWakeLock()
         _activeState.value = null
         activeReqCode = null
         serviceScope.cancel()
@@ -445,6 +522,7 @@ class ActiveAlarmService : Service() {
         private const val TAG = "ActiveAlarmService"
         private const val CHANNEL_ID = "ch_active_alarm_service"
         private const val NOTIFICATION_ID = 99_401
+        private const val MAX_SESSION_DURATION_MS = 60L * 60L * 1000L
 
         const val ACTION_START_ALARM = "com.mawaqeet.app.ACTION_START_ACTIVE_ALARM"
         const val ACTION_DISMISS = "com.mawaqeet.app.ACTION_DISMISS_ACTIVE_ALARM"
@@ -457,15 +535,17 @@ class ActiveAlarmService : Service() {
         private val _activeState = MutableStateFlow<ActiveAlarmState?>(null)
         val activeState: StateFlow<ActiveAlarmState?> = _activeState.asStateFlow()
 
-        fun startAlarm(context: Context, sourceIntent: Intent) {
+        fun startAlarm(context: Context, sourceIntent: Intent): Boolean {
             val svcIntent = Intent(context, ActiveAlarmService::class.java).apply {
                 action = ACTION_START_ALARM
                 sourceIntent.extras?.let { putExtras(it) }
             }
-            try {
+            return try {
                 ContextCompat.startForegroundService(context, svcIntent)
+                true
             } catch (e: Exception) {
                 Log.e(TAG, "Failed starting ActiveAlarmService as foreground service", e)
+                false
             }
         }
 
