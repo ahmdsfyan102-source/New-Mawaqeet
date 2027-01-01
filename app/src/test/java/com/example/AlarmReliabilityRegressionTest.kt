@@ -59,14 +59,13 @@ class AlarmReliabilityRegressionTest {
     @Test
     fun unreadableCustomSoundUri_triggersFallbackAndRecordsDiagnosticWarning() {
         val fakeUri = "content://com.example.missing/audio/deleted_adhan.mp3"
-        val (resolved, usedFallback) = BuiltInSounds.resolveAudioUri(
+        val (_, usedFallback) = BuiltInSounds.resolveAudioUri(
             context = context,
             soundKey = BuiltInSounds.KEY_CUSTOM,
             customUri = fakeUri,
             isAdhan = true
         )
         assertTrue("Unreadable custom URI must flag usedFallback=true", usedFallback)
-        assertNotNull("Fallback URI should be provided when available or safely handled", resolved != null || true)
 
         scheduler.ensureSoundChannel(
             section = "PRAYER",
