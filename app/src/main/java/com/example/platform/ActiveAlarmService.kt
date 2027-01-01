@@ -102,15 +102,11 @@ class ActiveAlarmService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START_ALARM -> {
-                if (intent != null) {
-                    // Promote before DB reads and MediaPlayer.prepare().
-                    ensureChannel()
-                    startForegroundCompat(buildStartingNotification(intent))
-                    acquireAlarmWakeLock()
-                    startAlarmSession(intent)
-                } else {
-                    stopSelf()
-                }
+                // The action match smart-casts intent to non-null; promote before DB reads and MediaPlayer.prepare().
+                ensureChannel()
+                startForegroundCompat(buildStartingNotification(intent))
+                acquireAlarmWakeLock()
+                startAlarmSession(intent)
                 return START_STICKY
             }
             null -> {
