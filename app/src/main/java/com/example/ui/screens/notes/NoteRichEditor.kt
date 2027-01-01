@@ -496,12 +496,13 @@ internal fun NoteRichEditorScreen(
     val activeTextBlock = activeTextBlockId?.let { id ->
         document.blocks.filterIsInstance<NoteBlock.TextBlock>().firstOrNull { it.id == id }
     }
-    val activeStyles = remember(activeTextBlock?.spans, activeTextBlock?.text?.length, activeTfv?.selection) {
-        if (hasTextSelection && activeTextBlock != null && activeTfv != null) {
+    val activeStyles = remember(activeTextBlock?.spans, activeTextBlock?.text?.length, activeTfv?.selection, hasTextSelection) {
+        val selectedField = activeTfv?.takeIf { isEditing && activeTextBlockId != null && !it.selection.collapsed }
+        if (selectedField != null && activeTextBlock != null) {
             InlineSpanEngine.activeStylesInRange(
                 activeTextBlock.spans,
-                activeTfv.selection.min,
-                activeTfv.selection.max,
+                selectedField.selection.min,
+                selectedField.selection.max,
                 activeTextBlock.text.length
             )
         } else {
