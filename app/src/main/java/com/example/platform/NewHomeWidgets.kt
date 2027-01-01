@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
@@ -111,7 +112,8 @@ class MawaqeetAllNotesWidget : AppWidgetProvider() {
                         context,
                         9800 + (appWidgetId and 0xFFF),
                         openNotesIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                        PendingIntent.FLAG_UPDATE_CURRENT or
+                            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
                     )
                     rv.setOnClickPendingIntent(R.id.widget_all_notes_header, openPi)
                     rv.setOnClickPendingIntent(R.id.widget_all_notes_empty, openPi)
@@ -318,7 +320,8 @@ class MawaqeetCalendarWidget : AppWidgetProvider() {
                         context,
                         9930 + (appWidgetId and 0xFFF),
                         openCalIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                        PendingIntent.FLAG_UPDATE_CURRENT or
+                            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
                     )
                     rv.setOnClickPendingIntent(R.id.widget_cal_header_info, openCalPi)
 
