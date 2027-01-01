@@ -90,9 +90,13 @@ android {
   }
 }
 
-// Keep Robolectric unit-test workers within a predictable memory budget.
+// Keep Robolectric tests isolated and deterministic. Several tests exercise process-wide
+// singleton guards and SharedPreferences; parallel test forks can reset another test's latch
+// between its acquire attempts, producing false regression failures.
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
   maxHeapSize = "2g"
+  maxParallelForks = 1
+  forkEvery = 0
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files

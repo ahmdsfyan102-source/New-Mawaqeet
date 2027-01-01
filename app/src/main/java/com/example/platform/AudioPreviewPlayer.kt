@@ -87,7 +87,7 @@ object BuiltInSounds {
 
     // Bundled Adhan library. All files are local raw resources and work fully offline.
     val adhanSounds: List<BuiltInSound> = listOf(
-        BuiltInSound(KEY_ADHAN_MOHAMMED_ALQASSAS, "محمد القصاص", rawResId = R.raw.adhan_mohammed_alqassas, isAdhan = true),
+        BuiltInSound(KEY_ADHAN_MOHAMMED_ALQASSAS, "أذان محمد القصاص", rawResId = R.raw.adhan_mohammed_alqassas, isAdhan = true),
         BuiltInSound(KEY_ADHAN_ALI_ALMULLA, "علي الملا", rawResId = R.raw.adhan_ali_almulla, isAdhan = true),
         BuiltInSound(KEY_ADHAN_MOHAMMED_RAMADAN, "محمد رمضان", rawResId = R.raw.adhan_mohammed_ramadan, isAdhan = true),
         BuiltInSound(KEY_ADHAN_AL_AQSA, "المسجد الأقصى", rawResId = R.raw.adhan_al_aqsa_mosque, isAdhan = true),
