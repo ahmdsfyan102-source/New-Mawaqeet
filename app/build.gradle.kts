@@ -88,6 +88,17 @@ android {
     includeInApk = false
     includeInBundle = true
   }
+
+  // These upstream native libraries are intentionally packaged with their original symbols.
+  // Explicitly exclude them from stripping to avoid AGP's non-fatal strip fallback warning.
+  packaging {
+    jniLibs {
+      keepDebugSymbols += setOf(
+        "**/libandroidx.graphics.path.so",
+        "**/libzstd-jni-*.so"
+      )
+    }
+  }
 }
 
 // Keep Robolectric tests isolated and deterministic. Several tests exercise process-wide
