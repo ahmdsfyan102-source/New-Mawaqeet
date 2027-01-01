@@ -48,12 +48,6 @@ internal fun WidgetsSubPage(
     onBack: () -> Unit
 ) {
     val tokens = LocalMawaqeetTokens.current
-    val designs = listOf(
-        Triple("CLASSIC", "كلاسيكي مع حلقة التقدم", "يعرض الصلاة القادمة وحلقة التقدم والمؤقّت الحي"),
-        Triple("MINIMAL", "مبسّط", "بطاقة مدمجة تعرض الصلاة القادمة والوقت المتبقي فقط"),
-        Triple("DETAILED", "مفصّل", "صفّ الصلوات الخمس مع التاريخ الهجري والعد التنازلي")
-    )
-
     var customHexInput by remember(settings.widgetBgColorHex) {
         mutableStateOf(settings.widgetBgColorHex.removePrefix("#").takeLast(6))
     }
@@ -88,58 +82,6 @@ internal fun WidgetsSubPage(
 
     SettingsSectionList {
         item { SubPageHeader("الويدجات", onBack) }
-
-        // Style selection (NO preview images)
-        item {
-            MawaqeetCard {
-                Text("تصميم الويدجت الافتراضي", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Text(
-                    "يمكنك إضافة أي نمط من منتقي الويدجات على الشاشة الرئيسية لنظام أندرويد.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tokens.secondaryText
-                )
-                Spacer(Modifier.height(8.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    designs.forEach { (key, title, desc) ->
-                        val selected = settings.widgetDesignKey == key
-                        Surface(
-                            shape = RoundedCornerShape(tokens.corners.medium),
-                            color = if (selected) tokens.selectedContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(tokens.corners.medium))
-                                .border(
-                                    width = if (selected) 1.5.dp else 1.dp,
-                                    color = if (selected) tokens.gold else tokens.cardBorderColor,
-                                    shape = RoundedCornerShape(tokens.corners.medium)
-                                )
-                                .clickable { onUpdateSettings { it.copy(widgetDesignKey = key) } }
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                .testTag("widget_design_$key")
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Icon(
-                                    imageVector = when (key) {
-                                        "MINIMAL" -> Icons.Rounded.ViewAgenda
-                                        "DETAILED" -> Icons.Rounded.ViewWeek
-                                        else -> Icons.Rounded.DonutLarge
-                                    },
-                                    contentDescription = null,
-                                    tint = if (selected) tokens.goldText else tokens.secondaryText
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(title, style = MaterialTheme.typography.titleSmall)
-                                    Text(desc, style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
-                                }
-                                if (selected) {
-                                    Icon(Icons.Rounded.CheckCircle, contentDescription = "محدد", tint = tokens.goldText)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
 
         // Background color & opacity + contrast badge
         item {

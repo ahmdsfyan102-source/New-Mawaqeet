@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_note_table_cell_text"
+    android:layout_width="0dp"
+    android:layout_height="wrap_content"
+    android:layout_weight="1"
+    android:gravity="center_vertical|start"
+    android:minWidth="36dp"
+    android:paddingHorizontal="5dp"
+    android:paddingVertical="5dp"
+    android:fontFamily="@font/thmanyah_sans_bold"
+    android:textColor="@color/espresso_brown"
+    android:textSize="10sp" />

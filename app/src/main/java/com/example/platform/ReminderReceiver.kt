@@ -201,8 +201,18 @@ class ReminderReceiver : BroadcastReceiver() {
                 val isStandardMode = alertMode.equals("STANDARD", ignoreCase = true)
                 val isFullscreenMode = alertMode.equals("FULLSCREEN", ignoreCase = true)
                 val isPopupMode = alertMode.equals("POPUP", ignoreCase = true)
+                val isAppointmentAlarm = section.equals("APPOINTMENT", ignoreCase = true)
+                val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val fullScreenIntentGranted = Build.VERSION.SDK_INT < 34 ||
+                    runCatching { notificationManager.canUseFullScreenIntent() }.getOrDefault(false)
+                val shouldAttachFullScreenIntent = (isFullscreenMode || isPopupMode) && fullScreenIntentGranted
                 val canLaunchDirect = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || Settings.canDrawOverlays(context)
-                val shouldLaunchActivity = !isStandardMode && (isFullscreenMode || isPopupMode) && canLaunchDirect
+                val shouldLaunchActivity = !isAppointmentAlarm && !isStandardMode &&
+                    (isFullscreenMode || isPopupMode) && canLaunchDirect
+                val appointmentServiceStarted = if (isAppointmentAlarm) {
+                    ActiveAlarmService.startAlarm(context, alertIntent)
+                } else false
+                val serviceOwnsAudio = appointmentServiceStarted || shouldLaunchActivity
 
                 val channelId = if (app != null) {
                     app.container.reminderScheduler.ensureNotificationChannels()
@@ -210,7 +220,7 @@ class ReminderReceiver : BroadcastReceiver() {
                         section = section,
                         soundKey = soundKey,
                         soundUri = soundUri,
-                        silentForActivity = shouldLaunchActivity
+                        silentForActivity = serviceOwnsAudio
                     )
                 } else {
                     NotificationChannels.baseChannelForSection(section)
@@ -231,7 +241,7 @@ class ReminderReceiver : BroadcastReceiver() {
                     }
                 }
 
-                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val nm = notificationManager
                 val largeIcon = NotificationIconHelper.roundedLargeIcon(context)
                 val smallIcon = smallIconForSection(section)
 
@@ -242,7 +252,7 @@ class ReminderReceiver : BroadcastReceiver() {
                     .setContentText(displaySubtitle)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setCategory(
-                        if (section == "PRAYER" || section == "MEDICATION" || (section == "APPOINTMENT" && (isFullscreenMode || isPopupMode))) {
+                        if (section == "PRAYER" || section == "MEDICATION" || isAppointmentAlarm) {
                             NotificationCompat.CATEGORY_ALARM
                         } else {
                             NotificationCompat.CATEGORY_REMINDER
@@ -251,7 +261,7 @@ class ReminderReceiver : BroadcastReceiver() {
                     .setAutoCancel(true)
                     .setContentIntent(fullScreenPi)
                     .apply {
-                        if (isFullscreenMode || isPopupMode) {
+                        if (shouldAttachFullScreenIntent) {
                             setFullScreenIntent(fullScreenPi, true)
                         }
                         if (settings?.hideSensitiveNotifContent == true) {
@@ -272,9 +282,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 }
 
                 if (shouldLaunchActivity) {
-                    // Start ActiveAlarmService first so audio, repeat timers, snooze tracking, and shake-only
-                    // detection live safely outside the Activity lifecycle.
-                    ActiveAlarmService.startAlarm(context, alertIntent)
+                    val serviceStarted = ActiveAlarmService.startAlarm(context, alertIntent)
                     val launched = try {
                         context.startActivity(alertIntent)
                         true
@@ -282,7 +290,7 @@ class ReminderReceiver : BroadcastReceiver() {
                         android.util.Log.e(TAG, "AlertActivity direct launch failed for req=$reqCode; ActiveAlarmService remains active", e)
                         false
                     }
-                    if (!launched && app != null) {
+                    if ((!launched || !serviceStarted) && app != null) {
                         val audibleChannel = app.container.reminderScheduler.ensureSoundChannel(
                             section = section,
                             soundKey = soundKey,
@@ -298,6 +306,8 @@ class ReminderReceiver : BroadcastReceiver() {
                             android.util.Log.e(TAG, "Failed posting audible fallback notification req=$reqCode", e)
                         }
                     }
+                } else if (isAppointmentAlarm && !appointmentServiceStarted) {
+                    android.util.Log.e(TAG, "Appointment alarm service did not start req=$reqCode; audible notification channel remains enabled")
                 } else if (!posted) {
                     android.util.Log.e(TAG, "Notification req=$reqCode section=$section was NOT delivered")
                 }

@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
@@ -16,6 +17,7 @@ import com.example.R
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.MawaqeetDatabase
 import com.example.domain.calendar.HijriCalendar
+import com.example.domain.calendar.HijriDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -111,7 +113,8 @@ class MawaqeetAllNotesWidget : AppWidgetProvider() {
                         context,
                         9800 + (appWidgetId and 0xFFF),
                         openNotesIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                        PendingIntent.FLAG_UPDATE_CURRENT or
+                            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
                     )
                     rv.setOnClickPendingIntent(R.id.widget_all_notes_header, openPi)
                     rv.setOnClickPendingIntent(R.id.widget_all_notes_empty, openPi)
@@ -234,16 +237,26 @@ class MawaqeetCalendarWidget : AppWidgetProvider() {
             ids.forEach { appWidgetId ->
                 runCatching {
                     val offsetMonths = getMonthOffset(context, appWidgetId)
-                    val ym = YearMonth.from(today).plusMonths(offsetMonths.toLong())
-                    val firstDayMs = ym.atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+                    val isHijriPrimary = settings.primaryCalendarSystem == "HIJRI"
+                    val targetHijriMonth = if (isHijriPrimary) {
+                        val todayMs = today.atStartOfDay(zoneId).toInstant().toEpochMilli()
+                        val currentHijri = HijriCalendar.fromEpochMillis(todayMs, settings.timeZoneId, settings.hijriOffset)
+                        HijriCalendar.stepHijriMonth(currentHijri.year, currentHijri.month, offsetMonths)
+                    } else null
+                    val monthStartDate = targetHijriMonth?.let { (year, month) ->
+                        HijriCalendar.hijriToLocalDate(year, month, 1, settings.hijriOffset)
+                    } ?: YearMonth.from(today).plusMonths(offsetMonths.toLong()).atDay(1)
+                    val ym = YearMonth.from(monthStartDate)
+                    val firstDayMs = monthStartDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
                     val gMonth = HijriCalendar.gregorianMonthNamesAr[ym.monthValue - 1]
-                    val hijri = HijriCalendar.fromEpochMillis(firstDayMs, settings.timeZoneId, settings.hijriOffset)
-                    val title = if (settings.primaryCalendarSystem == "HIJRI") {
+                    val hijri = targetHijriMonth?.let { HijriDate(it.first, it.second, 1) }
+                        ?: HijriCalendar.fromEpochMillis(firstDayMs, settings.timeZoneId, settings.hijriOffset)
+                    val title = if (isHijriPrimary) {
                         "${hijri.monthNameAr} ${hijri.year} هـ"
                     } else {
                         "$gMonth ${ym.year}"
                     }
-                    val subtitle = if (settings.primaryCalendarSystem == "HIJRI") {
+                    val subtitle = if (isHijriPrimary) {
                         "$gMonth ${ym.year} م"
                     } else {
                         "${hijri.monthNameAr} ${hijri.year} هـ"
@@ -308,7 +321,8 @@ class MawaqeetCalendarWidget : AppWidgetProvider() {
                         context,
                         9930 + (appWidgetId and 0xFFF),
                         openCalIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                        PendingIntent.FLAG_UPDATE_CURRENT or
+                            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
                     )
                     rv.setOnClickPendingIntent(R.id.widget_cal_header_info, openCalPi)
 

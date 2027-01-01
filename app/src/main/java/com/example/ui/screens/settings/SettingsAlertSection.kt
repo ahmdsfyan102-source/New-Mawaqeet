@@ -114,9 +114,17 @@ internal fun AlertSettingsSection(
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     Text(
-                        if (permStatus.exactAlarmsGranted) "✓ إذن التنبيهات الدقيقة مفعّل" else "⚠ إذن التنبيهات الدقيقة غير مفعّل — قد تتأخر الأذانات والمنبهات",
+                        if (permStatus.exactAlarmsGranted) "✓ إذن التنبيهات الدقيقة مفعّل" else "⚠ إذن التنبيهات الدقيقة غير مفعّل — قد تتأخر التنبيهات",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (permStatus.exactAlarmsGranted) tokens.successColor else tokens.warningColor
+                    )
+                }
+                if (Build.VERSION.SDK_INT >= 34) {
+                    Text(
+                        if (permStatus.fullScreenIntentGranted) "✓ إذن عرض شاشة التنبيه الكاملة مفعّل"
+                        else "⚠ إذن الشاشة الكاملة غير مفعّل — سيظهر إشعار قابل للفتح بدلاً من فتح الشاشة تلقائياً",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (permStatus.fullScreenIntentGranted) tokens.successColor else tokens.warningColor
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -136,6 +144,18 @@ internal fun AlertSettingsSection(
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                         ) { Text("التنبيه الدقيق") }
                     }
+                }
+                if (Build.VERSION.SDK_INT >= 34 && !permStatus.fullScreenIntentGranted) {
+                    OutlinedButton(
+                        onClick = {
+                            val i = Intent(
+                                Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                            runCatching { context.startActivity(i) }
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) { Text("السماح بفتح شاشة التنبيه") }
                 }
             }
         }

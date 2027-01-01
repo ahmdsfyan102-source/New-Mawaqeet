@@ -238,6 +238,7 @@ private class PinnedNoteFactory(
         rv.setViewVisibility(R.id.widget_note_block_text, View.GONE)
         rv.setViewVisibility(R.id.widget_note_block_image, View.GONE)
         rv.setViewVisibility(R.id.widget_note_block_caption, View.GONE)
+        rv.setViewVisibility(R.id.widget_note_block_table, View.GONE)
 
         when (row) {
             is NoteWidgetRow.TextRow -> {
@@ -257,9 +258,21 @@ private class PinnedNoteFactory(
                     rv.setViewVisibility(R.id.widget_note_block_image, View.VISIBLE)
                     rv.setImageViewBitmap(R.id.widget_note_block_image, bmp)
                 } else {
-                    rv.setViewVisibility(R.id.widget_note_block_text, View.VISIBLE)
-                    rv.setTextViewText(R.id.widget_note_block_text, row.rows.joinToString("\n") { it.joinToString(" | ") })
-                    rv.setTextColor(R.id.widget_note_block_text, colors.primaryText)
+                    // Keep the table's row/column structure when bitmap rendering is unavailable.
+                    rv.setViewVisibility(R.id.widget_note_block_table, View.VISIBLE)
+                    row.rows.forEachIndexed { rowIndex, cells ->
+                        val rowViews = RemoteViews(context.packageName, R.layout.widget_note_table_row)
+                        cells.forEach { cell ->
+                            val cellView = RemoteViews(context.packageName, R.layout.widget_note_table_cell)
+                            cellView.setTextViewText(R.id.widget_note_table_cell_text, cell)
+                            cellView.setTextColor(
+                                R.id.widget_note_table_cell_text,
+                                if (rowIndex == 0) colors.accentText else colors.primaryText
+                            )
+                            rowViews.addView(R.id.widget_note_table_row_container, cellView)
+                        }
+                        rv.addView(R.id.widget_note_block_table, rowViews)
+                    }
                 }
             }
             is NoteWidgetRow.ImageRow -> {
@@ -379,9 +392,27 @@ private class CalendarWidgetFactory(
             val zoneId = runCatching { ZoneId.of(settings.timeZoneId) }.getOrDefault(ZoneId.systemDefault())
             val today = LocalDate.now(zoneId)
             val offsetMonths = MawaqeetCalendarWidget.getMonthOffset(context, appWidgetId)
-            val ym = YearMonth.from(today).plusMonths(offsetMonths.toLong())
+            val isHijriPrimary = settings.primaryCalendarSystem == "HIJRI"
+            val targetHijriMonth = if (isHijriPrimary) {
+                val todayMs = today.atStartOfDay(zoneId).toInstant().toEpochMilli()
+                val currentHijri = HijriCalendar.fromEpochMillis(todayMs, settings.timeZoneId, settings.hijriOffset)
+                HijriCalendar.stepHijriMonth(currentHijri.year, currentHijri.month, offsetMonths)
+            } else null
+            val monthStartDate = targetHijriMonth?.let { (year, month) ->
+                HijriCalendar.hijriToLocalDate(year, month, 1, settings.hijriOffset)
+            } ?: YearMonth.from(today).plusMonths(offsetMonths.toLong()).atDay(1)
+            val ym = YearMonth.from(monthStartDate)
             val dayOrder = BlockTimeDateHelpers.weekDayOrder(settings.weekStartDay)
-            val gridDates = BlockTimeDateHelpers.monthGridDates(ym, settings.weekStartDay)
+            val gridDates = if (targetHijriMonth != null) {
+                HijriCalendar.buildHijriMonthGrid(
+                    hYear = targetHijriMonth.first,
+                    hMonth = targetHijriMonth.second,
+                    weekStartDay = settings.weekStartDay,
+                    offsetDays = settings.hijriOffset
+                ).map { it.date }
+            } else {
+                BlockTimeDateHelpers.monthGridDates(ym, settings.weekStartDay)
+            }
 
             val allEvents = runBlocking { db.calendarDao().getAllEventsOnce() }
             val eventDates = allEvents
@@ -404,16 +435,17 @@ private class CalendarWidgetFactory(
             }
             gridDates.take(42).forEach { d ->
                 val dayMs = d.atStartOfDay(zoneId).toInstant().toEpochMilli()
-                val label = if (settings.primaryCalendarSystem == "HIJRI") {
-                    HijriCalendar.fromEpochMillis(dayMs, settings.timeZoneId, settings.hijriOffset).day.toString()
-                } else {
-                    d.dayOfMonth.toString()
-                }
+                val hijriCellDate = HijriCalendar.fromEpochMillis(dayMs, settings.timeZoneId, settings.hijriOffset)
+                val label = if (isHijriPrimary) hijriCellDate.day.toString() else d.dayOfMonth.toString()
                 built.add(
                     CalCell(
                         label = label,
                         isHeader = false,
-                        inCurrentMonth = d.month == ym.month,
+                        inCurrentMonth = if (targetHijriMonth != null) {
+                            hijriCellDate.year == targetHijriMonth.first && hijriCellDate.month == targetHijriMonth.second
+                        } else {
+                            d.month == ym.month && d.year == ym.year
+                        },
                         isToday = d == today,
                         hasEvent = d in eventDates,
                         dateEpochMillis = dayMs

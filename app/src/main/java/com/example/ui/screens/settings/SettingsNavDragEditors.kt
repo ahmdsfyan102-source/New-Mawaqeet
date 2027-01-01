@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -71,15 +73,16 @@ internal fun HomeNineTabDragEditor(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .clip(RoundedCornerShape(tokens.corners.small))
                     .background(tokens.gold.copy(alpha = if (tokens.isDark) 0.12f else 0.08f))
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                localList.take(5).forEachIndexed { i, sec ->
+                localList.forEachIndexed { i, sec ->
                     Box(
                         modifier = Modifier
-                            .weight(1f)
+                            .width(76.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(tokens.cardSurfaceColor)
                             .padding(vertical = 4.dp),
@@ -220,6 +223,8 @@ internal fun BottomNavDragEditor(
     var activeList by remember(settings.bottomNavCsv) { mutableStateOf(resolvedNav) }
     var draggingRoute by remember { mutableStateOf<String?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var addPositionIndex by remember(activeList) { mutableIntStateOf(activeList.size) }
+    var addPositionMenuExpanded by remember { mutableStateOf(false) }
 
     val activeRoutes = remember(activeList) { activeList.map { it.route }.toSet() }
     val inactiveCandidates = remember(activeRoutes) {
@@ -311,7 +316,7 @@ internal fun BottomNavDragEditor(
                                     .minimumInteractiveComponentSize()
                                     .size(40.dp)
                                     .pointerInput(navItem.route, rowStepPx) {
-                                        detectVerticalDragGestures(
+                                        if (!isHome) detectVerticalDragGestures(
                                             onDragStart = {
                                                 draggingRoute = navItem.route
                                                 dragOffsetY = 0f
@@ -340,7 +345,7 @@ internal fun BottomNavDragEditor(
                                                         activeList = mutable
                                                         dragOffsetY -= rowStepPx
                                                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                    } else if (dragOffsetY < -rowStepPx * 0.65f && currentIndex > 0) {
+                                                    } else if (dragOffsetY < -rowStepPx * 0.65f && currentIndex > 1) {
                                                         val mutable = activeList.toMutableList()
                                                         val item = mutable.removeAt(currentIndex)
                                                         mutable.add(currentIndex - 1, item)
@@ -389,6 +394,36 @@ internal fun BottomNavDragEditor(
                     style = MaterialTheme.typography.labelMedium,
                     color = tokens.secondaryText
                 )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("موضع الإضافة", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    Box {
+                        OutlinedButton(
+                            onClick = { addPositionMenuExpanded = true },
+                            enabled = activeList.isNotEmpty()
+                        ) {
+                            val anchor = activeList.getOrNull((addPositionIndex - 1).coerceIn(0, activeList.lastIndex))
+                            Text("بعد ${anchor?.labelAr ?: "الرئيسية"}")
+                        }
+                        DropdownMenu(
+                            expanded = addPositionMenuExpanded,
+                            onDismissRequest = { addPositionMenuExpanded = false }
+                        ) {
+                            activeList.forEachIndexed { index, item ->
+                                DropdownMenuItem(
+                                    text = { Text("بعد ${item.labelAr}") },
+                                    onClick = {
+                                        addPositionIndex = (index + 1).coerceAtLeast(1)
+                                        addPositionMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
                 inactiveCandidates.forEach { cand ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -400,7 +435,8 @@ internal fun BottomNavDragEditor(
                         FilledTonalButton(
                             enabled = activeList.size < 6,
                             onClick = {
-                                val next = activeList + cand
+                                val targetIndex = addPositionIndex.coerceIn(1, activeList.size)
+                                val next = activeList.toMutableList().apply { add(targetIndex, cand) }
                                 activeList = next
                                 onUpdateSettings {
                                     it.copy(bottomNavCsv = next.joinToString(",") { item -> item.route })

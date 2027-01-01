@@ -121,7 +121,8 @@ fun CalendarScreen(
     onChangeCategoryAndAllBlocksColor: (Long, String) -> Unit,
     onToggleTask: (TaskEntity) -> Unit,
     onAddCustomSound: (CustomSoundEntity) -> Unit = {},
-    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {}
+    onRemoveCustomSound: (CustomSoundEntity) -> Unit = {},
+    initialSelectedDateMillis: Long? = null
 ) {
     val tokens = LocalMawaqeetTokens.current
     val tz = remember(settings.timeZoneId) { TimeZone.getTimeZone(settings.timeZoneId) }
@@ -138,6 +139,13 @@ fun CalendarScreen(
 
     var anchorMillis by remember { mutableLongStateOf(startOfDay(System.currentTimeMillis(), tz)) }
     var selectedDayMillis by remember { mutableStateOf<Long?>(startOfDay(System.currentTimeMillis(), tz)) }
+    LaunchedEffect(initialSelectedDateMillis, tz.id) {
+        initialSelectedDateMillis?.let { requestedMillis ->
+            val requestedDay = startOfDay(requestedMillis, tz)
+            anchorMillis = requestedDay
+            selectedDayMillis = requestedDay
+        }
+    }
     val effectiveSelectedDayMillis = selectedDayMillis ?: anchorMillis
     var showAddBlockDialog by remember { mutableStateOf(false) }
     var showCategoriesDialog by remember { mutableStateOf(false) }
