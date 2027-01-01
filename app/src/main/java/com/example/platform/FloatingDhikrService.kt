@@ -120,7 +120,6 @@ class FloatingDhikrService : Service() {
             "TAJAWAL" -> R.font.tajawal_regular
             "IBM_PLEX" -> R.font.ibm_plex_sans_arabic_regular
             "ALMARAI" -> R.font.almarai_regular
-            "AMIRI" -> R.font.amiri_regular
             else -> R.font.thmanyah_sans_regular
         }
         val selectedTypeface = runCatching { ResourcesCompat.getFont(this, fontRes) }
