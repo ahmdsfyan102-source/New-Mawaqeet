@@ -191,8 +191,8 @@ class ActiveAlarmService : Service() {
         val isAdhanAudio = section == "PRAYER" && soundKey in BuiltInSounds.adhanSounds.map { it.key }
         val isAppointmentAlarm = section.equals("APPOINTMENT", ignoreCase = true)
         val shouldLoop = !isAdhanAudio && soundKey != BuiltInSounds.KEY_SILENT &&
-            if (isAppointmentAlarm) repeatCount == 0
-            else (section == "MEDICATION" || alertMode.equals("FULLSCREEN", ignoreCase = true) || repeatCount > 0 || repeatDurationMin > 0)
+            (if (isAppointmentAlarm) repeatCount == 0
+            else (section == "MEDICATION" || alertMode.equals("FULLSCREEN", ignoreCase = true) || repeatCount > 0 || repeatDurationMin > 0))
 
         var audioWarningAr: String? = null
         val player = AudioPreviewPlayer(this)
