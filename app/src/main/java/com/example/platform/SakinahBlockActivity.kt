@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -629,7 +630,7 @@ class SakinahBlockActivity : ComponentActivity() {
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f)
                                                 )
-                                                Icon(Icons.Rounded.OpenInNew, contentDescription = "فتح", tint = tokens.goldText, modifier = Modifier.size(18.dp))
+                                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "فتح", tint = tokens.goldText, modifier = Modifier.size(18.dp))
                                             }
                                         }
                                     }
