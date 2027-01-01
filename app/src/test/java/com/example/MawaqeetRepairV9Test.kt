@@ -300,13 +300,13 @@ class MawaqeetRepairV9Test {
     }
 
     // -------------------------------------------------------------------------
-    // Part 4: Widget Font & Theme Sync (all 6 fonts x 3 styles)
+    // Part 4: Widget Font & Theme Sync (all 5 supported fonts x 3 widget types)
     // -------------------------------------------------------------------------
     @Test
-    fun widgets_resolveAndInflateAll6FontsBy3StylesAcrossThemes() {
-        val fonts = listOf("THMANYAH", "CAIRO", "TAJAWAL", "IBM_PLEX", "ALMARAI", "AMIRI")
+    fun widgets_resolveAndInflateAll5SupportedFontsAcrossThemes() {
+        val fonts = listOf("THMANYAH", "CAIRO", "TAJAWAL", "IBM_PLEX", "ALMARAI")
         val fontResIds = fonts.map { MawaqeetWidgetRenderer.resolveFontResId(it) }.toSet()
-        assertEquals(6, fontResIds.size)
+        assertEquals(5, fontResIds.size)
 
         val now = 1_760_000_000_000L
         val themes = listOf(
@@ -385,7 +385,7 @@ class MawaqeetRepairV9Test {
     @Test
     fun startupAppearanceCache_roundTripsVisualPreferencesSynchronously() {
         val saved = AppSettingsEntity(
-            fontKey = "AMIRI",
+            fontKey = "THMANYAH",
             themeMode = "DARK",
             isDarkMode = true,
             highContrast = true,
@@ -394,7 +394,7 @@ class MawaqeetRepairV9Test {
         )
         StartupAppearanceCache.save(ctx, saved)
         val restored = StartupAppearanceCache.applyTo(ctx, AppSettingsEntity())
-        assertEquals("AMIRI", restored.fontKey)
+        assertEquals("THMANYAH", restored.fontKey)
         assertEquals("DARK", restored.themeMode)
         assertTrue(restored.isDarkMode)
         assertTrue(restored.highContrast)
