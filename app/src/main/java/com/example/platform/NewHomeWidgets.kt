@@ -17,6 +17,7 @@ import com.example.R
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.MawaqeetDatabase
 import com.example.domain.calendar.HijriCalendar
+import com.example.domain.calendar.HijriDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -248,7 +249,7 @@ class MawaqeetCalendarWidget : AppWidgetProvider() {
                     val ym = YearMonth.from(monthStartDate)
                     val firstDayMs = monthStartDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
                     val gMonth = HijriCalendar.gregorianMonthNamesAr[ym.monthValue - 1]
-                    val hijri = targetHijriMonth?.let { HijriCalendar.HijriDate(it.first, it.second, 1) }
+                    val hijri = targetHijriMonth?.let { HijriDate(it.first, it.second, 1) }
                         ?: HijriCalendar.fromEpochMillis(firstDayMs, settings.timeZoneId, settings.hijriOffset)
                     val title = if (isHijriPrimary) {
                         "${hijri.monthNameAr} ${hijri.year} هـ"
