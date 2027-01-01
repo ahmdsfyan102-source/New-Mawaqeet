@@ -157,6 +157,7 @@ class AlarmReliabilityRegressionTest {
         assertEquals(AudioUsageCategory.ALARM, AudioUsageCategory.forSection("PRAYER"))
         assertEquals(AudioUsageCategory.ALARM, AudioUsageCategory.forSection("MEDICATION"))
         assertEquals(AudioUsageCategory.ALARM, AudioUsageCategory.forSection("ALARM"))
+        assertEquals(AudioUsageCategory.ALARM, AudioUsageCategory.forSection("APPOINTMENT"))
         assertEquals(AudioUsageCategory.NOTIFICATION, AudioUsageCategory.forSection("TASK"))
         assertEquals(AudioUsageCategory.NOTIFICATION, AudioUsageCategory.forSection("NOTE"))
 
