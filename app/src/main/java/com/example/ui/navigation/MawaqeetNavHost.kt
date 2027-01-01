@@ -182,7 +182,17 @@ internal fun MawaqeetNavHost(
                 onApplyGroup = vm::applyTasbeehGroup
             )
         }
-        composable("calendar") {
+        composable(
+            route = "calendar?dateMillis={dateMillis}",
+            arguments = listOf(
+                navArgument("dateMillis") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                }
+            )
+        ) { entry ->
+            val initialSelectedDateMillis = entry.arguments?.getString("dateMillis")?.toLongOrNull()
             val settings by settingsState
             val categories by vm.timeBlockCategories.collectAsStateWithLifecycle()
             val eventsForExpansion by vm.calendarEventsForExpansion.collectAsStateWithLifecycle()
@@ -194,6 +204,7 @@ internal fun MawaqeetNavHost(
                 categories = categories,
                 tasks = tasks,
                 customSounds = customSounds,
+                initialSelectedDateMillis = initialSelectedDateMillis,
                 onUpdateSettings = vm::updateSettings,
                 onUpsertEvent = vm::upsertEvent,
                 onDeleteEvent = vm::deleteEvent,
@@ -238,7 +249,17 @@ internal fun MawaqeetNavHost(
                 onCheckSoundUsages = vm::findSoundUsages
             )
         }
-        composable("notes") {
+        composable(
+            route = "notes?noteId={noteId}",
+            arguments = listOf(
+                navArgument("noteId") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                }
+            )
+        ) { entry ->
+            val initialNoteId = entry.arguments?.getString("noteId")?.toLongOrNull()
             val settings by settingsState
             val notes by vm.notes.collectAsStateWithLifecycle()
             val noteFolders by vm.noteFolders.collectAsStateWithLifecycle()
@@ -256,6 +277,7 @@ internal fun MawaqeetNavHost(
                 labelRefs = noteLabelRefs,
                 attachments = noteAttachments,
                 customSounds = customSounds,
+                initialNoteId = initialNoteId,
                 onUpdateSettings = vm::updateSettings,
                 onUpsertNote = vm::upsertNote,
                 onUpsertNoteReturningId = vm::upsertNoteReturningId,
