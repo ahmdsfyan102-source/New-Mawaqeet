@@ -91,7 +91,8 @@ fun NotesScreen(
     onAddCustomSound: (CustomSoundEntity) -> Unit = {},
     onRemoveCustomSound: (CustomSoundEntity) -> Unit = {},
     onRenameCustomSound: ((CustomSoundEntity, String) -> Unit)? = null,
-    onCheckSoundUsages: (suspend (String) -> List<String>)? = null
+    onCheckSoundUsages: (suspend (String) -> List<String>)? = null,
+    initialNoteId: Long? = null
 ) {
     val context = LocalContext.current
     val tokens = LocalMawaqeetTokens.current
@@ -181,6 +182,19 @@ fun NotesScreen(
             editorOpensDrawing = false
             editorStartsInEditMode = false // Always open existing notes in View Mode first
             openedNote = note
+        }
+    }
+
+    var lastAutoOpenedNoteId by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(initialNoteId, notes) {
+        val requestedId = initialNoteId ?: return@LaunchedEffect
+        if (requestedId == lastAutoOpenedNoteId) return@LaunchedEffect
+        val targetNote = notes.firstOrNull {
+            it.id == requestedId && it.trashDeletedAtMillis == null && !it.isArchived
+        }
+        if (targetNote != null) {
+            lastAutoOpenedNoteId = requestedId
+            openExistingNote(targetNote)
         }
     }
 
