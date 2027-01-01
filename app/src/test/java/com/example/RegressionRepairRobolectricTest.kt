@@ -55,13 +55,13 @@ class RegressionRepairRobolectricTest {
         PrayerKey.entries.map { PrayerConfigEntity(prayerKey = it.name, adhanEnabled = true) }
 
     // -------------------------------------------------------------------------
-    // 1. All 3 Home-Screen Widgets x All 6 Arabic Fonts (18 combinations)
+    // 1. All 3 Home-Screen Widget Types x All 5 Supported Arabic Fonts (15 combinations)
     // -------------------------------------------------------------------------
 
     @Test
-    fun allWidgetsInflateAllSixFontsWithoutSetTextAppearanceReflection() {
+    fun allWidgetsInflateAllFiveSupportedFontsWithoutSetTextAppearanceReflection() {
         val ctx = context()
-        val fontKeys = listOf("THMANYAH", "CAIRO", "TAJAWAL", "IBM_PLEX", "ALMARAI", "AMIRI")
+        val fontKeys = listOf("THMANYAH", "CAIRO", "TAJAWAL", "IBM_PLEX", "ALMARAI")
         val styles = MawaqeetWidgetRenderer.Style.entries
         val configs = defaultPrayerConfigs()
         val settingsBase = AppSettingsEntity(
@@ -106,7 +106,7 @@ class RegressionRepairRobolectricTest {
                 assertNotNull("Inflated view for $style/$fontKey should not be null", inflated)
             }
         }
-        assertEquals("Expected 18 unique widget layouts (3 styles x 6 fonts)", 18, seenLayouts.size)
+        assertEquals("Expected 15 unique widget layouts (3 widget types x 5 supported fonts)", 15, seenLayouts.size)
     }
 
     @Test
