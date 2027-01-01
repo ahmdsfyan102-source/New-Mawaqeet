@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
 
 class AppContainer(val application: Application) {
     val database: MawaqeetDatabase by lazy { MawaqeetDatabase.getInstance(application) }
@@ -44,6 +45,15 @@ class MawaqeetApp : Application() {
         if (isUserUnlockedSafely()) {
             startUnlockedInitialization()
         }
+    }
+
+    override fun onTerminate() {
+        appScope.cancel()
+        if (::container.isInitialized) {
+            runCatching { container.geoNamesStore.close() }
+                .onFailure { Log.w("Mawaqeet", "Could not close GeoNames reference database during process teardown.", it) }
+        }
+        super.onTerminate()
     }
 
     fun isUserUnlockedSafely(): Boolean {

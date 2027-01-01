@@ -17,6 +17,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.*
+import androidx.compose.material.icons.automirrored.outlined.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -68,7 +70,7 @@ object HomeAndNavRegistry {
     val allHomeSections: List<HomeSectionDef> = listOf(
         HomeSectionDef("prayer_hub", "الصلاة", Icons.Rounded.Mosque, Icons.Outlined.Mosque),
         HomeSectionDef("adhkar_hub", "الأذكار", Icons.Rounded.AutoStories, Icons.Outlined.AutoStories),
-        HomeSectionDef("appointments_hub", "المواعيد", Icons.Rounded.EventNote, Icons.Outlined.EventNote),
+        HomeSectionDef("appointments_hub", "المواعيد", Icons.AutoMirrored.Rounded.EventNote, Icons.AutoMirrored.Outlined.EventNote),
         HomeSectionDef("tasks", "المهام", Icons.Rounded.TaskAlt, Icons.Outlined.TaskAlt),
         HomeSectionDef("calendar", "التقويم", Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth),
         HomeSectionDef("notes", "الملاحظات", Icons.Rounded.EditNote, Icons.Outlined.EditNote),
@@ -81,7 +83,7 @@ object HomeAndNavRegistry {
         FloatingNavItem("home", "الرئيسية", Icons.Rounded.Home, Icons.Outlined.Home),
         FloatingNavItem("prayer_hub", "الصلاة", Icons.Rounded.Mosque, Icons.Outlined.Mosque),
         FloatingNavItem("adhkar_hub", "الأذكار", Icons.Rounded.AutoStories, Icons.Outlined.AutoStories),
-        FloatingNavItem("appointments_hub", "المواعيد", Icons.Rounded.EventNote, Icons.Outlined.EventNote),
+        FloatingNavItem("appointments_hub", "المواعيد", Icons.AutoMirrored.Rounded.EventNote, Icons.AutoMirrored.Outlined.EventNote),
         FloatingNavItem("tasks", "المهام", Icons.Rounded.TaskAlt, Icons.Outlined.TaskAlt),
         FloatingNavItem("calendar", "التقويم", Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth),
         FloatingNavItem("notes", "الملاحظات", Icons.Rounded.EditNote, Icons.Outlined.EditNote),

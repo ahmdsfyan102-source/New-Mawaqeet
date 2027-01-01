@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -230,7 +231,7 @@ fun ObligatoryPrayersScreen(
             item {
                 MawaqeetCard(tintColor = tokens.goldContainer, contentPadding = 10.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.VolumeUp, contentDescription = null, tint = tokens.goldText)
+                        Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, tint = tokens.goldText)
                         Spacer(Modifier.width(8.dp))
                         Text("جاري معاينة الصوت…", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
                         TextButton(onClick = {

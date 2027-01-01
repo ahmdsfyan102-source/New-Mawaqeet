@@ -273,7 +273,7 @@ object LocationTrackingManager {
                 }
                 legacyListeners += listener
                 try {
-                    manager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+                    manager.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper())
                     handler.postDelayed(providerTimeout, PROVIDER_TIMEOUT_MS)
                 } catch (error: Exception) {
                     handler.removeCallbacks(providerTimeout)

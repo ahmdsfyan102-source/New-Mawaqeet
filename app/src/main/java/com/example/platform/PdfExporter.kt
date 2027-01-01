@@ -126,7 +126,6 @@ object PdfExporter {
             "TAJAWAL" -> if (bold) R.font.tajawal_bold else R.font.tajawal_regular
             "IBM_PLEX" -> if (bold) R.font.ibm_plex_sans_arabic_bold else R.font.ibm_plex_sans_arabic_regular
             "ALMARAI" -> if (bold) R.font.almarai_bold else R.font.almarai_regular
-            "AMIRI" -> if (bold) R.font.amiri_bold else R.font.amiri_regular
             else -> if (bold) R.font.thmanyah_sans_bold else R.font.thmanyah_sans_regular
         }
         return runCatching { ResourcesCompat.getFont(context, resId) }.getOrNull()

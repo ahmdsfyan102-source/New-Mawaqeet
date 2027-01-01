@@ -414,11 +414,11 @@ class ReminderReceiver : BroadcastReceiver() {
         private const val TAG = "ReminderReceiver"
 
         fun smallIconForSection(section: String): Int = when (section) {
-            "PRAYER" -> R.drawable.ic_notif_mawaqeet
+            "PRAYER" -> R.drawable.ic_notif_prayer_mark
             "ADHKAR" -> R.drawable.ic_notif_adhkar
             "SAKINAH" -> R.drawable.ic_notif_sakinah
             "APPOINTMENT", "OCCASION", "STUDY", "TRAVEL", "TASK", "NOTE" -> R.drawable.ic_notif_calendar
-            else -> R.drawable.ic_notif_mawaqeet
+            else -> R.drawable.ic_notif_prayer_mark
         }
 
         fun shouldSuppressDisplay(

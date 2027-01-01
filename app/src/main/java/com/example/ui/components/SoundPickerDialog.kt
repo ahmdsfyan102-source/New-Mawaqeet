@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -108,7 +109,7 @@ fun SoundPickerField(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Icon(
-                imageVector = if (selectedSoundKey == BuiltInSounds.KEY_SILENT) Icons.Rounded.VolumeOff else Icons.Rounded.MusicNote,
+                imageVector = if (selectedSoundKey == BuiltInSounds.KEY_SILENT) Icons.AutoMirrored.Rounded.VolumeOff else Icons.Rounded.MusicNote,
                 contentDescription = label,
                 tint = tokens.goldText,
                 modifier = Modifier.size(20.dp)

@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -233,9 +234,9 @@ fun MosqueAdhkarHubScreen(
             val doneCount = subItems.count { it.isCompleted }
             val totalCount = subItems.size
             val icon = when (sub.categoryKey) {
-                DefaultAdhkarCatalog.KEY_MOSQUE_GOING -> Icons.Rounded.DirectionsWalk
-                DefaultAdhkarCatalog.KEY_MOSQUE_ENTERING -> Icons.Rounded.Login
-                else -> Icons.Rounded.Logout
+                DefaultAdhkarCatalog.KEY_MOSQUE_GOING -> Icons.AutoMirrored.Rounded.DirectionsWalk
+                DefaultAdhkarCatalog.KEY_MOSQUE_ENTERING -> Icons.AutoMirrored.Rounded.Login
+                else -> Icons.AutoMirrored.Rounded.Logout
             }
 
             MawaqeetCard(
@@ -726,7 +727,7 @@ private fun DhikrActiveCard(
                         onClick = onOpenReader,
                         modifier = Modifier.size(48.dp)
                     ) {
-                        Icon(Icons.Rounded.MenuBook, contentDescription = "قراءة مريحة", tint = tokens.goldText)
+                        Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = "قراءة مريحة", tint = tokens.goldText)
                     }
                 }
             }

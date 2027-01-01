@@ -102,15 +102,11 @@ class ActiveAlarmService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START_ALARM -> {
-                if (intent != null) {
-                    // Promote before DB reads and MediaPlayer.prepare().
-                    ensureChannel()
-                    startForegroundCompat(buildStartingNotification(intent))
-                    acquireAlarmWakeLock()
-                    startAlarmSession(intent)
-                } else {
-                    stopSelf()
-                }
+                // The action match smart-casts intent to non-null; promote before DB reads and MediaPlayer.prepare().
+                ensureChannel()
+                startForegroundCompat(buildStartingNotification(intent))
+                acquireAlarmWakeLock()
+                startAlarmSession(intent)
                 return START_STICKY
             }
             null -> {
@@ -429,7 +425,7 @@ class ActiveAlarmService : Service() {
                 dismissIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            builder.addAction(R.drawable.ic_notif_mawaqeet, "إيقاف", dismissPi)
+            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "إيقاف", dismissPi)
 
             if (state.canSnoozeMore) {
                 val snoozeIntent = Intent(this, ActiveAlarmService::class.java).apply {
@@ -443,7 +439,7 @@ class ActiveAlarmService : Service() {
                     snoozeIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
-                builder.addAction(R.drawable.ic_notif_mawaqeet, "غفوة ${state.snoozeMinutes} د", snoozePi)
+                builder.addAction(android.R.drawable.ic_lock_idle_alarm, "غفوة ${state.snoozeMinutes} د", snoozePi)
             }
         }
         return builder.build()

@@ -71,7 +71,6 @@ object MawaqeetWidgetRenderer {
             "TAJAWAL" -> R.layout.widget_prayer_tajawal
             "IBM_PLEX" -> R.layout.widget_prayer_ibm_plex
             "ALMARAI" -> R.layout.widget_prayer_almarai
-            "AMIRI" -> R.layout.widget_prayer_amiri
             else -> R.layout.widget_prayer
         }
         Style.MINIMAL -> when (fontKey) {
@@ -79,7 +78,6 @@ object MawaqeetWidgetRenderer {
             "TAJAWAL" -> R.layout.widget_prayer_minimal_tajawal
             "IBM_PLEX" -> R.layout.widget_prayer_minimal_ibm_plex
             "ALMARAI" -> R.layout.widget_prayer_minimal_almarai
-            "AMIRI" -> R.layout.widget_prayer_minimal_amiri
             else -> R.layout.widget_prayer_minimal
         }
         Style.SCHEDULE -> when (fontKey) {
@@ -87,7 +85,6 @@ object MawaqeetWidgetRenderer {
             "TAJAWAL" -> R.layout.widget_prayer_schedule_tajawal
             "IBM_PLEX" -> R.layout.widget_prayer_schedule_ibm_plex
             "ALMARAI" -> R.layout.widget_prayer_schedule_almarai
-            "AMIRI" -> R.layout.widget_prayer_schedule_amiri
             else -> R.layout.widget_prayer_schedule
         }
     }
@@ -98,7 +95,6 @@ object MawaqeetWidgetRenderer {
         "TAJAWAL" -> R.font.tajawal_bold
         "IBM_PLEX" -> R.font.ibm_plex_sans_arabic_bold
         "ALMARAI" -> R.font.almarai_bold
-        "AMIRI" -> R.font.amiri_bold
         else -> R.font.thmanyah_sans_bold
     }
 

@@ -156,11 +156,11 @@ class MawaqeetRepairRobolectricTest {
             SupportSQLiteOpenHelper.Configuration.builder(context)
                 .name(file.absolutePath)
                 .callback(object : SupportSQLiteOpenHelper.Callback(3) {
-                    override fun onCreate(database: androidx.sqlite.db.SupportSQLiteDatabase) {
-                        database.execSQL("CREATE TABLE app_settings (id INTEGER PRIMARY KEY, marker TEXT NOT NULL)")
-                        database.execSQL("INSERT INTO app_settings(id, marker) VALUES (1, 'user-data-preserved')")
-                        database.execSQL("CREATE TABLE geonames_places (geoNameId INTEGER NOT NULL PRIMARY KEY)")
-                        database.execSQL("INSERT INTO geonames_places(geoNameId) VALUES (123)")
+                    override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE app_settings (id INTEGER PRIMARY KEY, marker TEXT NOT NULL)")
+                        db.execSQL("INSERT INTO app_settings(id, marker) VALUES (1, 'user-data-preserved')")
+                        db.execSQL("CREATE TABLE geonames_places (geoNameId INTEGER NOT NULL PRIMARY KEY)")
+                        db.execSQL("INSERT INTO geonames_places(geoNameId) VALUES (123)")
                     }
 
                     override fun onUpgrade(
