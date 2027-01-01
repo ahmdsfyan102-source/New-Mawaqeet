@@ -238,6 +238,7 @@ private class PinnedNoteFactory(
         rv.setViewVisibility(R.id.widget_note_block_text, View.GONE)
         rv.setViewVisibility(R.id.widget_note_block_image, View.GONE)
         rv.setViewVisibility(R.id.widget_note_block_caption, View.GONE)
+        rv.setViewVisibility(R.id.widget_note_block_table, View.GONE)
 
         when (row) {
             is NoteWidgetRow.TextRow -> {
@@ -257,9 +258,21 @@ private class PinnedNoteFactory(
                     rv.setViewVisibility(R.id.widget_note_block_image, View.VISIBLE)
                     rv.setImageViewBitmap(R.id.widget_note_block_image, bmp)
                 } else {
-                    rv.setViewVisibility(R.id.widget_note_block_text, View.VISIBLE)
-                    rv.setTextViewText(R.id.widget_note_block_text, row.rows.joinToString("\n") { it.joinToString(" | ") })
-                    rv.setTextColor(R.id.widget_note_block_text, colors.primaryText)
+                    // Keep the table's row/column structure when bitmap rendering is unavailable.
+                    rv.setViewVisibility(R.id.widget_note_block_table, View.VISIBLE)
+                    row.rows.forEachIndexed { rowIndex, cells ->
+                        val rowViews = RemoteViews(context.packageName, R.layout.widget_note_table_row)
+                        cells.forEach { cell ->
+                            val cellView = RemoteViews(context.packageName, R.layout.widget_note_table_cell)
+                            cellView.setTextViewText(R.id.widget_note_table_cell_text, cell)
+                            cellView.setTextColor(
+                                R.id.widget_note_table_cell_text,
+                                if (rowIndex == 0) colors.accentText else colors.primaryText
+                            )
+                            rowViews.addView(R.id.widget_note_table_row_container, cellView)
+                        }
+                        rv.addView(R.id.widget_note_block_table, rowViews)
+                    }
                 }
             }
             is NoteWidgetRow.ImageRow -> {
