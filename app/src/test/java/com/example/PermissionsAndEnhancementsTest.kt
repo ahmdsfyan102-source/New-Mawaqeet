@@ -253,14 +253,14 @@ class PermissionsAndEnhancementsTest {
         assertEquals(View.VISIBLE, emptyView.findViewById<TextView>(R.id.widget_tasks_empty).visibility)
 
         val tasks = listOf(
-            TaskEntity(id = 1, title = "مهمة معلقة", isCompleted = false),
-            TaskEntity(id = 2, title = "مهمة مكتملة", isCompleted = true)
+            TaskEntity(id = 1, title = "مهمة معلقة", dueDateIso = "2027-01-01", isCompleted = false),
+            TaskEntity(id = 2, title = "مهمة مكتملة", dueDateIso = "2027-01-01", isCompleted = true)
         )
-        val filledView = MawaqeetTasksWidget.buildRemoteViews(context, settings, tasks).apply(context, container)
+        val filledView = MawaqeetTasksWidget.buildRemoteViews(context, settings, tasks, todayIso = "2027-01-01").apply(context, container)
         assertEquals(View.GONE, filledView.findViewById<TextView>(R.id.widget_tasks_empty).visibility)
-        assertEquals("1", filledView.findViewById<TextView>(R.id.widget_tasks_count).text.toString())
-        assertEquals("مهمة معلقة", filledView.findViewById<TextView>(R.id.task_text_0).text.toString())
-        assertEquals(View.GONE, filledView.findViewById<View>(R.id.task_row_1).visibility)
+        assertEquals("1/2", filledView.findViewById<TextView>(R.id.widget_tasks_count).text.toString())
+        assertEquals(View.VISIBLE, filledView.findViewById<View>(R.id.widget_tasks_listview).visibility)
+        assertEquals(View.GONE, emptyView.findViewById<View>(R.id.widget_tasks_listview).visibility)
     }
 
     @Test
@@ -288,7 +288,8 @@ class PermissionsAndEnhancementsTest {
         val publicNote = NoteEntity(id = 6, title = "قائمة القراءة", content = "سورة الكهف")
         val publicView = MawaqeetNotesWidget.buildRemoteViews(context, 103, settings, publicNote).apply(context, container)
         assertEquals("قائمة القراءة", publicView.findViewById<TextView>(R.id.widget_note_title).text.toString())
-        assertEquals("سورة الكهف", publicView.findViewById<TextView>(R.id.widget_note_body).text.toString())
+        assertEquals(View.VISIBLE, publicView.findViewById<View>(R.id.widget_note_blocks_list).visibility)
+        assertEquals(View.GONE, publicView.findViewById<View>(R.id.widget_note_body).visibility)
     }
 
     @Test

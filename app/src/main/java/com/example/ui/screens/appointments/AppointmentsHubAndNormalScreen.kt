@@ -472,6 +472,17 @@ private fun AppointmentEditorDialog(
     }
     val context = LocalContext.current
     var reminderEnabled by remember { mutableStateOf(existing?.reminderEnabled ?: true) }
+    var reminderMinutesBefore by remember { mutableIntStateOf(existing?.reminderMinutesBefore ?: 0) }
+    var alertMode by remember { mutableStateOf(existing?.alertMode ?: "POPUP") }
+    var shakeOnlyMode by remember { mutableStateOf(existing?.shakeOnlyMode ?: com.example.platform.ShakePolicy.MODE_INHERIT) }
+    var repeatDurationOverride by remember { mutableStateOf(existing?.repeatDurationMinutes?.toString() ?: "") }
+    var repeatCountOverride by remember { mutableStateOf(existing?.repeatCount?.toString() ?: "") }
+    var snoozeMinutesOverride by remember { mutableStateOf(existing?.snoozeMinutes?.toString() ?: "") }
+    var snoozeMaxOverride by remember { mutableStateOf(existing?.snoozeMaxCount?.toString() ?: "") }
+    var showAdvancedOverrides by remember { mutableStateOf(
+        existing?.repeatDurationMinutes != null || existing?.repeatCount != null ||
+            existing?.snoozeMinutes != null || existing?.snoozeMaxCount != null
+    ) }
     var notifDeniedWarning by remember { mutableStateOf(false) }
     var soundKey by remember { mutableStateOf(existing?.alertSoundKey ?: "DEFAULT") }
     var soundUri by remember { mutableStateOf(existing?.alertSoundUri) }
@@ -558,6 +569,113 @@ private fun AppointmentEditorDialog(
                 }
 
                 if (reminderEnabled) {
+                    Text("وقت التذكير", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(0 to "عند الموعد", 5 to "5 د", 15 to "15 د").forEach { (mins, lbl) ->
+                            FilterChip(
+                                selected = reminderMinutesBefore == mins,
+                                onClick = { reminderMinutesBefore = mins },
+                                label = { Text(lbl, maxLines = 1) },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("appt_offset_$mins")
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(30 to "30 د", 60 to "ساعة", 1440 to "يوم").forEach { (mins, lbl) ->
+                            FilterChip(
+                                selected = reminderMinutesBefore == mins,
+                                onClick = { reminderMinutesBefore = mins },
+                                label = { Text(lbl, maxLines = 1) },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("appt_offset_$mins")
+                            )
+                        }
+                    }
+
+                    Text("طريقة العرض", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            "FULLSCREEN" to "ملء الشاشة",
+                            "POPUP" to "منبثق",
+                            "STANDARD" to "إشعار عادي"
+                        ).forEach { (mode, lbl) ->
+                            FilterChip(
+                                selected = alertMode == mode,
+                                onClick = { alertMode = mode },
+                                label = { Text(lbl, maxLines = 1) },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("appt_mode_$mode")
+                            )
+                        }
+                    }
+
+                    Text("الإيقاف بالهز فقط", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            com.example.platform.ShakePolicy.MODE_INHERIT to "عام",
+                            com.example.platform.ShakePolicy.MODE_ON to "مفعّل",
+                            com.example.platform.ShakePolicy.MODE_OFF to "معطّل"
+                        ).forEach { (mode, lbl) ->
+                            FilterChip(
+                                selected = shakeOnlyMode == mode,
+                                onClick = { shakeOnlyMode = mode },
+                                label = { Text(lbl, maxLines = 1) },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("appt_shake_$mode")
+                            )
+                        }
+                    }
+
+                    TextButton(
+                        onClick = { showAdvancedOverrides = !showAdvancedOverrides },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Text(if (showAdvancedOverrides) "إخفاء تخصيص التكرار والغفوة" else "تخصيص التكرار والغفوة لهذا الموعد")
+                    }
+                    if (showAdvancedOverrides) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedTextField(
+                                value = repeatDurationOverride,
+                                onValueChange = { repeatDurationOverride = it.filter(Char::isDigit).take(2) },
+                                label = { Text("المدة (د)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = repeatCountOverride,
+                                onValueChange = { repeatCountOverride = it.filter(Char::isDigit).take(2) },
+                                label = { Text("التكرار") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedTextField(
+                                value = snoozeMinutesOverride,
+                                onValueChange = { snoozeMinutesOverride = it.filter(Char::isDigit).take(3) },
+                                label = { Text("الغفوة (د)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = snoozeMaxOverride,
+                                onValueChange = { snoozeMaxOverride = it.filter(Char::isDigit).take(2) },
+                                label = { Text("أقصى غفوات") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
                     SoundPickerField(
                         label = "نغمة تنبيه الموعد",
                         selectedSoundKey = soundKey,
@@ -582,6 +700,10 @@ private fun AppointmentEditorDialog(
                         set(Calendar.MILLISECOND, 0)
                     }
                     val seriesId = if (recRule.isRecurring) existing?.recurrenceSeriesId ?: UUID.randomUUID().toString() else null
+                    val parsedRepDur = repeatDurationOverride.toIntOrNull()?.takeIf { it > 0 }?.coerceIn(1, 60)
+                    val parsedRepCnt = repeatCountOverride.toIntOrNull()?.takeIf { it >= 0 }?.coerceIn(0, 100)
+                    val parsedSnzMin = snoozeMinutesOverride.toIntOrNull()?.takeIf { it > 0 }?.coerceIn(1, 120)
+                    val parsedSnzMax = snoozeMaxOverride.toIntOrNull()?.takeIf { it >= 0 }?.coerceIn(0, 50)
                     onSave(
                         existing?.copy(
                             title = title.trim(),
@@ -598,6 +720,13 @@ private fun AppointmentEditorDialog(
                             recurrenceMissingDayPolicy = recRule.missingDayPolicy,
                             recurrenceSeriesId = seriesId,
                             reminderEnabled = reminderEnabled,
+                            reminderMinutesBefore = reminderMinutesBefore,
+                            alertMode = alertMode,
+                            shakeOnlyMode = shakeOnlyMode,
+                            repeatDurationMinutes = parsedRepDur,
+                            repeatCount = parsedRepCnt,
+                            snoozeMinutes = parsedSnzMin,
+                            snoozeMaxCount = parsedSnzMax,
                             alertSoundKey = soundKey,
                             alertSoundUri = soundUri
                         ) ?: CalendarEventEntity(
@@ -617,6 +746,13 @@ private fun AppointmentEditorDialog(
                             recurrenceMissingDayPolicy = recRule.missingDayPolicy,
                             recurrenceSeriesId = seriesId,
                             reminderEnabled = reminderEnabled,
+                            reminderMinutesBefore = reminderMinutesBefore,
+                            alertMode = alertMode,
+                            shakeOnlyMode = shakeOnlyMode,
+                            repeatDurationMinutes = parsedRepDur,
+                            repeatCount = parsedRepCnt,
+                            snoozeMinutes = parsedSnzMin,
+                            snoozeMaxCount = parsedSnzMax,
                             alertSoundKey = soundKey,
                             alertSoundUri = soundUri
                         )

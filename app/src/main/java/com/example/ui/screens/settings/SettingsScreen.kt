@@ -112,150 +112,232 @@ fun SettingsScreen(
     }
 
     val navigateBack: () -> Unit = {
-        val parent = activeDest.parentCategory
         when {
             initialDestination != SettingsDestination.HOME && activeDest == initialDestination -> onExitSettings()
-            parent != null -> activeDest = parent
+            activeDest != SettingsDestination.HOME -> activeDest = SettingsDestination.HOME
             else -> onExitSettings()
         }
     }
 
     if (activeDest != SettingsDestination.HOME) {
         BackHandler { navigateBack() }
-        when (activeDest) {
-            SettingsDestination.APPEARANCE_CAT,
-            SettingsDestination.DATA_BACKUP_CAT,
-            SettingsDestination.PRIVACY_SECURITY_CAT,
-            SettingsDestination.NOTIFICATIONS_CAT,
-            SettingsDestination.TIME_CALENDAR_CAT,
-            SettingsDestination.SAKINAH_CAT -> CategorySubListPage(
-                category = activeDest,
-                onSelect = { activeDest = it },
-                onBack = navigateBack
-            )
+        val resolvedCategory = activeDest.parentCategory?.takeIf { it != SettingsDestination.HOME } ?: activeDest
 
-            SettingsDestination.APPEARANCE -> AppearanceOnlySubPage(settings, onUpdateSettings, navigateBack)
-            SettingsDestination.FONTS -> FontsSubPage(settings, onSelectFontImmediate, navigateBack)
-            SettingsDestination.ACCESSIBILITY -> AccessibilityPrefsSubPage(
-                settings = settings,
-                onUpdateSettings = onUpdateSettings,
-                onOpenPermissions = { activeDest = SettingsDestination.PERMISSIONS },
-                onBack = navigateBack
-            )
-            SettingsDestination.HOME_NAV -> HomeAndNavSubPage(settings, onUpdateSettings, navigateBack)
-            SettingsDestination.WIDGETS -> WidgetsSubPage(settings, onUpdateSettings, navigateBack)
-            SettingsDestination.FLOATING_BALL -> com.example.floating.FloatingBallSettingsSubPage(settings, onUpdateSettings, navigateBack)
+        val renderChildSection: @Composable (SettingsDestination) -> Unit = { child ->
+            when (child) {
+                SettingsDestination.APPEARANCE -> AppearanceOnlySubPage(settings, onUpdateSettings, navigateBack)
+                SettingsDestination.FONTS -> FontsSubPage(settings, onSelectFontImmediate, navigateBack)
+                SettingsDestination.ACCESSIBILITY -> AccessibilityPrefsSubPage(
+                    settings = settings,
+                    onUpdateSettings = onUpdateSettings,
+                    onOpenPermissions = { activeDest = SettingsDestination.PERMISSIONS },
+                    onBack = navigateBack
+                )
+                SettingsDestination.HOME_NAV -> HomeAndNavSubPage(settings, onUpdateSettings, navigateBack)
+                SettingsDestination.WIDGETS -> WidgetsSubPage(settings, onUpdateSettings, navigateBack)
 
-            SettingsDestination.ABOUT -> AboutSubPage(settings, navigateBack)
-            SettingsDestination.BACKUP -> BackupSubPage(settings, backupHistory, db, onUpdateSettings, onRecordBackupMetadata, navigateBack)
-            SettingsDestination.RESET -> ResetSubPage(
-                onResetSettingsOnly = onResetSettingsOnly,
-                onFullResetPreservingBackups = onFullResetPreservingBackups,
-                onResetAppearanceOnly = {
-                    onUpdateSettings {
-                        it.copy(
-                            themeMode = "LIGHT",
-                            isDarkMode = false,
-                            highContrast = false,
-                            cardStyle = "SOFT_SHADOWS",
-                            cornerRadiusDp = CornerTokens.DEFAULT_BASE_DP,
-                            appBgMode = "DEFAULT",
-                            appBgColorHex = "",
-                            fontKey = "THMANYAH",
-                            textSizeMode = "MEDIUM",
-                            textScaleDelta = 0f,
-                            spacingMode = "BALANCED",
-                            widgetDesignKey = "CLASSIC",
-                            widgetTransparency = 0.92f,
-                            widgetAccentKey = "IDENTITY",
-                            widgetBgColorHex = ""
-                        )
+                SettingsDestination.ABOUT -> AboutSubPage(settings, navigateBack)
+                SettingsDestination.BACKUP -> BackupSubPage(settings, backupHistory, db, onUpdateSettings, onRecordBackupMetadata, navigateBack)
+                SettingsDestination.RESET -> ResetSubPage(
+                    onResetSettingsOnly = onResetSettingsOnly,
+                    onFullResetPreservingBackups = onFullResetPreservingBackups,
+                    onResetAppearanceOnly = {
+                        onUpdateSettings {
+                            it.copy(
+                                themeMode = "LIGHT",
+                                isDarkMode = false,
+                                highContrast = false,
+                                cardStyle = "SOFT_SHADOWS",
+                                cornerRadiusDp = CornerTokens.DEFAULT_BASE_DP,
+                                appBgMode = "DEFAULT",
+                                appBgColorHex = "",
+                                fontKey = "THMANYAH",
+                                textSizeMode = "MEDIUM",
+                                textScaleDelta = 0f,
+                                spacingMode = "BALANCED",
+                                widgetDesignKey = "CLASSIC",
+                                widgetTransparency = 0.92f,
+                                widgetAccentKey = "IDENTITY",
+                                widgetBgColorHex = ""
+                            )
+                        }
+                    },
+                    onResetSakinahPrefsOnly = {
+                        onUpdateSettings {
+                            it.copy(
+                                sakinahLockName = "جلسة سكينة",
+                                sakinahBlockPhrase = "توقف قليلاً وركّز على ما ينفعك",
+                                sakinahCompletionMessage = "أحسنت، لقد التزمت بالمدة التي حددتها لنفسك. يمكنك الآن متابعة يومك.",
+                                sakinahSessionDisplayStyle = "CARDS",
+                                sakinahBlockDisplayStyle = "FULLSCREEN",
+                                sakinahCountdownNotifEnabled = false,
+                                sakinahStartSoundEnabled = true,
+                                sakinahStartSoundKey = "GENTLE_FOCUS_START",
+                                sakinahCompleteSoundEnabled = true,
+                                sakinahCompleteSoundKey = "GENTLE_FOCUS_COMPLETE",
+                                sakinahHapticEnabled = true,
+                                sakinahSingleAppPolicyEnabled = true,
+                                sakinahMultiWindowLockEnabled = true
+                            )
+                        }
+                    },
+                    onBack = navigateBack
+                )
+                SettingsDestination.TRASH -> TrashHubScreen(
+                    notes = notes,
+                    tasks = tasks,
+                    trashedTrips = trashedTrips,
+                    onRestoreNotes = onRestoreNotes,
+                    onDeleteNotePermanent = onDeleteNotePermanent,
+                    onRestoreTask = onRestoreTask,
+                    onDeleteTaskPermanent = onDeleteTaskPermanent,
+                    onRestoreTrip = onRestoreTrip,
+                    onDeleteTripPermanent = onDeleteTripPermanent,
+                    onBack = navigateBack
+                )
+
+                SettingsDestination.APP_LOCK -> PrivacyLockSubPage(settings, onUpdateSettings, navigateBack)
+                SettingsDestination.PERMISSIONS -> PermissionsSubPage(navigateBack)
+
+                SettingsDestination.NOTIFICATIONS -> NotificationsSubPage(
+                    settings = settings,
+                    groups = notificationGroups,
+                    quietHoursPeriods = quietHoursPeriods,
+                    onUpsertQuietHoursPeriod = onUpsertQuietHoursPeriod,
+                    onDeleteQuietHoursPeriod = onDeleteQuietHoursPeriod,
+                    onUpdateSettings = onUpdateSettings,
+                    onUpsertGroup = onUpsertNotificationGroup,
+                    onOpenAlertSettings = { activeDest = SettingsDestination.ALERT_SETTINGS_CAT },
+                    onBack = navigateBack
+                )
+
+                SettingsDestination.TIME_SETTINGS -> TimeSettingsSubPage(
+                    settings = settings,
+                    onUpdateSettings = onUpdateSettings,
+                    onSearchCities = onSearchCities,
+                    onResolveTimeZone = onResolveTimeZone,
+                    onBack = navigateBack
+                )
+                SettingsDestination.DATE_SETTINGS -> DateSettingsSubPage(settings, onUpdateSettings, navigateBack)
+                SettingsDestination.HIJRI_SETTINGS -> HijriCalendarSubPage(settings, onUpdateSettings, navigateBack)
+                SettingsDestination.CALENDAR_PREFS -> CalendarPrefsSubPage(settings, onUpdateSettings, navigateBack)
+
+                SettingsDestination.SAKINAH_GENERAL -> SakinahGeneralSettingsSubPage(settings, activeSessionsNow, onUpdateSettings, navigateBack)
+                SettingsDestination.SAKINAH_BEHAVIOR -> SakinahBehaviorSettingsSubPage(settings, hasActiveStrict, onUpdateSettings, navigateBack)
+                SettingsDestination.SAKINAH_BLOCKING -> SakinahBlockingSettingsSubPage(
+                    appLists = sakinahAppLists,
+                    blockedWebsites = sakinahBlockedWebsites,
+                    onUpsertAppEntry = onUpsertSakinahAppEntry,
+                    onDeleteAppEntry = onDeleteSakinahAppEntry,
+                    onOpenSakinahModule = onOpenSakinahModule,
+                    onBack = navigateBack
+                )
+                SettingsDestination.SAKINAH_SOUNDS -> SakinahSoundsSettingsSubPage(settings, onUpdateSettings, navigateBack)
+                SettingsDestination.SAKINAH_PERMISSIONS -> SakinahPermissionsSettingsSubPage(navigateBack)
+                else -> Unit
+            }
+        }
+
+        val children = remember(resolvedCategory) { SettingsDestination.childrenOf(resolvedCategory) }
+        val categoryListState = androidx.compose.foundation.lazy.rememberLazyListState()
+
+        // If user navigated via search to a specific child subsection, scroll directly to it
+        LaunchedEffect(activeDest, children) {
+            val idx = children.indexOf(activeDest)
+            if (idx > 0) {
+                categoryListState.animateScrollToItem(idx + 1)
+            }
+        }
+
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            LazyColumn(
+                state = categoryListState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 760.dp)
+                    .padding(horizontal = tokens.spacing.screenPadding),
+                contentPadding = PaddingValues(top = 4.dp, bottom = mawaqeetBottomClearance(extra = 16.dp)),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                item(key = "cat_header") {
+                    SubPageHeader(resolvedCategory.titleAr, navigateBack)
+                }
+
+                when (resolvedCategory) {
+                    SettingsDestination.ALERT_SETTINGS_CAT -> {
+                        item(key = "alert_settings_inline") {
+                            AlertSettingsSection(
+                                settings = settings,
+                                customSounds = customSounds,
+                                onUpdateSettings = onUpdateSettings,
+                                onAddCustomSound = onAddCustomSound,
+                                onRemoveCustomSound = onRemoveCustomSound
+                            )
+                        }
                     }
-                },
-                onResetSakinahPrefsOnly = {
-                    onUpdateSettings {
-                        it.copy(
-                            sakinahLockName = "جلسة سكينة",
-                            sakinahBlockPhrase = "توقف قليلاً وركّز على ما ينفعك",
-                            sakinahCompletionMessage = "أحسنت، لقد التزمت بالمدة التي حددتها لنفسك. يمكنك الآن متابعة يومك.",
-                            sakinahSessionDisplayStyle = "CARDS",
-                            sakinahBlockDisplayStyle = "FULLSCREEN",
-                            sakinahCountdownNotifEnabled = false,
-                            sakinahStartSoundEnabled = true,
-                            sakinahStartSoundKey = "GENTLE_FOCUS_START",
-                            sakinahCompleteSoundEnabled = true,
-                            sakinahCompleteSoundKey = "GENTLE_FOCUS_COMPLETE",
-                            sakinahHapticEnabled = true,
-                            sakinahSingleAppPolicyEnabled = true,
-                            sakinahMultiWindowLockEnabled = true
-                        )
+                    SettingsDestination.SUPPORT_CAT -> {
+                        item(key = "support_inline") {
+                            TechnicalSupportSection(settings = settings)
+                        }
                     }
-                },
-                onBack = navigateBack
-            )
-            SettingsDestination.TRASH -> TrashHubScreen(
-                notes = notes,
-                tasks = tasks,
-                trashedTrips = trashedTrips,
-                onRestoreNotes = onRestoreNotes,
-                onDeleteNotePermanent = onDeleteNotePermanent,
-                onRestoreTask = onRestoreTask,
-                onDeleteTaskPermanent = onDeleteTaskPermanent,
-                onRestoreTrip = onRestoreTrip,
-                onDeleteTripPermanent = onDeleteTripPermanent,
-                onBack = navigateBack
-            )
-
-            SettingsDestination.APP_LOCK -> PrivacyLockSubPage(settings, onUpdateSettings, navigateBack)
-            SettingsDestination.PERMISSIONS -> PermissionsSubPage(navigateBack)
-
-            SettingsDestination.SOUND -> SoundSubPage(
-                settings = settings,
-                customSounds = customSounds,
-                onUpdateSettings = onUpdateSettings,
-                onAddCustomSound = onAddCustomSound,
-                onRemoveCustomSound = onRemoveCustomSound,
-                onOpenSakinahSounds = { activeDest = SettingsDestination.SAKINAH_SOUNDS },
-                onBack = navigateBack
-            )
-            SettingsDestination.NOTIFICATIONS -> NotificationsSubPage(
-                settings = settings,
-                groups = notificationGroups,
-                quietHoursPeriods = quietHoursPeriods,
-                onUpsertQuietHoursPeriod = onUpsertQuietHoursPeriod,
-                onDeleteQuietHoursPeriod = onDeleteQuietHoursPeriod,
-                onUpdateSettings = onUpdateSettings,
-                onUpsertGroup = onUpsertNotificationGroup,
-                onOpenShakeSettings = { activeDest = SettingsDestination.SAKINAH_SHAKE },
-                onBack = navigateBack
-            )
-
-            SettingsDestination.TIME_SETTINGS -> TimeSettingsSubPage(
-                settings = settings,
-                onUpdateSettings = onUpdateSettings,
-                onSearchCities = onSearchCities,
-                onResolveTimeZone = onResolveTimeZone,
-                onBack = navigateBack
-            )
-            SettingsDestination.DATE_SETTINGS -> DateSettingsSubPage(settings, onUpdateSettings, navigateBack)
-            SettingsDestination.HIJRI_SETTINGS -> HijriCalendarSubPage(settings, onUpdateSettings, navigateBack)
-            SettingsDestination.CALENDAR_PREFS -> CalendarPrefsSubPage(settings, onUpdateSettings, navigateBack)
-
-            SettingsDestination.SAKINAH_GENERAL -> SakinahGeneralSettingsSubPage(settings, activeSessionsNow, onUpdateSettings, navigateBack)
-            SettingsDestination.SAKINAH_BEHAVIOR -> SakinahBehaviorSettingsSubPage(settings, hasActiveStrict, onUpdateSettings, navigateBack)
-            SettingsDestination.SAKINAH_BLOCKING -> SakinahBlockingSettingsSubPage(
-                appLists = sakinahAppLists,
-                blockedWebsites = sakinahBlockedWebsites,
-                onUpsertAppEntry = onUpsertSakinahAppEntry,
-                onDeleteAppEntry = onDeleteSakinahAppEntry,
-                onOpenSakinahModule = onOpenSakinahModule,
-                onBack = navigateBack
-            )
-            SettingsDestination.SAKINAH_SHAKE -> SakinahShakeSettingsSubPage(settings, onUpdateSettings, navigateBack)
-            SettingsDestination.SAKINAH_SOUNDS -> SakinahSoundsSettingsSubPage(settings, onUpdateSettings, navigateBack)
-            SettingsDestination.SAKINAH_PERMISSIONS -> SakinahPermissionsSettingsSubPage(navigateBack)
-
-            SettingsDestination.HOME -> Unit
+                    else -> {
+                        // ALL subsections rendered vertically inline, NON-COLLAPSED!
+                        items(children, key = { "inline_${it.routeKey}" }) { child ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_inline_content_${child.routeKey.lowercase()}"),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp, start = 2.dp, end = 2.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(tokens.gold.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            SettingsDestination.iconFor(child),
+                                            contentDescription = null,
+                                            tint = tokens.goldText,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = child.titleAr,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = tokens.goldText
+                                        )
+                                        if (child.subtitleAr.isNotBlank()) {
+                                            Text(
+                                                text = child.subtitleAr,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = tokens.secondaryText
+                                            )
+                                        }
+                                    }
+                                }
+                                CompositionLocalProvider(LocalEmbeddedSettingsSection provides true) {
+                                    renderChildSection(child)
+                                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(top = 6.dp),
+                                    color = tokens.cardBorderColor.copy(alpha = 0.65f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
         return
     }
@@ -280,24 +362,22 @@ fun SettingsScreen(
                 c.searchKeywords.any { kw -> kw.lowercase().contains(normalizedQuery) || normalizedQuery.contains(kw.lowercase()) }
         }
     }
-    val showSupportCard = remember(normalizedQuery) {
-        normalizedQuery.isEmpty() || listOf("دعم", "فني", "مساعدة", "تواصل", "تيليجرام", "telegram", "support")
-            .any { kw -> kw.contains(normalizedQuery) || normalizedQuery.contains(kw) }
-    }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(top = 6.dp, bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 760.dp)
+                .padding(horizontal = tokens.spacing.screenPadding),
+            contentPadding = PaddingValues(top = 6.dp, bottom = mawaqeetBottomClearance(extra = 12.dp)),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
         // Unified search bar
         item {
             MawaqeetSearchField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = "ابحث في الإعدادات (مثل: خط، ويدجت، هز، إشعارات، نسخ، دعم)...",
+                placeholder = "ابحث في الإعدادات (مثل: خط، ويدجت، هز، غفوة، نسخ، دعم)...",
                 modifier = Modifier.fillMaxWidth().testTag("settings_search_input")
             )
         }
@@ -323,7 +403,7 @@ fun SettingsScreen(
             }
         }
 
-        // Exact 6 top-level categories
+        // Exact 8 top-level categories
         items(matchedCategories, key = { it.routeKey }) { cat ->
             SettingsHubRowCard(
                 title = cat.titleAr,
@@ -334,62 +414,7 @@ fun SettingsScreen(
             )
         }
 
-        // 7. Inline Technical Support card (NOT a separate page)
-        if (showSupportCard) {
-            item(key = "inline_technical_support") {
-                MawaqeetCard(
-                    borderColor = tokens.gold.copy(alpha = 0.45f),
-                    contentPadding = 16.dp,
-                    modifier = Modifier.fillMaxWidth().testTag("settings_support_inline_card")
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(tokens.gold.copy(alpha = 0.18f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SupportAgent,
-                                    contentDescription = "الدعم الفني",
-                                    tint = tokens.goldText
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "الدعم الفني",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "للاستفسارات والاقتراحات أو الإبلاغ عن مشكلة، تواصل معنا مباشرة عبر تيليجرام.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = tokens.secondaryText
-                                )
-                            }
-                        }
-                        Button(
-                            onClick = { SettingsDestination.openTelegramSupport(context) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("settings_support_telegram_btn")
-                        ) {
-                            Icon(Icons.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("التواصل مع الدعم الفني")
-                        }
-                    }
-                }
-            }
-        }
-
-        if (normalizedQuery.isNotEmpty() && matchedSubItems.isEmpty() && matchedCategories.isEmpty() && !showSupportCard) {
+        if (normalizedQuery.isNotEmpty() && matchedSubItems.isEmpty() && matchedCategories.isEmpty()) {
             item {
                 MawaqeetCard {
                     Text(
@@ -416,6 +441,7 @@ fun SettingsScreen(
                     .testTag("settings_required_footer")
             )
         }
+    }
     }
 }
 
@@ -455,8 +481,11 @@ private fun SettingsHubRowCard(
     }
 }
 
+internal val LocalEmbeddedSettingsSection = compositionLocalOf { false }
+
 @Composable
 internal fun SubPageHeader(title: String, onBack: () -> Unit) {
+    if (LocalEmbeddedSettingsSection.current) return
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
         IconButton(onClick = onBack, modifier = Modifier.testTag("settings_subpage_back_btn")) {
             Icon(Icons.Rounded.ChevronRight, contentDescription = "رجوع")
@@ -645,11 +674,7 @@ private fun TimeSettingsSubPage(
         }
     }
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    SettingsSectionList {
         item { SubPageHeader("إعدادات الوقت", onBack) }
 
         item {
@@ -885,7 +910,7 @@ private fun NotificationsSubPage(
     onDeleteQuietHoursPeriod: (QuietHoursPeriodEntity) -> Unit,
     onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
     onUpsertGroup: (NotificationGroupEntity) -> Unit,
-    onOpenShakeSettings: () -> Unit,
+    onOpenAlertSettings: () -> Unit,
     onBack: () -> Unit
 ) {
     val tokens = LocalMawaqeetTokens.current
@@ -926,11 +951,7 @@ private fun NotificationsSubPage(
         )
     }
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    SettingsSectionList {
         item { SubPageHeader("الإشعارات والتنبيهات", onBack) }
 
         // System Readiness & Notification Channel Settings Card
@@ -1007,21 +1028,21 @@ private fun NotificationsSubPage(
                     Switch(checked = settings.hideSensitiveNotifContent, onCheckedChange = { onUpdateSettings { s -> s.copy(hideSensitiveNotifContent = it) } })
                 }
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = tokens.cardBorderColor)
-                // Clean pointer to relocated Shake-to-Stop inside Sakinah Settings
+                // Clean pointer to dedicated Alert Settings (#7) — zero duplicate controls
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(tokens.corners.small))
-                        .clickable { onOpenShakeSettings() }
+                        .clickable { onOpenAlertSettings() }
                         .padding(vertical = 4.dp)
                 ) {
-                    Icon(Icons.Rounded.Vibration, contentDescription = null, tint = tokens.goldText, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Alarm, contentDescription = null, tint = tokens.goldText, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("إعدادات الإيقاف بالهز", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                        Text("متوفرة الآن داخل إعدادات سكينة ← الإيقاف بالهز", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+                        Text("إعدادات الصوت والتكرار والغفوة والهز", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text("متوفرة بالكامل في القسم السابع ← إعدادات التنبيه", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
                     }
                     Icon(Icons.Rounded.ChevronLeft, contentDescription = null, tint = tokens.secondaryText)
                 }
@@ -1136,159 +1157,14 @@ private fun NotificationsSubPage(
 }
 
 @Composable
-private fun SoundSubPage(
-    settings: AppSettingsEntity,
-    customSounds: List<CustomSoundEntity>,
-    onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
-    onAddCustomSound: (CustomSoundEntity) -> Unit,
-    onRemoveCustomSound: (CustomSoundEntity) -> Unit,
-    onOpenSakinahSounds: () -> Unit,
-    onBack: () -> Unit
-) {
-    val context = LocalContext.current
-    val tokens = LocalMawaqeetTokens.current
-    val player = remember(context) { AudioPreviewPlayer(context) }
-    val scheduler = remember(context) { ReminderScheduler(context) }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var permStatus by remember { mutableStateOf(scheduler.checkPermissions()) }
-    DisposableEffect(lifecycleOwner) {
-        val obs = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) permStatus = scheduler.checkPermissions()
-        }
-        lifecycleOwner.lifecycle.addObserver(obs)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(obs)
-            player.stop()
-        }
-    }
-
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        item { SubPageHeader("الصوت والاهتزاز", onBack) }
-        item {
-            MawaqeetCard(
-                borderColor = if (permStatus.fullyReady) tokens.successColor.copy(alpha = 0.4f) else tokens.warningColor.copy(alpha = 0.6f)
-            ) {
-                Text("جاهزية الصوت والتنبيهات الدقيقة", style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    if (permStatus.notificationsGranted) "✓ إذن الإشعارات مفعّل" else "⚠ إذن الإشعارات غير مفعّل — قد لا تظهر التنبيهات",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (permStatus.notificationsGranted) tokens.successColor else tokens.errorColor
-                )
-                Text(
-                    if (permStatus.exactAlarmsGranted) "✓ إذن التنبيهات الدقيقة مفعّل" else "⚠ إذن التنبيهات الدقيقة غير مفعّل — قد تتأخر الأذانات",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (permStatus.exactAlarmsGranted) tokens.successColor else tokens.warningColor
-                )
-                if (!permStatus.fullyReady) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        if (!permStatus.notificationsGranted) {
-                            Button(
-                                onClick = { openAndroidNotificationSettings(context) },
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            ) { Text("تفعيل الإشعارات") }
-                        }
-                        if (!permStatus.exactAlarmsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            OutlinedButton(
-                                onClick = {
-                                    val i = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))
-                                    runCatching { context.startActivity(i) }
-                                },
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            ) { Text("التنبيه الدقيق") }
-                        }
-                    }
-                }
-            }
-        }
-        item {
-            MawaqeetCard {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("تفعيل الأصوات", modifier = Modifier.weight(1f))
-                    Switch(checked = settings.soundsEnabled, onCheckedChange = { onUpdateSettings { s -> s.copy(soundsEnabled = it) } })
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("تفعيل الاهتزاز", modifier = Modifier.weight(1f))
-                    Switch(checked = settings.hapticsEnabled, onCheckedChange = { onUpdateSettings { s -> s.copy(hapticsEnabled = it) } })
-                }
-                Text("مستوى الصوت: ${(settings.globalSoundVolume * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
-                Slider(value = settings.globalSoundVolume, onValueChange = { v -> onUpdateSettings { it.copy(globalSoundVolume = v) } })
-                Spacer(Modifier.height(8.dp))
-                SoundPickerField(
-                    label = "النغمة الافتراضية للتذكيرات",
-                    selectedSoundKey = if (!settings.customSoundUri.isNullOrBlank()) "CUSTOM" else "DEFAULT",
-                    selectedSoundUri = settings.customSoundUri,
-                    isAdhan = false,
-                    customSounds = customSounds,
-                    volume = settings.globalSoundVolume,
-                    onSelect = { _, uri -> onUpdateSettings { it.copy(customSoundUri = uri) } },
-                    onAddCustomSound = onAddCustomSound,
-                    onRemoveCustomSound = onRemoveCustomSound,
-                    testTag = "settings_default_alert_sound_picker"
-                )
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = {
-                        player.playPreview(
-                            if (!settings.customSoundUri.isNullOrBlank()) "CUSTOM" else "SOFT_BELL",
-                            settings.globalSoundVolume,
-                            settings.customSoundUri,
-                            isAdhan = false
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("تجربة الصوت")
-                }
-            }
-        }
-        item {
-            MawaqeetCard {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("اختصارات قنوات الصوت", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text(
-                        "تم الاحتفاظ بالأذان الافتراضي كما هو. يمكنك ضبط أصوات سكينة وقناة الأذان مباشرة من هنا.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.secondaryText
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { openAndroidNotificationSettings(context, NotificationChannels.PRAYER) },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                        ) { Text("قناة الأذان") }
-                        OutlinedButton(
-                            onClick = onOpenSakinahSounds,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                        ) { Text("أصوات سكينة") }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun HomeAndNavSubPage(
     settings: AppSettingsEntity,
     onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
     onBack: () -> Unit
 ) {
     val tokens = LocalMawaqeetTokens.current
-    val currentHome = remember(settings.homeOrderCsv) { HomeAndNavRegistry.resolveHomeOrder(settings.homeOrderCsv) }
-    val currentNavRoutes = remember(settings.bottomNavCsv) { HomeAndNavRegistry.resolveBottomNav(settings.bottomNavCsv).map { it.route } }
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    SettingsSectionList {
         item { SubPageHeader("الرئيسية والتنقل", onBack) }
         item {
             MawaqeetCard {
@@ -1362,55 +1238,11 @@ private fun HomeAndNavSubPage(
                 }
             }
         }
-        item {
-            MawaqeetCard {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("ترتيب الأقسام التسعة", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { onUpdateSettings { it.copy(homeOrderCsv = AppSettingsEntity.DEFAULT_HOME_ORDER_CSV) } }) { Text("إعادة الترتيب") }
-                }
-                currentHome.forEachIndexed { idx, sec ->
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Icon(sec.icon, contentDescription = null, tint = tokens.goldText, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("${idx + 1}. ${sec.labelAr}", modifier = Modifier.weight(1f))
-                        IconButton(enabled = idx > 0, onClick = {
-                            val list = currentHome.map { it.route }.toMutableList()
-                            val tmp = list[idx - 1]; list[idx - 1] = list[idx]; list[idx] = tmp
-                            onUpdateSettings { it.copy(homeOrderCsv = list.joinToString(",")) }
-                        }) { Icon(Icons.Rounded.ArrowUpward, contentDescription = "لأعلى") }
-                        IconButton(enabled = idx < currentHome.lastIndex, onClick = {
-                            val list = currentHome.map { it.route }.toMutableList()
-                            val tmp = list[idx + 1]; list[idx + 1] = list[idx]; list[idx] = tmp
-                            onUpdateSettings { it.copy(homeOrderCsv = list.joinToString(",")) }
-                        }) { Icon(Icons.Rounded.ArrowDownward, contentDescription = "لأسفل") }
-                    }
-                }
-            }
+        item(key = "home_nine_tab_drag_editor") {
+            HomeNineTabDragEditor(settings = settings, onUpdateSettings = onUpdateSettings)
         }
-        item {
-            MawaqeetCard {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("الشريط السفلي (4 إلى 6 عناصر — الرئيسية ثابتة)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { onUpdateSettings { it.copy(bottomNavCsv = AppSettingsEntity.DEFAULT_BOTTOM_NAV_CSV) } }) { Text("إعادة") }
-                }
-                HomeAndNavRegistry.allNavCandidates.forEach { cand ->
-                    val checked = cand.route in currentNavRoutes
-                    val isHome = cand.route == "home"
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Checkbox(
-                            checked = checked,
-                            enabled = !isHome && (if (checked) currentNavRoutes.size > 4 else currentNavRoutes.size < 6),
-                            onCheckedChange = { add ->
-                                val next = currentNavRoutes.toMutableList()
-                                if (add && cand.route !in next) next.add(cand.route)
-                                if (!add && !isHome) next.remove(cand.route)
-                                onUpdateSettings { it.copy(bottomNavCsv = next.joinToString(",")) }
-                            }
-                        )
-                        Text(cand.labelAr + if (isHome) " (ثابتة)" else "", modifier = Modifier.weight(1f))
-                    }
-                }
-            }
+        item(key = "bottom_nav_drag_editor") {
+            BottomNavDragEditor(settings = settings, onUpdateSettings = onUpdateSettings)
         }
     }
 }

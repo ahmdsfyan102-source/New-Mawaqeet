@@ -46,21 +46,21 @@ internal fun PermissionsSubPage(onBack: () -> Unit) {
     val context = LocalContext.current
     val tokens = LocalMawaqeetTokens.current
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    var entries by remember { mutableStateOf(com.example.platform.PermissionManager.checkAll(context)) }
+    var entries by remember { mutableStateOf(com.example.platform.PermissionManager.checkApplicable(context)) }
     var revokedNotices by remember { mutableStateOf(com.example.platform.PermissionManager.detectAndRecordRevocations(context)) }
     var activeExplanationId by remember { mutableStateOf<com.example.platform.PermissionId?>(null) }
 
     val deviceAdminLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-        entries = com.example.platform.PermissionManager.checkAll(context)
+        entries = com.example.platform.PermissionManager.checkApplicable(context)
         revokedNotices = com.example.platform.PermissionManager.detectAndRecordRevocations(context)
     }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                entries = com.example.platform.PermissionManager.checkAll(context)
+                entries = com.example.platform.PermissionManager.checkApplicable(context)
                 val newRevoked = com.example.platform.PermissionManager.detectAndRecordRevocations(context)
                 if (newRevoked.isNotEmpty()) revokedNotices = newRevoked
             }
@@ -74,21 +74,17 @@ internal fun PermissionsSubPage(onBack: () -> Unit) {
             permissionId = activeExplanationId!!,
             onDismiss = { activeExplanationId = null },
             onResultVerified = {
-                entries = com.example.platform.PermissionManager.checkAll(context)
+                entries = com.example.platform.PermissionManager.checkApplicable(context)
                 revokedNotices = com.example.platform.PermissionManager.detectAndRecordRevocations(context)
             }
         )
     }
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        item { SubPageHeader("الصلاحيات والأذونات", onBack) }
+    SettingsSectionList {
+        item { SubPageHeader("الأذونات والصلاحيات", onBack) }
         item {
             Text(
-                "يتحقق هذا القسم من حالة كل صلاحية مباشرة من نظام أندرويد دون افتراض التفعيل، مع توضيح أثر الرفض وخطوات الاستعادة.",
+                "يعرض هذا القسم فقط الصلاحيات المنطبقة على إصدار أندرويد في جهازك (API ${android.os.Build.VERSION.SDK_INT}) ويتحقق من حالتها مباشرةً.",
                 style = MaterialTheme.typography.bodySmall,
                 color = tokens.secondaryText
             )
@@ -122,6 +118,8 @@ internal fun PermissionsSubPage(onBack: () -> Unit) {
         }
 
         com.example.platform.PermissionSection.entries.forEach { section ->
+            val sectionItems = entries.filter { it.spec.section == section }
+            if (sectionItems.isEmpty()) return@forEach
             item(key = "section_${section.name}") {
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -132,7 +130,6 @@ internal fun PermissionsSubPage(onBack: () -> Unit) {
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
             }
-            val sectionItems = entries.filter { it.spec.section == section }
             items(sectionItems, key = { it.spec.id.name }) { entry ->
                 PermissionDetailCard(
                     entry = entry,
@@ -235,11 +232,7 @@ internal fun PrivacyLockSubPage(
 
     val hasAnyCredential = !settings.appLockPinHash.isNullOrBlank() || !settings.appLockPatternHash.isNullOrBlank()
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    SettingsSectionList {
         item { SubPageHeader("قفل التطبيق والخصوصية", onBack) }
         if (message != null) {
             item { MawaqeetCard(tintColor = tokens.goldContainer) { Text(message!!, style = MaterialTheme.typography.bodySmall) } }
@@ -665,7 +658,7 @@ internal fun BackupSubPage(
         BackupCategoryId.resolveDependencyDisclosures(selectedCategories)
     }
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    SettingsSectionList {
         item { SubPageHeader("النسخ الاحتياطي والاستعادة المتقدمة", onBack) }
         if (isBusy) {
             item {
@@ -855,7 +848,9 @@ fun TrashHubScreen(
     onDeleteTripPermanent: (TripEntity, Boolean, Boolean) -> Unit,
     onBack: () -> Unit
 ) {
-    BackHandler { onBack() }
+    if (!LocalEmbeddedSettingsSection.current) {
+        BackHandler { onBack() }
+    }
     val tokens = LocalMawaqeetTokens.current
     val trashedNotes = remember(notes) { notes.filter { it.trashDeletedAtMillis != null } }
     val trashedTasks = remember(tasks) { tasks.filter { it.trashDeletedAtMillis != null } }
@@ -882,11 +877,7 @@ fun TrashHubScreen(
         )
     }
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(top = 6.dp, bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    SettingsSectionList {
         item { SubPageHeader("سلة المهملات والبيانات المحذوفة", onBack) }
         item {
             MawaqeetCard {
@@ -977,11 +968,7 @@ internal fun ResetSubPage(
         )
     }
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    SettingsSectionList {
         item { SubPageHeader("إعادة الضبط", onBack) }
         if (statusNotice != null) {
             item {
@@ -1097,11 +1084,7 @@ internal fun AboutSubPage(settings: AppSettingsEntity, onBack: () -> Unit) {
     val versionName = com.example.BuildConfig.VERSION_NAME
     val versionCode = com.example.BuildConfig.VERSION_CODE
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    SettingsSectionList {
         item { SubPageHeader("حول مواقيت", onBack) }
         item {
             MawaqeetCard {

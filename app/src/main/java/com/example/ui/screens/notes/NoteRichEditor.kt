@@ -380,12 +380,19 @@ internal fun NoteRichEditorScreen(
     val imageAttachments = remember(attachments) { attachments.filter { it.attachmentType == "IMAGE" } }
     LaunchedEffect(imageAttachments) {
         val existingById = document.images.associateBy { it.attachmentId }
+        val byPath = imageAttachments.associateBy { it.localPath }
         val synced = imageAttachments.mapIndexed { idx, att ->
             existingById[att.id]?.copy(localPath = att.localPath)
                 ?: NoteRichImageMeta(attachmentId = att.id, localPath = att.localPath, orderIndex = idx)
         }
-        if (synced != document.images) {
-            document = document.copy(images = synced)
+        val updatedBlocks = document.blocks.map { b ->
+            if (b is NoteBlock.ImageBlock && b.attachmentId == 0L) {
+                val matched = byPath[b.localPath]
+                if (matched != null) b.copy(attachmentId = matched.id) else b
+            } else b
+        }
+        if (synced != document.images || updatedBlocks != document.blocks) {
+            document = document.copy(images = synced, blocks = updatedBlocks)
             dirtyRevision++
         }
     }
@@ -439,11 +446,20 @@ internal fun NoteRichEditorScreen(
                 val nid = if (persistedNoteId > 0L) persistedNoteId else flushSaveNow()
                 if (nid > 0L) {
                     LocalMediaStorage.copyUriToPrivateDir(context, uri, "notes", "img_${System.currentTimeMillis()}")?.let { path ->
+                        val targetId = activeTextBlockId ?: document.blocks.filterIsInstance<NoteBlock.TextBlock>().lastOrNull()?.id
+                        val cursor = targetId?.let { textFieldStates[it]?.selection?.end } ?: 0
+                        mutateDoc { doc ->
+                            doc.insertImageAtCursor(
+                                targetBlockId = targetId,
+                                cursorOffset = cursor,
+                                localPath = path
+                            ).first
+                        }
                         onUpsertAttachment(
                             NoteAttachmentEntity(
                                 noteId = nid,
                                 attachmentType = "IMAGE",
-                                displayName = File(path).name,
+                                displayName = "",
                                 localPath = path,
                                 sizeBytes = File(path).length()
                             )
@@ -1297,21 +1313,124 @@ internal fun NoteRichEditorScreen(
                                 }
                             }
                         }
+                        is NoteBlock.ImageBlock -> {
+                            val att = imageAttachments.firstOrNull {
+                                (block.attachmentId > 0L && it.id == block.attachmentId) || it.localPath == block.localPath
+                            }
+                            val bmp by produceState<android.graphics.Bitmap?>(initialValue = null, block.localPath) {
+                                value = com.example.platform.SafeBitmapLoader.loadDownsampledAsync(
+                                    path = block.localPath,
+                                    maxWidth = 1024,
+                                    maxHeight = 1024
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp!!.asImageBitmap(),
+                                            contentDescription = block.caption.ifBlank { "صورة مرفقة" },
+                                            contentScale = if (block.cropToFill) ContentScale.Crop else ContentScale.Fit,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(max = 320.dp)
+                                                .clip(RoundedCornerShape(tokens.corners.card))
+                                                .graphicsLayer { rotationZ = block.rotationDegrees.toFloat() }
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(100.dp)
+                                                .clip(RoundedCornerShape(tokens.corners.card))
+                                                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Image,
+                                                contentDescription = "صورة",
+                                                tint = tokens.secondaryText
+                                            )
+                                        }
+                                    }
+                                    if (isEditing) {
+                                        IconButton(
+                                            onClick = {
+                                                mutateDoc { doc ->
+                                                    doc.removeBlock(block.id).copy(
+                                                        images = doc.images.filterNot { im ->
+                                                            im.localPath == block.localPath ||
+                                                                (block.attachmentId > 0L && im.attachmentId == block.attachmentId)
+                                                        }
+                                                    )
+                                                }
+                                                if (att != null) {
+                                                    LocalMediaStorage.deleteLocalFile(att.localPath)
+                                                    onDeleteAttachment(att)
+                                                }
+                                            },
+                                            modifier = Modifier.align(Alignment.TopEnd)
+                                        ) {
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف الصورة", tint = tokens.errorColor)
+                                        }
+                                    }
+                                }
+                                if (isEditing) {
+                                    OutlinedTextField(
+                                        value = block.caption,
+                                        onValueChange = { nextCap ->
+                                            mutateDoc(recordUndo = false) { doc ->
+                                                doc.updateImageBlock(block.id) { it.copy(caption = nextCap) }
+                                            }
+                                        },
+                                        placeholder = { Text("تعليق اختياري للصورة") },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                } else if (block.caption.isNotBlank()) {
+                                    Text(
+                                        text = block.caption,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = tokens.secondaryText,
+                                        modifier = Modifier.padding(horizontal = 4.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
-                // Inline Images
-                val orderedImgs = document.images.sortedBy { it.orderIndex }
+                // Legacy Images not yet migrated to inline ImageBlocks (safe off-UI downsampled decode)
+                val inlineImagePaths = remember(document.blocks) {
+                    document.blocks.filterIsInstance<NoteBlock.ImageBlock>().map { it.localPath }.toSet()
+                }
+                val inlineImageAttIds = remember(document.blocks) {
+                    document.blocks.filterIsInstance<NoteBlock.ImageBlock>()
+                        .mapNotNull { it.attachmentId.takeIf { id -> id > 0L } }.toSet()
+                }
+                val orderedImgs = document.images
+                    .sortedBy { it.orderIndex }
+                    .filterNot { it.localPath in inlineImagePaths || it.attachmentId in inlineImageAttIds }
                 orderedImgs.forEach { imgMeta ->
                     val att = imageAttachments.firstOrNull { it.id == imgMeta.attachmentId }
-                    val bmp = remember(imgMeta.localPath) {
-                        runCatching { File(imgMeta.localPath).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.absolutePath) } }.getOrNull()
+                    val bmp by produceState<android.graphics.Bitmap?>(initialValue = null, imgMeta.localPath) {
+                        value = com.example.platform.SafeBitmapLoader.loadDownsampledAsync(
+                            path = imgMeta.localPath,
+                            maxWidth = 1024,
+                            maxHeight = 1024
+                        )
                     }
                     if (bmp != null) {
                         Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                             Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = att?.displayName ?: "صورة",
+                                bitmap = bmp!!.asImageBitmap(),
+                                contentDescription = "صورة مرفقة",
                                 contentScale = if (imgMeta.cropToFill) ContentScale.Crop else ContentScale.Fit,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1337,7 +1456,17 @@ internal fun NoteRichEditorScreen(
                     }
                 }
 
-                // Audio & Document attachments
+                // Audio & Document attachments (lifecycle-safe MediaPlayer release)
+                var activeAudioPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+                var playingAudioPath by remember { mutableStateOf<String?>(null) }
+                DisposableEffect(Unit) {
+                    onDispose {
+                        runCatching { activeAudioPlayer?.stop() }
+                        runCatching { activeAudioPlayer?.release() }
+                        activeAudioPlayer = null
+                        playingAudioPath = null
+                    }
+                }
                 val otherAttachments = attachments.filter { it.attachmentType != "IMAGE" }
                 otherAttachments.forEach { a ->
                     MawaqeetCard(contentPadding = 10.dp, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -1351,12 +1480,51 @@ internal fun NoteRichEditorScreen(
                             Spacer(Modifier.width(8.dp))
                             Text(a.displayName, modifier = Modifier.weight(1f), maxLines = 1)
                             if (a.attachmentType == "AUDIO") {
-                                IconButton(onClick = { runCatching { MediaPlayer().apply { setDataSource(a.localPath); prepare(); start() } } }) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = "تشغيل")
+                                val isPlayingThis = playingAudioPath == a.localPath
+                                IconButton(onClick = {
+                                    runCatching { activeAudioPlayer?.stop() }
+                                    runCatching { activeAudioPlayer?.release() }
+                                    activeAudioPlayer = null
+                                    if (isPlayingThis) {
+                                        playingAudioPath = null
+                                    } else {
+                                        runCatching {
+                                            val mp = MediaPlayer().apply {
+                                                setDataSource(a.localPath)
+                                                setOnCompletionListener {
+                                                    runCatching { release() }
+                                                    if (playingAudioPath == a.localPath) {
+                                                        activeAudioPlayer = null
+                                                        playingAudioPath = null
+                                                    }
+                                                }
+                                                prepare()
+                                                start()
+                                            }
+                                            activeAudioPlayer = mp
+                                            playingAudioPath = a.localPath
+                                        }.onFailure {
+                                            playingAudioPath = null
+                                        }
+                                    }
+                                }) {
+                                    Icon(
+                                        if (isPlayingThis) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                        contentDescription = if (isPlayingThis) "إيقاف" else "تشغيل"
+                                    )
                                 }
                             }
                             if (isEditing) {
-                                IconButton(onClick = { LocalMediaStorage.deleteLocalFile(a.localPath); onDeleteAttachment(a) }) {
+                                IconButton(onClick = {
+                                    if (playingAudioPath == a.localPath) {
+                                        runCatching { activeAudioPlayer?.stop() }
+                                        runCatching { activeAudioPlayer?.release() }
+                                        activeAudioPlayer = null
+                                        playingAudioPath = null
+                                    }
+                                    LocalMediaStorage.deleteLocalFile(a.localPath)
+                                    onDeleteAttachment(a)
+                                }) {
                                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف", tint = tokens.errorColor)
                                 }
                             }

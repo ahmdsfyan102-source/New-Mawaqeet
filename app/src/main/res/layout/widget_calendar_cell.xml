@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_cal_cell_root"
+    android:layout_width="match_parent"
+    android:layout_height="34dp"
+    android:layoutDirection="rtl"
+    android:padding="1dp">
+
+    <TextView
+        android:id="@+id/widget_cal_cell_text"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fontFamily="@font/thmanyah_sans_bold"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:textSize="11sp" />
+
+    <TextView
+        android:id="@+id/widget_cal_cell_dot"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:includeFontPadding="false"
+        android:text="•"
+        android:textColor="@color/muted_gold"
+        android:textSize="9sp"
+        android:visibility="gone" />
+</FrameLayout>

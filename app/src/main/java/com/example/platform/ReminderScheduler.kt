@@ -126,7 +126,16 @@ class ReminderScheduler(private val context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return channelId
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (nm.getNotificationChannel(channelId) != null) return channelId
+        val existing = nm.getNotificationChannel(channelId)
+        if (existing != null) {
+            if (existing.importance == NotificationManager.IMPORTANCE_NONE) {
+                android.util.Log.w(TAG, "Notification channel $channelId is BLOCKED (IMPORTANCE_NONE) by user/system")
+            }
+            if (!silentForActivity && soundKey != BuiltInSounds.KEY_SILENT && existing.sound == null) {
+                android.util.Log.w(TAG, "Notification channel $channelId has NULL sound despite expecting audible soundKey=$soundKey")
+            }
+            return channelId
+        }
 
         val isAdhan = section == "PRAYER"
         val usageCategory = AudioUsageCategory.forSection(section)
@@ -157,12 +166,18 @@ class ReminderScheduler(private val context: Context) {
             channel.enableVibration(false)
         } else {
             channel.enableVibration(true)
-            val (resolvedUri, _) = BuiltInSounds.resolveAudioUri(
+            val (resolvedUri, usedFallback) = BuiltInSounds.resolveAudioUri(
                 context = context,
                 soundKey = soundKey,
                 customUri = soundUri,
                 isAdhan = isAdhan
             )
+            if (usedFallback) {
+                android.util.Log.w(TAG, "Sound URI unreadable for section=$section soundKey=$soundKey uri=$soundUri; falling back to default")
+                registryPrefs.edit()
+                    .putString(KEY_LAST_AUDIO_DIAGNOSTIC, "تم استخدام النغمة الافتراضية لأن الملف الصوتي المخصص للقسم $baseName غير قابل للقراءة.")
+                    .apply()
+            }
             val finalUri = resolvedUri ?: if (isAdhan) {
                 android.provider.Settings.System.DEFAULT_ALARM_ALERT_URI
                     ?: android.provider.Settings.System.DEFAULT_NOTIFICATION_URI
@@ -180,6 +195,40 @@ class ReminderScheduler(private val context: Context) {
         runCatching { nm.createNotificationChannel(channel) }
             .onFailure { android.util.Log.e(TAG, "Failed creating notification channel $channelId", it) }
         return channelId
+    }
+
+    data class ChannelDiagnostic(
+        val channelId: String,
+        val appNotificationsEnabled: Boolean,
+        val channelExists: Boolean,
+        val importance: Int,
+        val isBlocked: Boolean,
+        val hasSound: Boolean
+    )
+
+    fun diagnoseChannel(channelId: String): ChannelDiagnostic {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val appEnabled = runCatching { nm.areNotificationsEnabled() }.getOrDefault(true)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return ChannelDiagnostic(channelId, appEnabled, true, NotificationManager.IMPORTANCE_HIGH, !appEnabled, true)
+        }
+        val ch = nm.getNotificationChannel(channelId)
+        val imp = ch?.importance ?: NotificationManager.IMPORTANCE_DEFAULT
+        return ChannelDiagnostic(
+            channelId = channelId,
+            appNotificationsEnabled = appEnabled,
+            channelExists = ch != null,
+            importance = imp,
+            isBlocked = !appEnabled || imp == NotificationManager.IMPORTANCE_NONE,
+            hasSound = ch?.sound != null
+        )
+    }
+
+    fun lastAudioDiagnosticWarning(): String? =
+        registryPrefs.getString(KEY_LAST_AUDIO_DIAGNOSTIC, null)?.takeIf { it.isNotBlank() }
+
+    fun clearAudioDiagnosticWarning() {
+        registryPrefs.edit().remove(KEY_LAST_AUDIO_DIAGNOSTIC).apply()
     }
 
     fun getRegisteredRequestCodes(): Set<Int> = synchronized(registryLock) {
@@ -389,7 +438,12 @@ class ReminderScheduler(private val context: Context) {
         volume: Float = 0.85f,
         entityId: Long = 0L,
         entitySubtype: String = "",
-        occurrenceDateIso: String? = null
+        occurrenceDateIso: String? = null,
+        repeatDurationMinutes: Int? = null,
+        repeatCount: Int? = null,
+        snoozeMinutes: Int? = null,
+        snoozeMaxCount: Int? = null,
+        snoozeAttempt: Int = 0
     ): Boolean {
         if (triggerMillis <= System.currentTimeMillis()) return false
         return setAlarm(
@@ -409,7 +463,12 @@ class ReminderScheduler(private val context: Context) {
             volume = volume,
             entityId = entityId,
             entitySubtype = entitySubtype,
-            occurrenceDateIso = occurrenceDateIso
+            occurrenceDateIso = occurrenceDateIso,
+            repeatDurationMinutes = repeatDurationMinutes,
+            repeatCount = repeatCount,
+            snoozeMinutes = snoozeMinutes,
+            snoozeMaxCount = snoozeMaxCount,
+            snoozeAttempt = snoozeAttempt
         )
     }
 
@@ -464,7 +523,12 @@ class ReminderScheduler(private val context: Context) {
         volume: Float,
         entityId: Long = 0L,
         entitySubtype: String = "",
-        occurrenceDateIso: String? = null
+        occurrenceDateIso: String? = null,
+        repeatDurationMinutes: Int? = null,
+        repeatCount: Int? = null,
+        snoozeMinutes: Int? = null,
+        snoozeMaxCount: Int? = null,
+        snoozeAttempt: Int = 0
     ): Boolean {
         val intent = Intent(context, ReminderReceiver::class.java).apply {
             action = ACTION_TRIGGER_ALARM
@@ -485,6 +549,21 @@ class ReminderScheduler(private val context: Context) {
             putExtra("entity_id", entityId)
             if (entitySubtype.isNotBlank()) putExtra("entity_subtype", entitySubtype)
             if (!occurrenceDateIso.isNullOrBlank()) putExtra("occurrence_date_iso", occurrenceDateIso)
+            if (repeatDurationMinutes != null && repeatDurationMinutes > 0) {
+                putExtra("repeat_duration_minutes", repeatDurationMinutes)
+            }
+            if (repeatCount != null && repeatCount >= 0) {
+                putExtra("repeat_count", repeatCount)
+            }
+            if (snoozeMinutes != null && snoozeMinutes > 0) {
+                putExtra("snooze_minutes", snoozeMinutes)
+            }
+            if (snoozeMaxCount != null && snoozeMaxCount >= 0) {
+                putExtra("snooze_max_count", snoozeMaxCount)
+            }
+            if (snoozeAttempt > 0) {
+                putExtra("snooze_attempt", snoozeAttempt)
+            }
         }
         val pi = PendingIntent.getBroadcast(
             context,
@@ -496,15 +575,33 @@ class ReminderScheduler(private val context: Context) {
             alarmManager.canScheduleExactAlarms()
         } else true
 
+        val isCriticalAlarm = section.equals("PRAYER", ignoreCase = true) ||
+            section.equals("MEDICATION", ignoreCase = true) ||
+            section.equals("APPOINTMENT", ignoreCase = true)
+        val useAlarmClock = isCriticalAlarm && canExact && !alertMode.equals("STANDARD", ignoreCase = true)
+
         try {
-            if (canExact) {
+            if (useAlarmClock) {
+                val showIntent = PendingIntent.getActivity(
+                    context,
+                    requestCode,
+                    Intent(context, com.example.MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(triggerMillis, showIntent), pi)
+            } else if (canExact) {
                 alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
             } else {
                 android.util.Log.w(TAG, "Exact alarm permission denied; using setAndAllowWhileIdle for req=$requestCode section=$section")
                 alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
             }
             registerRequestCode(requestCode)
-            android.util.Log.i(TAG, "Scheduled alarm req=$requestCode section=$section exact=$canExact trigger=$triggerMillis entity=$entityId")
+            android.util.Log.i(
+                TAG,
+                "Scheduled alarm req=$requestCode section=$section alarmClock=$useAlarmClock exact=$canExact trigger=$triggerMillis entity=$entityId"
+            )
             return true
         } catch (se: SecurityException) {
             android.util.Log.w(TAG, "SecurityException scheduling alarm req=$requestCode; falling back to inexact", se)
@@ -528,6 +625,7 @@ class ReminderScheduler(private val context: Context) {
         const val SNOOZE_REQ_BASE = 98_000_000
         private const val PREFS_NAME = "mawaqeet_alarm_registry"
         private const val KEY_ACTIVE_CODES = "active_request_codes"
+        private const val KEY_LAST_AUDIO_DIAGNOSTIC = "last_audio_diagnostic"
         private val registryLock = Any()
     }
 }

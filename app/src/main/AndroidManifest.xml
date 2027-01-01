@@ -184,6 +184,53 @@
                 android:resource="@xml/mawaqeet_widget_tasbih_info" />
         </receiver>
 
+        <receiver
+            android:name=".platform.MawaqeetAllNotesWidget"
+            android:exported="false"
+            android:label="مواقيت — قائمة الملاحظات">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.mawaqeet.app.ACTION_WIDGET_REFRESH_ALL_NOTES" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/mawaqeet_widget_all_notes_info" />
+        </receiver>
+
+        <receiver
+            android:name=".platform.MawaqeetCalendarWidget"
+            android:exported="false"
+            android:label="مواقيت — التقويم الشهري">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.mawaqeet.app.ACTION_CAL_WIDGET_PREV" />
+                <action android:name="com.mawaqeet.app.ACTION_CAL_WIDGET_NEXT" />
+                <action android:name="com.mawaqeet.app.ACTION_CAL_WIDGET_REFRESH" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/mawaqeet_widget_calendar_info" />
+        </receiver>
+
+        <!-- RemoteViewsServices for scrollable widgets -->
+        <service
+            android:name=".platform.TasksWidgetRemoteViewsService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+        <service
+            android:name=".platform.PinnedNoteRemoteViewsService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+        <service
+            android:name=".platform.AllNotesRemoteViewsService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+        <service
+            android:name=".platform.CalendarWidgetRemoteViewsService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
         <!-- Optional Sakinah Device Admin Receiver (force-lock policy ONLY; does NOT block uninstall) -->
         <receiver
             android:name=".platform.SakinahDeviceAdminReceiver"
@@ -225,17 +272,6 @@
                 android:value="User-enabled floating dhikr reminder overlay (واذكروا الله)" />
         </service>
 
-        <!-- Mawaqeet Floating Ball Overlay Service ("كرة مواقيت") -->
-        <service
-            android:name=".floating.FloatingBallService"
-            android:exported="false"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-enabled Mawaqeet Floating Ball quick-access mini-windows (كرة مواقيت)" />
-        </service>
-
         <!-- Sakinah Focus Block Reminder Screen (non-resizeable to discourage split-screen bypass) -->
         <activity
             android:name=".platform.SakinahBlockActivity"
@@ -254,6 +290,16 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-initiated active Sakinah focus restriction session monitor" />
+        </service>
+
+        <!-- Lifecycle-safe Foreground Active Alarm Service (audio, repeat, snooze, shake-only) -->
+        <service
+            android:name=".platform.ActiveAlarmService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Active user-configured alarm ringing session and shake-to-dismiss monitor" />
         </service>
 
         <!-- Transparent Sakinah Accessibility Service (window state + scoped browser address bar only) -->

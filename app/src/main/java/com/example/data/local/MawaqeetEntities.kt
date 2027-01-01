@@ -52,6 +52,14 @@ data class AppSettingsEntity(
     val alarmShakeToDismissEnabled: Boolean = false,
     val alarmShakeCountRequired: Int = 10,
     val alarmShakeOnlyGlobal: Boolean = false,
+    val alarmRepeatDurationMinutes: Int = 10, // 0 = continuous until dismissed
+    val alarmRepeatCount: Int = 0, // 0 = continuous within duration, else exact ring cycles
+    val alarmSnoozeMinutes: Int = 5,
+    val alarmSnoozeMaxCount: Int = 3, // 0 = unlimited
+    val alarmVolumeButtonSnoozeEnabled: Boolean = true,
+    val alarmVolumeButtonSnoozeMinutes: Int = 5,
+    val alarmDefaultPresentationMode: String = "FULLSCREEN", // FULLSCREEN | POPUP | NOTIFICATION
+    val alarmDefaultVibrateEnabled: Boolean = true,
     val globalNotifsEnabled: Boolean = true,
     val quietHoursEnabled: Boolean = false,
     val quietHoursStart: String = "22:00",
@@ -169,32 +177,6 @@ data class AppSettingsEntity(
     val widgetBgColorHex: String = "", // Empty = follow app/theme background
     // Sakinah automatic device lock on new session start (biometric-friendly via Accessibility on API 28+)
     val sakinahAutoLockDeviceOnStart: Boolean = true,
-    // Floating Ball ("كرة مواقيت") & Interactive Mini-Windows
-    val floatingBallEnabled: Boolean = false,
-    val floatingBallMode: String = "SMART", // SINGLE | MULTI | SMART
-    val floatingBallSingleModule: String = "TASBEEH",
-    val floatingBallSmartTapAction: String = "RADIAL", // RADIAL | LAST_MODULE | SINGLE_MODULE
-    val floatingBallSmartDoubleTapAction: String = "LAST_MODULE", // NONE | LAST_MODULE | MINIMIZE_ALL | OPEN_APP | SINGLE_MODULE
-    val floatingBallSmartLongPressAction: String = "HIDE_TEMP", // NONE | RADIAL | HIDE_TEMP | OPEN_APP | OPEN_SETTINGS
-    val floatingBallModulesCsv: String = DEFAULT_FLOATING_BALL_MODULES_CSV,
-    val floatingBallSizeDp: Float = 56f,
-    val floatingBallNormalAlpha: Float = 0.94f,
-    val floatingBallIdleAlpha: Float = 0.58f,
-    val floatingBallActiveAlpha: Float = 1.0f,
-    val floatingBallEdgeSnapEnabled: Boolean = true,
-    val floatingBallPartialHideEnabled: Boolean = true,
-    val floatingBallIdleDelaySeconds: Int = 5,
-    val floatingBallHapticEnabled: Boolean = true,
-    val floatingBallAppearanceMode: String = "FOLLOW_APP", // FOLLOW_APP | LIGHT | DARK | SYSTEM
-    val floatingBallPerModuleStyle: Boolean = false,
-    val floatingBallMultiWindowEnabled: Boolean = false,
-    val floatingBallMaxWindows: Int = 2,
-    val floatingBallMgmtNotifEnabled: Boolean = false,
-    val floatingBallPosXFrac: Float = 1.0f,
-    val floatingBallPosYFrac: Float = 0.45f,
-    val floatingBallEdgeSide: String = "END", // START | END | FREE
-    val floatingBallWindowConfigsJson: String = "",
-    val floatingBallHiddenUntilMillis: Long = 0L,
     // Selective Backup remembered selection
     val backupLastSelectionJson: String = "",
     // Support & About
@@ -213,8 +195,6 @@ data class AppSettingsEntity(
             "home,prayer_hub,adhkar_hub,calendar,settings"
         const val DEFAULT_CAROUSEL_CATEGORIES_CSV =
             "TASK,APPOINTMENT,OCCASION,MEDICATION,STUDY,TRAVEL"
-        const val DEFAULT_FLOATING_BALL_MODULES_CSV =
-            "TASBEEH,NOTES,ADHKAR,PRAYER,TASKS,CALENDAR,SAKINAH,APPOINTMENTS"
     }
 }
 
@@ -399,6 +379,10 @@ data class CalendarEventEntity(
     val shakeToDismiss: Boolean = false,
     val shakeOnlyMode: String = "INHERIT", // INHERIT | ON | OFF
     val autoVibrate: Boolean = true,
+    val repeatDurationMinutes: Int? = null,
+    val repeatCount: Int? = null,
+    val snoozeMinutes: Int? = null,
+    val snoozeMaxCount: Int? = null,
     // Bidirectional canonical source link
     val sourceType: String = "MANUAL", // MANUAL | LESSON | EXAM | ASSIGNMENT | STUDY_SESSION | PROJECT | APPOINTMENT | OCCASION | MEDICATION | FINANCIAL | TRIP | TRIP_STOP | TASK
     val sourceId: Long? = null,
@@ -508,7 +492,8 @@ data class OccasionEntity(
     val reminderOffsetsCsv: String = "1440,0",
     val alertMode: String = "POPUP",
     val alertSoundKey: String = "DEFAULT",
-    val alertSoundUri: String? = null
+    val alertSoundUri: String? = null,
+    val shakeOnlyMode: String = "INHERIT"
 )
 
 @Entity(tableName = "medication_people")
@@ -540,6 +525,7 @@ data class MedicationEntity(
     val alertSoundUri: String? = null,
     val alertVolume: Float = 0.85f,
     val alertMode: String = "FULLSCREEN",
+    val shakeOnlyMode: String = "INHERIT",
     val keepOverdueUntilAction: Boolean = true,
     val historyEnabled: Boolean = true,
     val pausedUntilEpochMillis: Long? = null,
@@ -582,7 +568,8 @@ data class MedicationReminderEntity(
     val soundKey: String = "SOFT_BELL",
     val soundUri: String? = null,
     val alertMode: String = "FULLSCREEN", // POPUP | FULLSCREEN | STANDARD
-    val volume: Float = 0.85f
+    val volume: Float = 0.85f,
+    val shakeOnlyMode: String = "INHERIT"
 )
 
 @Entity(tableName = "financial_obligations")

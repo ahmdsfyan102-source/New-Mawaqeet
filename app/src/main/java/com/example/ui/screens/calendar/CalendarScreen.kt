@@ -153,8 +153,9 @@ fun CalendarScreen(
     val anchorDate = remember(anchorMillis, tz.id) { BlockTimeDateHelpers.localDateFromMillis(anchorMillis, tz) }
     val (expandedRangeStart, expandedRangeEnd) = remember(anchorDate, activeViewMode, zoneId) {
         if (activeViewMode == "YEAR") {
-            val s = LocalDate.of(anchorDate.year, 1, 1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-            val e = LocalDate.of(anchorDate.year, 12, 31).atTime(23, 59, 59).atZone(zoneId).toInstant().toEpochMilli()
+            val safeYear = anchorDate.year.coerceIn(1900, 2200)
+            val s = LocalDate.of(safeYear, 1, 1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+            val e = LocalDate.of(safeYear, 12, 31).atTime(23, 59, 59).atZone(zoneId).toInstant().toEpochMilli()
             s to e
         } else {
             val s = anchorDate.minusDays(45).atStartOfDay(zoneId).toInstant().toEpochMilli()
@@ -1789,23 +1790,40 @@ private fun YearOverviewBody(
     onPickMonth: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val months = HijriCalendar.gregorianMonthNamesAr
+    val months = remember { HijriCalendar.gregorianMonthNamesAr.mapIndexed { idx, name -> idx to name } }
+    val yearLabel = remember(anchorMillis, tz.id) {
+        runCatching {
+            val c = Calendar.getInstance(tz).apply { timeInMillis = anchorMillis }
+            c.get(Calendar.YEAR).toString()
+        }.getOrDefault("")
+    }
     LazyColumn(
-        modifier = modifier,
+        modifier = modifier.testTag("traditional_yearly_view"),
         contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(months.chunked(3)) { row ->
+        items(months.chunked(3), key = { row -> row.first().first }) { row ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { mName ->
-                    val idx = months.indexOf(mName)
+                row.forEach { (idx, mName) ->
                     MawaqeetCard(
                         onClick = { onPickMonth(idx) },
                         contentPadding = 14.dp,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).testTag("trad_year_month_$idx")
                     ) {
-                        Text(mName, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                            Text(mName, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
+                            if (yearLabel.isNotBlank()) {
+                                Text(
+                                    FormatUtils.ltr(yearLabel),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LocalMawaqeetTokens.current.secondaryText
+                                )
+                            }
+                        }
                     }
+                }
+                repeat(3 - row.size) {
+                    Spacer(Modifier.weight(1f))
                 }
             }
         }

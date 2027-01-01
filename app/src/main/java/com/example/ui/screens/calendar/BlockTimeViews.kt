@@ -9,6 +9,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +26,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -722,7 +724,7 @@ fun BlockTimeMonthlyView(
                             Text("لا توجد كتل زمنية في هذا اليوم.", style = MaterialTheme.typography.bodySmall, color = tokens.secondaryText)
                         }
                     } else {
-                        items(dayEvs, key = { "${it.id}_${it.startEpochMillis}" }) { ev ->
+                        itemsIndexed(dayEvs, key = { idx, it -> "${it.id}_${it.startEpochMillis}_$idx" }) { _, ev ->
                             val col = accentColorByKey(ev.effectiveColorKey).resolve(isDark)
                             MawaqeetCard(
                                 onClick = {
@@ -789,7 +791,16 @@ fun BlockTimeMonthlyView(
             }
         }
 
-        // Month grid rows
+        // Month grid rows (events indexed once per month outside cell loop)
+        val eventsByDate = remember(events, gridDates, zoneId) {
+            val map = HashMap<LocalDate, MutableList<CalendarEventEntity>>()
+            gridDates.forEach { d ->
+                val list = BlockTimeDateHelpers.eventsForDate(events, d, zoneId)
+                if (list.isNotEmpty()) map[d] = list.toMutableList()
+            }
+            map
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -810,7 +821,7 @@ fun BlockTimeMonthlyView(
                         val isToday = date == today
                         val isSelected = date == selectedDate
                         val dayMs = TimeBlockTimeMath.dayStartMillis(date, zoneId)
-                        val dayEvs = remember(events, dayMs, zoneId) { BlockTimeDateHelpers.eventsForDate(events, date, zoneId) }
+                        val dayEvs = eventsByDate[date].orEmpty()
                         val maxVisibleChips = 2
                         val overflowCount = (dayEvs.size - maxVisibleChips).coerceAtLeast(0)
 
@@ -831,6 +842,7 @@ fun BlockTimeMonthlyView(
                                     onSelectDay(dayMs)
                                     overflowDate = date
                                 }
+                                .testTag("blocktime_month_cell_$date")
                                 .padding(horizontal = 2.dp, vertical = 3.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
@@ -856,12 +868,12 @@ fun BlockTimeMonthlyView(
 
                             dayEvs.take(maxVisibleChips).forEach { ev ->
                                 val (bg, fg) = resolveTimeBlockColors(ev.effectiveColorKey, isDark)
+                                // Deliberately non-clickable so tapping anywhere inside the cell opens the day dialog
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(4.dp))
                                         .background(bg)
-                                        .clickable { onClickEvent(ev) }
                                         .padding(horizontal = 3.dp, vertical = 1.dp)
                                 ) {
                                     Text(
@@ -881,9 +893,7 @@ fun BlockTimeMonthlyView(
                                     color = tokens.goldText,
                                     fontWeight = FontWeight.Bold,
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { overflowDate = date }
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
                         }
@@ -911,32 +921,56 @@ fun BlockTimeYearlyView(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalMawaqeetTokens.current
+    val safeYear = year.coerceIn(1900, 2200)
     val zoneId = remember(tz.id) { ZoneId.of(tz.id) }
     val today = remember(tz.id) { LocalDate.now(zoneId) }
     val dayOrder = remember(weekStartDay) { BlockTimeDateHelpers.weekDayOrder(weekStartDay) }
+    val density = LocalDensity.current
 
-    // Precompute map of LocalDate -> first event accent color for fast rendering of 365+ cells
-    val datesWithBlocks = remember(events, year, zoneId) {
-        val map = mutableMapOf<LocalDate, MutableList<String>>()
-        for (ev in events) {
-            val s = Instant.ofEpochMilli(ev.startEpochMillis).atZone(zoneId).toLocalDate()
-            val e = Instant.ofEpochMilli((ev.endEpochMillis - 1L).coerceAtLeast(ev.startEpochMillis)).atZone(zoneId).toLocalDate()
-            var d = s
-            var guard = 0
-            while (!d.isAfter(e) && guard < 60) {
-                if (d.year == year) {
-                    map.getOrPut(d) { mutableListOf() }.add(ev.effectiveColorKey)
+    // Compute per-date accent map off the UI thread to prevent jank or crashes in large years
+    val datesWithBlocks by produceState<Map<LocalDate, String>>(
+        initialValue = emptyMap(),
+        events,
+        safeYear,
+        zoneId
+    ) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val map = HashMap<LocalDate, String>(256)
+            for (ev in events) {
+                val s = runCatching { Instant.ofEpochMilli(ev.startEpochMillis).atZone(zoneId).toLocalDate() }.getOrNull() ?: continue
+                val endMs = (ev.endEpochMillis - 1L).coerceAtLeast(ev.startEpochMillis)
+                val e = runCatching { Instant.ofEpochMilli(endMs).atZone(zoneId).toLocalDate() }.getOrNull() ?: s
+                var d = s
+                var guard = 0
+                while (!d.isAfter(e) && guard < 31) {
+                    if (d.year == safeYear && !map.containsKey(d)) {
+                        map[d] = ev.effectiveColorKey
+                    }
+                    d = d.plusDays(1)
+                    guard++
                 }
-                d = d.plusDays(1)
-                guard++
             }
+            map
         }
-        map
+    }
+
+    val goldColor = tokens.gold
+    val goldOnColor = ContrastUtils.onColor(goldColor)
+    val onSurfaceColor = MaterialTheme.colorScheme.onSurface
+    val secondaryTextColor = tokens.secondaryText
+    val dayLabelChars = remember(dayOrder) {
+        dayOrder.map { HijriCalendar.weekdayShortAr(it).take(1) }
+    }
+    val monthGrids = remember(safeYear, weekStartDay) {
+        (0..11).map { m ->
+            val ym = YearMonth.of(safeYear, m + 1)
+            ym to BlockTimeDateHelpers.monthGridDates(ym, weekStartDay)
+        }
     }
 
     BoxWithConstraints(modifier = modifier.testTag("blocktime_yearly_view")) {
         val columns = if (maxWidth >= 600.dp) 3 else 2
-        val monthIndices = (0..11).toList()
+        val monthIndices = remember { (0..11).toList() }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -949,8 +983,7 @@ fun BlockTimeYearlyView(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     rowMonths.forEach { monthIdx ->
-                        val ym = YearMonth.of(year, monthIdx + 1)
-                        val grid = remember(ym, weekStartDay) { BlockTimeDateHelpers.monthGridDates(ym, weekStartDay) }
+                        val (ym, grid) = monthGrids[monthIdx]
                         val monthBlockCount = remember(datesWithBlocks, ym) {
                             (1..ym.lengthOfMonth()).count { datesWithBlocks.containsKey(ym.atDay(it)) }
                         }
@@ -970,7 +1003,7 @@ fun BlockTimeYearlyView(
                                     text = monthName,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (today.year == year && today.monthValue == monthIdx + 1) tokens.goldText else MaterialTheme.colorScheme.onSurface
+                                    color = if (today.year == safeYear && today.monthValue == monthIdx + 1) tokens.goldText else onSurfaceColor
                                 )
                                 if (monthBlockCount > 0) {
                                     Text(
@@ -979,60 +1012,76 @@ fun BlockTimeYearlyView(
                                         color = tokens.goldText,
                                         modifier = Modifier
                                             .clip(CircleShape)
-                                            .background(tokens.gold.copy(alpha = 0.18f))
+                                            .background(goldColor.copy(alpha = 0.18f))
                                             .padding(horizontal = 6.dp, vertical = 1.dp)
                                     )
                                 }
                             }
                             Spacer(Modifier.height(4.dp))
-                            Row(modifier = Modifier.fillMaxWidth()) {
-                                dayOrder.forEach { jtDow ->
-                                    Text(
-                                        text = HijriCalendar.weekdayShortAr(jtDow).take(1),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                        color = tokens.secondaryText,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.weight(1f)
+                            androidx.compose.foundation.Canvas(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(112.dp)
+                            ) {
+                                val cols = 7
+                                val cellW = size.width / cols
+                                val headerH = 14.dp.toPx()
+                                val rowH = ((size.height - headerH) / 6f).coerceAtLeast(10f)
+
+                                val headerPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                    color = android.graphics.Color.argb(
+                                        (secondaryTextColor.alpha * 255).toInt(),
+                                        (secondaryTextColor.red * 255).toInt(),
+                                        (secondaryTextColor.green * 255).toInt(),
+                                        (secondaryTextColor.blue * 255).toInt()
                                     )
+                                    textSize = with(density) { 8.5.sp.toPx() }
+                                    textAlign = android.graphics.Paint.Align.CENTER
                                 }
-                            }
-                            Spacer(Modifier.height(2.dp))
-                            grid.chunked(7).forEach { week ->
-                                Row(modifier = Modifier.fillMaxWidth()) {
-                                    week.forEach { date ->
-                                        val inMonth = date.month == ym.month
-                                        val isToday = date == today
-                                        val blockColors = if (inMonth) datesWithBlocks[date] else null
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(18.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            if (inMonth) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(16.dp)
-                                                        .clip(CircleShape)
-                                                        .background(
-                                                            when {
-                                                                isToday -> tokens.gold
-                                                                blockColors != null -> resolveTimeBlockColors(blockColors.first(), isDark).first.copy(alpha = 0.28f)
-                                                                else -> Color.Transparent
-                                                            }
-                                                        ),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(
-                                                        text = FormatUtils.ltr(date.dayOfMonth.toString()),
-                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
-                                                        fontWeight = if (isToday || blockColors != null) FontWeight.Bold else FontWeight.Normal,
-                                                        color = if (isToday) ContrastUtils.onColor(tokens.gold) else MaterialTheme.colorScheme.onSurface
-                                                    )
-                                                }
-                                            }
-                                        }
+                                val dayPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                    textSize = with(density) { 8.5.sp.toPx() }
+                                    textAlign = android.graphics.Paint.Align.CENTER
+                                }
+                                val headerBaseline = headerH * 0.72f
+                                for (c in 0 until cols) {
+                                    val cx = size.width - (c + 0.5f) * cellW
+                                    drawContext.canvas.nativeCanvas.drawText(dayLabelChars[c], cx, headerBaseline, headerPaint)
+                                }
+
+                                val circleRadius = (minOf(cellW, rowH) * 0.42f).coerceAtLeast(5f)
+                                val textOffsetY = (dayPaint.descent() + dayPaint.ascent()) / 2f
+
+                                for (i in 0 until minOf(grid.size, 42)) {
+                                    val date = grid[i]
+                                    if (date.month != ym.month) continue
+                                    val r = i / 7
+                                    val c = i % 7
+                                    val cx = size.width - (c + 0.5f) * cellW
+                                    val cy = headerH + (r + 0.5f) * rowH
+                                    val isToday = date == today
+                                    val colorKey = datesWithBlocks[date]
+
+                                    if (isToday) {
+                                        drawCircle(color = goldColor, radius = circleRadius, center = Offset(cx, cy))
+                                    } else if (colorKey != null) {
+                                        val tint = resolveTimeBlockColors(colorKey, isDark).first.copy(alpha = 0.34f)
+                                        drawCircle(color = tint, radius = circleRadius, center = Offset(cx, cy))
                                     }
+
+                                    val fg = if (isToday) goldOnColor else onSurfaceColor
+                                    dayPaint.color = android.graphics.Color.argb(
+                                        (fg.alpha * 255).toInt(),
+                                        (fg.red * 255).toInt(),
+                                        (fg.green * 255).toInt(),
+                                        (fg.blue * 255).toInt()
+                                    )
+                                    dayPaint.isFakeBoldText = isToday || colorKey != null
+                                    drawContext.canvas.nativeCanvas.drawText(
+                                        date.dayOfMonth.toString(),
+                                        cx,
+                                        cy - textOffsetY,
+                                        dayPaint
+                                    )
                                 }
                             }
                         }

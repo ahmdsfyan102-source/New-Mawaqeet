@@ -40,8 +40,8 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="@font/thmanyah_sans_bold"
-                android:minHeight="44dp"
                 android:gravity="center"
+                android:minHeight="44dp"
                 android:paddingHorizontal="6dp"
                 android:text="اختيار ملاحظة"
                 android:textColor="@color/muted_gold"
@@ -53,9 +53,10 @@
             android:id="@+id/widget_note_title"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="2dp"
+            android:ellipsize="end"
             android:fontFamily="@font/thmanyah_sans_bold"
-            android:maxLines="3"
+            android:maxLines="2"
             android:text="تثبيت ملاحظة"
             android:textColor="@color/espresso_brown"
             android:textSize="15sp"
@@ -68,9 +69,18 @@
             android:layout_marginTop="4dp"
             android:layout_weight="1"
             android:fontFamily="@font/thmanyah_sans_bold"
-            android:maxLines="10"
             android:text="اضغط لاختيار ملاحظة لعرضها هنا دون كشف أي ملاحظات أخرى."
             android:textColor="@color/espresso_brown"
             android:textSize="12sp" />
+
+        <ListView
+            android:id="@+id/widget_note_blocks_list"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="4dp"
+            android:layout_weight="1"
+            android:divider="@android:color/transparent"
+            android:dividerHeight="6dp"
+            android:visibility="gone" />
     </LinearLayout>
 </FrameLayout>

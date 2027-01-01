@@ -186,6 +186,11 @@ class AudioPreviewPlayer(private val context: Context) {
     val isPlaying: Boolean get() = mediaPlayer?.isPlaying == true || toneGenerator != null
     val currentKey: String? get() = activeKey
 
+    fun isAlarmStreamMuted(): Boolean {
+        val am = audioManager ?: return false
+        return runCatching { am.getStreamVolume(AudioManager.STREAM_ALARM) == 0 }.getOrDefault(false)
+    }
+
     fun playPreview(
         soundKey: String,
         volume: Float,
@@ -195,10 +200,13 @@ class AudioPreviewPlayer(private val context: Context) {
         usageCategory: AudioUsageCategory = when {
             usageAlarm || isAdhan -> AudioUsageCategory.ALARM
             else -> AudioUsageCategory.NOTIFICATION
-        }
+        },
+        looping: Boolean = false,
+        ignoreTransientFocusLoss: Boolean = false
     ): PlaybackResult {
         stop()
         if (soundKey == BuiltInSounds.KEY_SILENT) {
+            android.util.Log.i("AudioPreviewPlayer", "Sound explicitly set to SILENT")
             return PlaybackResult(PlaybackStatus.SILENT)
         }
         activeKey = if (!customUri.isNullOrBlank()) customUri else soundKey
@@ -210,13 +218,16 @@ class AudioPreviewPlayer(private val context: Context) {
             customUri = customUri,
             isAdhan = isAdhan
         )
+        if (usedFallback) {
+            android.util.Log.w("AudioPreviewPlayer", "Custom audio URI unreadable ($customUri); falling back for key=$soundKey")
+        }
 
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(usageCategory.audioAttributesUsage)
             .setContentType(if (isAdhan) AudioAttributes.CONTENT_TYPE_MUSIC else AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
 
-        requestAudioFocus(audioAttrs, usageCategory)
+        requestAudioFocus(audioAttrs, usageCategory, ignoreTransientFocusLoss)
 
         try {
             if (resolvedUri != null) {
@@ -224,16 +235,21 @@ class AudioPreviewPlayer(private val context: Context) {
                     setAudioAttributes(audioAttrs)
                     setDataSource(context, resolvedUri)
                     setVolume(vol, vol)
-                    isLooping = false
-                    setOnCompletionListener { stop() }
-                    setOnErrorListener { _, _, _ ->
+                    isLooping = looping
+                    setOnCompletionListener {
+                        if (!looping) stop()
+                    }
+                    setOnErrorListener { _, what, extra ->
+                        android.util.Log.e("AudioPreviewPlayer", "MediaPlayer error what=$what extra=$extra key=$soundKey")
                         stop()
+                        playFallbackTone(vol, usageCategory)
                         true
                     }
                     prepare()
                     start()
                 }
                 mediaPlayer = mp
+                android.util.Log.i("AudioPreviewPlayer", "Playing key=$soundKey uri=$resolvedUri fallback=$usedFallback looping=$looping usage=${usageCategory.name}")
                 return if (usedFallback) {
                     PlaybackResult(
                         status = PlaybackStatus.PLAYING_FALLBACK_MISSING_URI,
@@ -250,7 +266,8 @@ class AudioPreviewPlayer(private val context: Context) {
                     messageAr = if (usedFallback) "الملف الصوتي غير متاح حالياً، تم تشغيل نغمة بديلة." else null
                 )
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            android.util.Log.e("AudioPreviewPlayer", "Playback failed for key=$soundKey uri=$resolvedUri; playing fallback tone", e)
             playFallbackTone(vol, usageCategory)
             return PlaybackResult(
                 status = if (usedFallback || !customUri.isNullOrBlank()) PlaybackStatus.PLAYING_FALLBACK_MISSING_URI else PlaybackStatus.FAILED,
@@ -259,15 +276,25 @@ class AudioPreviewPlayer(private val context: Context) {
         }
     }
 
-    private fun requestAudioFocus(attrs: AudioAttributes, category: AudioUsageCategory) {
+    private fun requestAudioFocus(
+        attrs: AudioAttributes,
+        category: AudioUsageCategory,
+        ignoreTransientFocusLoss: Boolean = false
+    ) {
         val am = audioManager ?: return
         runCatching {
             val req = android.media.AudioFocusRequest.Builder(category.audioFocusGain)
                 .setAudioAttributes(attrs)
                 .setWillPauseWhenDucked(false)
                 .setOnAudioFocusChangeListener { change ->
-                    if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                    if (change == AudioManager.AUDIOFOCUS_LOSS && !ignoreTransientFocusLoss) {
                         stop()
+                    } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT && !ignoreTransientFocusLoss) {
+                        stop()
+                    } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                        runCatching { mediaPlayer?.setVolume(0.35f, 0.35f) }
+                    } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
+                        runCatching { mediaPlayer?.setVolume(1f, 1f) }
                     }
                 }
                 .build()
@@ -285,8 +312,8 @@ class AudioPreviewPlayer(private val context: Context) {
 
     private fun playFallbackTone(volume: Float, usageCategory: AudioUsageCategory) {
         try {
-            val gen = ToneGenerator(usageCategory.toneGeneratorStream, (volume * 100).toInt().coerceIn(5, 100))
-            gen.startTone(ToneGenerator.TONE_PROP_BEEP, 350)
+            val gen = ToneGenerator(usageCategory.toneGeneratorStream, (volume * 100).toInt().coerceIn(10, 100))
+            gen.startTone(ToneGenerator.TONE_PROP_BEEP, 550)
             toneGenerator = gen
         } catch (_: Exception) {
             // Device may be muted/restricted or JVM test environment

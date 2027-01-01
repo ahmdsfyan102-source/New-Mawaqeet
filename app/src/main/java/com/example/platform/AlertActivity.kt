@@ -44,10 +44,12 @@ import kotlinx.coroutines.runBlocking
  * using the intentional multi-shake [ShakeDetector]. Manual dismiss is always available.
  */
 class AlertActivity : ComponentActivity() {
-    private var shakeDetector: ShakeDetector? = null
-    private var previewPlayer: AudioPreviewPlayer? = null
-
     private var snoozeAllowed = true
+    private var snoozeMinutes = 5
+    private var snoozeMaxCount = 3
+    private var snoozeAttempt = 0
+    private var volumeButtonSnoozeEnabled = true
+    private var volumeButtonSnoozeMinutes = 5
     private var reqCode = 100
     private var section = "APPOINTMENT"
     private var titleText = ""
@@ -62,8 +64,6 @@ class AlertActivity : ComponentActivity() {
     private var shakeOnlyMode = ShakePolicy.MODE_INHERIT
     private var prayerShakeOnlyMode = ShakePolicy.MODE_INHERIT
     private var accelerometerMissingForShakeOnly = false
-
-    private val shakeProgressState = mutableStateOf(0 to ShakePolicy.DEFAULT_REQUIRED_SHAKES)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -89,16 +89,25 @@ class AlertActivity : ComponentActivity() {
         val intentShakeEnabled = intent.getBooleanExtra("shake_enabled", false)
         shakeOnlyMode = intent.getStringExtra("shake_only_mode") ?: ShakePolicy.MODE_INHERIT
         prayerShakeOnlyMode = intent.getStringExtra("prayer_shake_only_mode") ?: ShakePolicy.MODE_INHERIT
-        val autoVibrate = intent.getBooleanExtra("auto_vibrate", true)
         snoozeAllowed = intent.getBooleanExtra("snooze_allowed", true)
         soundKey = intent.getStringExtra("sound_key") ?: "SOFT_BELL"
         soundUri = intent.getStringExtra("sound_uri")
         volume = intent.getFloatExtra("volume", 0.85f)
+        snoozeAttempt = intent.getIntExtra("snooze_attempt", 0).coerceAtLeast(0)
 
         val db = MawaqeetDatabase.getInstance(applicationContext)
         val initialSettings = runCatching {
             runBlocking { db.settingsDao().observeSettings().first() }
         }.getOrDefault(AppSettingsEntity()) ?: AppSettingsEntity()
+
+        snoozeMinutes = intent.getIntExtra("snooze_minutes", initialSettings.alarmSnoozeMinutes)
+            .let { if (it <= 0) initialSettings.alarmSnoozeMinutes else it }
+            .coerceIn(1, 120)
+        snoozeMaxCount = intent.getIntExtra("snooze_max_count", initialSettings.alarmSnoozeMaxCount)
+            .let { if (it < 0) initialSettings.alarmSnoozeMaxCount else it }
+            .coerceIn(0, 50)
+        volumeButtonSnoozeEnabled = initialSettings.alarmVolumeButtonSnoozeEnabled
+        volumeButtonSnoozeMinutes = initialSettings.alarmVolumeButtonSnoozeMinutes.coerceIn(1, 120)
 
         val hasAccelerometer = ShakeDetector.isAccelerometerAvailable(this)
         val requestedShakeOnly = ShakePolicy.resolveShakeOnly(
@@ -109,39 +118,42 @@ class AlertActivity : ComponentActivity() {
         effectiveShakeOnly = requestedShakeOnly && hasAccelerometer
         accelerometerMissingForShakeOnly = requestedShakeOnly && !hasAccelerometer
         shakeCountRequired = ShakePolicy.normalizeRequiredShakes(initialSettings.alarmShakeCountRequired)
-        shakeProgressState.value = 0 to shakeCountRequired
 
-        val shakeEnabled = effectiveShakeOnly ||
+        val fallbackShakeEnabled = effectiveShakeOnly ||
             ((intentShakeEnabled || initialSettings.alarmShakeToDismissEnabled) && hasAccelerometer)
 
-        if (shakeEnabled) {
-            shakeDetector = ShakeDetector(
-                context = this,
-                filter = ShakeThresholdFilter(requiredShakes = shakeCountRequired),
-                onShakeProgress = { count, target ->
-                    shakeProgressState.value = count to target
-                },
-                onShakeConfirmed = { stopAndFinish() }
-            ).also { it.start() }
-        }
-
-        previewPlayer = AudioPreviewPlayer(this).also {
-            val usageCategory = AudioUsageCategory.forSection(section)
-            it.playPreview(
-                soundKey = soundKey,
-                volume = volume,
-                customUri = soundUri,
-                isAdhan = section == "PRAYER" && soundKey in BuiltInSounds.adhanSounds.map { s -> s.key },
-                usageCategory = usageCategory
-            )
-        }
-        if (autoVibrate) HapticsHelper.gentlePulse(this, true)
+        // Ensure ActiveAlarmService is the single owner of audio, repeat timer, snooze count, and ShakeDetector.
+        // Calling startAlarm for an already-active reqCode is idempotent (no duplicate audio).
+        ActiveAlarmService.startAlarm(this, intent)
 
         setContent {
             val savedSettings by remember { db.settingsDao().observeSettings() }
                 .collectAsState(initial = initialSettings)
             val s = savedSettings ?: AppSettingsEntity()
-            val (shakeCount, shakeTarget) = shakeProgressState.value
+            val svcState by ActiveAlarmService.activeState.collectAsState()
+            val currentForThisAlarm = svcState?.takeIf { it.reqCode == reqCode }
+
+            // If ActiveAlarmService stopped (e.g., shake confirmed while UI was open), finish cleanly.
+            var sawActiveService by remember { mutableStateOf(false) }
+            LaunchedEffect(currentForThisAlarm) {
+                if (currentForThisAlarm != null) {
+                    sawActiveService = true
+                } else if (sawActiveService) {
+                    finish()
+                }
+            }
+
+            val effShakeOnly = currentForThisAlarm?.shakeOnlyActive ?: effectiveShakeOnly
+            val effShakeEnabled = currentForThisAlarm?.shakeEnabled ?: fallbackShakeEnabled
+            val effSensorMissing = currentForThisAlarm?.accelerometerMissingForShakeOnly ?: accelerometerMissingForShakeOnly
+            val effShakeCount = currentForThisAlarm?.shakeCount ?: 0
+            val effShakeTarget = currentForThisAlarm?.shakeTarget ?: shakeCountRequired
+            val effAudioWarning = currentForThisAlarm?.audioWarningAr
+            val effSnoozeMinutes = currentForThisAlarm?.snoozeMinutes ?: snoozeMinutes
+            val effSnoozeAttempt = currentForThisAlarm?.snoozeAttempt ?: snoozeAttempt
+            val effSnoozeMax = currentForThisAlarm?.snoozeMaxCount ?: snoozeMaxCount
+            val effCanSnooze = currentForThisAlarm?.canSnoozeMore
+                ?: (snoozeAllowed && !effShakeOnly && (effSnoozeMax <= 0 || effSnoozeAttempt < effSnoozeMax))
             val icon = remember(section) { sectionIconFor(section) }
 
             MawaqeetTheme(
@@ -157,23 +169,27 @@ class AlertActivity : ComponentActivity() {
                 appBgColorHex = s.appBgColorHex,
                 activeFont = AppFontOption.fromKey(s.fontKey)
             ) {
-                if (effectiveShakeOnly) {
+                if (effShakeOnly) {
                     // Prevent normal back-button dismissal while shake-only mode is active
                     BackHandler(enabled = true) { /* intentionally require shake count */ }
                 }
-                if (alertMode == "FULLSCREEN") {
+                if (alertMode.equals("FULLSCREEN", ignoreCase = true)) {
                     FullScreenAlarmContent(
                         section = section,
                         icon = icon,
                         title = titleText,
                         subtitle = subtitleText,
-                        snoozeAllowed = snoozeAllowed && !effectiveShakeOnly,
-                        shakeEnabled = shakeEnabled,
-                        shakeOnlyActive = effectiveShakeOnly,
-                        sensorMissingFallback = accelerometerMissingForShakeOnly,
-                        shakeCount = shakeCount,
-                        shakeTarget = shakeTarget,
-                        onSnooze = { minutes -> performSnooze(minutes) },
+                        audioWarningAr = effAudioWarning,
+                        snoozeAllowed = effCanSnooze,
+                        defaultSnoozeMinutes = effSnoozeMinutes,
+                        snoozeAttempt = effSnoozeAttempt,
+                        snoozeMaxCount = effSnoozeMax,
+                        shakeEnabled = effShakeEnabled,
+                        shakeOnlyActive = effShakeOnly,
+                        sensorMissingFallback = effSensorMissing,
+                        shakeCount = effShakeCount,
+                        shakeTarget = effShakeTarget,
+                        onSnooze = { minutes -> performSnooze(minutes, fromVolumeButton = false) },
                         onDismiss = { stopAndFinish() }
                     )
                 } else {
@@ -182,13 +198,17 @@ class AlertActivity : ComponentActivity() {
                         icon = icon,
                         title = titleText,
                         subtitle = subtitleText,
-                        snoozeAllowed = snoozeAllowed && !effectiveShakeOnly,
-                        shakeEnabled = shakeEnabled,
-                        shakeOnlyActive = effectiveShakeOnly,
-                        sensorMissingFallback = accelerometerMissingForShakeOnly,
-                        shakeCount = shakeCount,
-                        shakeTarget = shakeTarget,
-                        onSnooze = { minutes -> performSnooze(minutes) },
+                        audioWarningAr = effAudioWarning,
+                        snoozeAllowed = effCanSnooze,
+                        defaultSnoozeMinutes = effSnoozeMinutes,
+                        snoozeAttempt = effSnoozeAttempt,
+                        snoozeMaxCount = effSnoozeMax,
+                        shakeEnabled = effShakeEnabled,
+                        shakeOnlyActive = effShakeOnly,
+                        sensorMissingFallback = effSensorMissing,
+                        shakeCount = effShakeCount,
+                        shakeTarget = effShakeTarget,
+                        onSnooze = { minutes -> performSnooze(minutes, fromVolumeButton = false) },
                         onDismiss = { stopAndFinish() }
                     )
                 }
@@ -197,46 +217,40 @@ class AlertActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (effectiveShakeOnly && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
-            return true
-        }
-        if (snoozeAllowed && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
-            performSnooze(5)
-            return true
+        val svc = ActiveAlarmService.activeState.value?.takeIf { it.reqCode == reqCode }
+        val isShakeOnly = svc?.shakeOnlyActive ?: effectiveShakeOnly
+        val volSnoozeEnabled = svc?.volumeButtonSnoozeEnabled ?: volumeButtonSnoozeEnabled
+        val volSnoozeMin = svc?.volumeButtonSnoozeMinutes ?: volumeButtonSnoozeMinutes
+        val canSnooze = svc?.canSnoozeMore ?: (snoozeAllowed && !isShakeOnly && (snoozeMaxCount <= 0 || snoozeAttempt < snoozeMaxCount))
+
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            if (isShakeOnly) return true
+            if (volSnoozeEnabled && canSnooze) {
+                performSnooze(volSnoozeMin, fromVolumeButton = true)
+                return true
+            }
         }
         return super.onKeyDown(keyCode, event)
     }
 
-    private fun performSnooze(minutes: Int) {
-        ReminderScheduler(this).scheduleSingleReminder(
-            requestCode = ReminderScheduler.SNOOZE_REQ_BASE + (reqCode and 0xFFFFF),
-            triggerMillis = System.currentTimeMillis() + minutes * 60_000L,
-            section = section,
-            title = titleText,
-            subtitle = "تذكير مؤجّل ($minutes د)",
-            alertMode = alertMode,
-            shakeEnabled = false,
-            shakeOnlyMode = shakeOnlyMode,
-            prayerShakeOnlyMode = prayerShakeOnlyMode,
-            autoVibrate = true,
-            snoozeAllowed = snoozeAllowed,
-            soundKey = soundKey,
-            soundUri = soundUri,
-            volume = volume
+    private fun performSnooze(minutes: Int, fromVolumeButton: Boolean) {
+        ActiveAlarmService.snooze(
+            context = this,
+            reqCode = reqCode,
+            minutes = minutes,
+            fromVolumeButton = fromVolumeButton
         )
-        stopAndFinish()
+        finish()
     }
 
     private fun stopAndFinish() {
-        previewPlayer?.stop()
-        shakeDetector?.stop()
-        shakeProgressState.value = 0 to shakeCountRequired
+        ActiveAlarmService.dismiss(this, reqCode)
         finish()
     }
 
     override fun onDestroy() {
-        previewPlayer?.stop()
-        shakeDetector?.stop()
+        // Deliberately do NOT stop ActiveAlarmService here so shake-only alarms keep ringing
+        // and listening for shakes even if AlertActivity is closed or recreated.
         super.onDestroy()
     }
 }
@@ -261,7 +275,11 @@ private fun FullScreenAlarmContent(
     icon: ImageVector,
     title: String,
     subtitle: String,
+    audioWarningAr: String? = null,
     snoozeAllowed: Boolean,
+    defaultSnoozeMinutes: Int = 5,
+    snoozeAttempt: Int = 0,
+    snoozeMaxCount: Int = 3,
     shakeEnabled: Boolean,
     shakeOnlyActive: Boolean = false,
     sensorMissingFallback: Boolean = false,
@@ -349,6 +367,22 @@ private fun FullScreenAlarmContent(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (!audioWarningAr.isNullOrBlank()) {
+                    Surface(
+                        color = heroFg.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(tokens.corners.medium),
+                        modifier = Modifier.fillMaxWidth().testTag("alarm_audio_warning_banner")
+                    ) {
+                        Text(
+                            text = audioWarningAr,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NightGoldText,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
                 if (sensorMissingFallback) {
                     Surface(
                         color = heroFg.copy(alpha = 0.14f),
@@ -424,8 +458,11 @@ private fun FullScreenAlarmContent(
                     }
 
                     if (snoozeAllowed) {
+                        val snoozeChoices = listOf(defaultSnoozeMinutes, defaultSnoozeMinutes * 2, defaultSnoozeMinutes * 3)
+                            .distinct()
+                            .map { it.coerceIn(1, 120) }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            listOf(5, 10, 15).forEach { m ->
+                            snoozeChoices.forEach { m ->
                                 OutlinedButton(
                                     onClick = { onSnooze(m) },
                                     shape = RoundedCornerShape(tokens.corners.medium),
@@ -434,6 +471,22 @@ private fun FullScreenAlarmContent(
                                 ) { Text("غفوة $m د") }
                             }
                         }
+                        if (snoozeMaxCount > 0) {
+                            val rem = (snoozeMaxCount - snoozeAttempt).coerceAtLeast(0)
+                            Text(
+                                text = "الغفوات المتبقية: $rem / $snoozeMaxCount",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = heroFg.copy(alpha = 0.78f),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    } else if (snoozeMaxCount > 0 && snoozeAttempt >= snoozeMaxCount) {
+                        Text(
+                            text = "تم الوصول إلى الحد الأقصى للغفوات ($snoozeMaxCount)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NightGoldText,
+                            textAlign = TextAlign.Center
+                        )
                     }
                 }
             }
@@ -471,7 +524,11 @@ private fun PopupAlarmContent(
     icon: ImageVector,
     title: String,
     subtitle: String,
+    audioWarningAr: String? = null,
     snoozeAllowed: Boolean,
+    defaultSnoozeMinutes: Int = 5,
+    snoozeAttempt: Int = 0,
+    snoozeMaxCount: Int = 3,
     shakeEnabled: Boolean,
     shakeOnlyActive: Boolean = false,
     sensorMissingFallback: Boolean = false,
@@ -516,6 +573,15 @@ private fun PopupAlarmContent(
                     }
                 }
 
+                if (!audioWarningAr.isNullOrBlank()) {
+                    Text(
+                        text = audioWarningAr,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.warningColor,
+                        modifier = Modifier.testTag("alarm_popup_audio_warning")
+                    )
+                }
+
                 if (sensorMissingFallback) {
                     Text(
                         text = "مستشعر التسارع غير متوفر على هذا الجهاز؛ تم تفعيل الإيقاف اليدوي احتياطياً.",
@@ -558,10 +624,10 @@ private fun PopupAlarmContent(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         if (snoozeAllowed) {
                             OutlinedButton(
-                                onClick = { onSnooze(5) },
+                                onClick = { onSnooze(defaultSnoozeMinutes) },
                                 shape = RoundedCornerShape(tokens.corners.medium),
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            ) { Text("تأجيل 5 د") }
+                            ) { Text("تأجيل $defaultSnoozeMinutes د") }
                         }
                         Button(
                             onClick = onDismiss,

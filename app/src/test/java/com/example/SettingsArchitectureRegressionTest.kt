@@ -25,14 +25,17 @@ class SettingsArchitectureRegressionTest {
     @Test
     fun topLevelCategories_matchExactArabicHierarchyAndOrder() {
         val titles = SettingsDestination.topLevelCategories.map { it.titleAr }
+        assertEquals(8, titles.size)
         assertEquals(
             listOf(
                 "المظهر والتخصيص",
                 "البيانات والنسخ الاحتياطي",
-                "الخصوصية والأمان والصلاحيات",
-                "الإشعارات والتنبيهات",
+                "الخصوصية والأمان والأذونات",
                 "الوقت والتاريخ والتقويم",
-                "إعدادات سكينة"
+                "إعدادات سكينة",
+                "الإشعارات والتنبيهات",
+                "إعدادات التنبيه",
+                "الدعم الفني"
             ),
             titles
         )
@@ -41,7 +44,7 @@ class SettingsArchitectureRegressionTest {
     @Test
     fun categoryChildren_matchExpectedSubsectionsAndParentBackLinks() {
         assertEquals(
-            listOf("المظهر والثيمات", "الخطوط", "إمكانية الوصول", "الرئيسية والتنقل", "الويدجات", "كرة مواقيت"),
+            listOf("المظهر والثيمات", "الخطوط", "إمكانية الوصول", "الرئيسية والتنقل", "الويدجات"),
             SettingsDestination.childrenOf(SettingsDestination.APPEARANCE_CAT).map { it.titleAr }
         )
         assertEquals(
@@ -49,11 +52,11 @@ class SettingsArchitectureRegressionTest {
             SettingsDestination.childrenOf(SettingsDestination.DATA_BACKUP_CAT).map { it.titleAr }
         )
         assertEquals(
-            listOf("قفل التطبيق والخصوصية", "الصلاحيات والأذونات"),
+            listOf("قفل التطبيق والخصوصية", "الأذونات والصلاحيات"),
             SettingsDestination.childrenOf(SettingsDestination.PRIVACY_SECURITY_CAT).map { it.titleAr }
         )
         assertEquals(
-            listOf("الصوت والاهتزاز", "الإشعارات والتنبيهات"),
+            listOf("إدارة الإشعارات والفئات"),
             SettingsDestination.childrenOf(SettingsDestination.NOTIFICATIONS_CAT).map { it.titleAr }
         )
         assertEquals(
@@ -65,12 +68,13 @@ class SettingsArchitectureRegressionTest {
                 "الإعدادات العامة",
                 "سلوك القفل",
                 "التطبيقات والمواقع المحظورة",
-                "الإيقاف بالهز",
                 "أصوات وإشعارات سكينة",
-                "صلاحيات وحماية سكينة"
+                "أذونات وحماية سكينة"
             ),
             SettingsDestination.childrenOf(SettingsDestination.SAKINAH_CAT).map { it.titleAr }
         )
+        assertEquals(emptyList<String>(), SettingsDestination.childrenOf(SettingsDestination.ALERT_SETTINGS_CAT).map { it.titleAr })
+        assertEquals(emptyList<String>(), SettingsDestination.childrenOf(SettingsDestination.SUPPORT_CAT).map { it.titleAr })
 
         SettingsDestination.entries
             .filter { it != SettingsDestination.HOME }
@@ -92,15 +96,15 @@ class SettingsArchitectureRegressionTest {
 
     @Test
     fun contextualRouteMapping_coversAllApplicableModulesAndExcludesSettings() {
-        assertEquals(SettingsDestination.HOME_NAV, SettingsDestination.contextualDestinationForRoute("home"))
+        assertNull(SettingsDestination.contextualDestinationForRoute("home"))
         assertEquals(SettingsDestination.TIME_SETTINGS, SettingsDestination.contextualDestinationForRoute("prayer_hub"))
         assertEquals(SettingsDestination.NOTIFICATIONS, SettingsDestination.contextualDestinationForRoute("adhkar_hub"))
         assertEquals(SettingsDestination.CALENDAR_PREFS, SettingsDestination.contextualDestinationForRoute("calendar"))
         assertEquals(SettingsDestination.NOTIFICATIONS, SettingsDestination.contextualDestinationForRoute("tasks"))
-        assertEquals(SettingsDestination.NOTIFICATIONS, SettingsDestination.contextualDestinationForRoute("appointments_hub"))
-        assertEquals(SettingsDestination.NOTIFICATIONS, SettingsDestination.contextualDestinationForRoute("normal_appointments"))
-        assertEquals(SettingsDestination.NOTIFICATIONS, SettingsDestination.contextualDestinationForRoute("occasions"))
-        assertEquals(SettingsDestination.NOTIFICATIONS, SettingsDestination.contextualDestinationForRoute("medication"))
+        assertEquals(SettingsDestination.ALERT_SETTINGS_CAT, SettingsDestination.contextualDestinationForRoute("appointments_hub"))
+        assertEquals(SettingsDestination.ALERT_SETTINGS_CAT, SettingsDestination.contextualDestinationForRoute("normal_appointments"))
+        assertEquals(SettingsDestination.ALERT_SETTINGS_CAT, SettingsDestination.contextualDestinationForRoute("occasions"))
+        assertEquals(SettingsDestination.ALERT_SETTINGS_CAT, SettingsDestination.contextualDestinationForRoute("medication"))
         assertEquals(SettingsDestination.NOTIFICATIONS, SettingsDestination.contextualDestinationForRoute("financial"))
         assertEquals(SettingsDestination.NOTIFICATIONS, SettingsDestination.contextualDestinationForRoute("study"))
         assertEquals(SettingsDestination.NOTIFICATIONS, SettingsDestination.contextualDestinationForRoute("travel"))
@@ -116,6 +120,9 @@ class SettingsArchitectureRegressionTest {
         assertEquals(SettingsDestination.WIDGETS, SettingsDestination.fromRouteKey("WIDGETS"))
         assertEquals(SettingsDestination.SAKINAH_CAT, SettingsDestination.fromRouteKey("SAKINAH"))
         assertEquals(SettingsDestination.TIME_CALENDAR_CAT, SettingsDestination.fromRouteKey("TIME_DATE"))
+        assertEquals(SettingsDestination.ALERT_SETTINGS_CAT, SettingsDestination.fromRouteKey("SOUND"))
+        assertEquals(SettingsDestination.ALERT_SETTINGS_CAT, SettingsDestination.fromRouteKey("SAKINAH_SHAKE"))
+        assertEquals(SettingsDestination.APPEARANCE_CAT, SettingsDestination.fromRouteKey("FLOATING_BALL"))
         assertEquals(SettingsDestination.HOME, SettingsDestination.fromRouteKey("UNKNOWN_KEY"))
     }
 

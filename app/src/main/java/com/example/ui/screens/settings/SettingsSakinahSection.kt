@@ -54,11 +54,7 @@ internal fun SakinahGeneralSettingsSubPage(
     var completionMsg by remember(settings.sakinahCompletionMessage) { mutableStateOf(settings.sakinahCompletionMessage) }
     var feedbackMsg by remember { mutableStateOf<String?>(null) }
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    SettingsSectionList {
         item { SubPageHeader("الإعدادات العامة لسكينة", onBack) }
 
         if (feedbackMsg != null) {
@@ -186,11 +182,7 @@ internal fun SakinahBehaviorSettingsSubPage(
     var pinInput by remember { mutableStateOf("") }
     var statusMsg by remember { mutableStateOf<String?>(null) }
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    SettingsSectionList {
         item { SubPageHeader("سلوك القفل", onBack) }
 
         if (statusMsg != null) {
@@ -247,22 +239,6 @@ internal fun SakinahBehaviorSettingsSubPage(
                         Switch(
                             checked = settings.sakinahMultiWindowLockEnabled,
                             onCheckedChange = { onUpdateSettings { s -> s.copy(sakinahMultiWindowLockEnabled = it) } }
-                        )
-                    }
-                    HorizontalDivider(color = tokens.cardBorderColor)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("إظهار إشعار الوقت المتبقي", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "يعرض عداداً تنازلياً (HH:MM:SS) في شريط الإشعارات أثناء القفل فقط.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = tokens.secondaryText
-                            )
-                        }
-                        Switch(
-                            checked = settings.sakinahCountdownNotifEnabled,
-                            onCheckedChange = { onUpdateSettings { s -> s.copy(sakinahCountdownNotifEnabled = it) } },
-                            modifier = Modifier.testTag("settings_sakinah_countdown_switch")
                         )
                     }
                 }
@@ -357,11 +333,7 @@ internal fun SakinahBlockingSettingsSubPage(
         )
     }
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    SettingsSectionList {
         item { SubPageHeader("التطبيقات والمواقع المحظورة", onBack) }
 
         item {
@@ -431,133 +403,6 @@ private data class InstalledAppInfo(
     val icon: android.graphics.drawable.Drawable?
 )
 
-/**
- * Relocated Shake-to-Stop settings inside Sakinah Settings hub.
- * Preserves the exact ShakePolicy minimum of 10 shakes, accelerometer detection,
- * and global/selective shake-only behavior wired to existing AppSettingsEntity fields.
- */
-@Composable
-internal fun SakinahShakeSettingsSubPage(
-    settings: AppSettingsEntity,
-    onUpdateSettings: ((AppSettingsEntity) -> AppSettingsEntity) -> Unit,
-    onBack: () -> Unit
-) {
-    val context = LocalContext.current
-    val tokens = LocalMawaqeetTokens.current
-    val hasAccelerometer = remember(context) { ShakeDetector.isAccelerometerAvailable(context) }
-    val normalizedShakeCount = ShakePolicy.normalizeRequiredShakes(settings.alarmShakeCountRequired)
-    var shakeDraft by remember(normalizedShakeCount) { mutableStateOf(normalizedShakeCount.toString()) }
-    var shakeError by remember { mutableStateOf<String?>(null) }
-
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        item { SubPageHeader("الإيقاف بالهز", onBack) }
-
-        item {
-            MawaqeetCard {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("تفعيل الإيقاف بهزّ الهاتف", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text(
-                                if (hasAccelerometer) "يتطلب هزّاً قوياً ومتكرراً لتجاهل المشي العادي."
-                                else "مستشعر التسارع غير متوفر على هذا الجهاز؛ سيعود التطبيق للإيقاف اليدوي.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (hasAccelerometer) tokens.secondaryText else tokens.warningColor
-                            )
-                        }
-                        Switch(
-                            checked = settings.alarmShakeToDismissEnabled && hasAccelerometer,
-                            enabled = hasAccelerometer,
-                            onCheckedChange = { onUpdateSettings { s -> s.copy(alarmShakeToDismissEnabled = it) } },
-                            modifier = Modifier.testTag("settings_alarm_shake_switch")
-                        )
-                    }
-
-                    HorizontalDivider(color = tokens.cardBorderColor)
-
-                    Text("عدد الهزات المطلوبة للإيقاف", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "الحد الأدنى: ${ShakePolicy.MIN_REQUIRED_SHAKES} هزات (دون حد أعلى مفروض).",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.secondaryText
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        FilledTonalIconButton(
-                            onClick = {
-                                val next = (normalizedShakeCount - 1).coerceAtLeast(ShakePolicy.MIN_REQUIRED_SHAKES)
-                                shakeError = null
-                                shakeDraft = next.toString()
-                                onUpdateSettings { s -> s.copy(alarmShakeCountRequired = next, shakeMinCount = next) }
-                            },
-                            enabled = normalizedShakeCount > ShakePolicy.MIN_REQUIRED_SHAKES,
-                            modifier = Modifier.minimumInteractiveComponentSize().testTag("settings_shake_count_dec_btn")
-                        ) {
-                            Icon(Icons.Rounded.Remove, contentDescription = "إنقاص عدد الهزات")
-                        }
-                        OutlinedTextField(
-                            value = shakeDraft,
-                            onValueChange = { raw ->
-                                val filtered = raw.filter { it.isDigit() }
-                                shakeDraft = filtered
-                                ShakePolicy.parseAndValidateShakeCount(filtered)
-                                    .onSuccess { valid ->
-                                        shakeError = null
-                                        onUpdateSettings { s -> s.copy(alarmShakeCountRequired = valid, shakeMinCount = valid) }
-                                    }
-                                    .onFailure { err ->
-                                        shakeError = err.message
-                                    }
-                            },
-                            singleLine = true,
-                            isError = shakeError != null,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            supportingText = shakeError?.let { msg -> { Text(msg) } },
-                            modifier = Modifier.weight(1f).testTag("settings_shake_count_input")
-                        )
-                        FilledTonalIconButton(
-                            onClick = {
-                                val next = normalizedShakeCount + 1
-                                shakeError = null
-                                shakeDraft = next.toString()
-                                onUpdateSettings { s -> s.copy(alarmShakeCountRequired = next, shakeMinCount = next) }
-                            },
-                            modifier = Modifier.minimumInteractiveComponentSize().testTag("settings_shake_count_inc_btn")
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = "زيادة عدد الهزات")
-                        }
-                    }
-
-                    HorizontalDivider(color = tokens.cardBorderColor)
-
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("الإيقاف بالهز فقط (الوضع الإلزامي العام)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                            Text(
-                                "عند التفعيل يُخفى الإيقاف والغفوة العاديان حتى إتمام عدد الهزات المطلوب، ويمكن تخصيصه لكل تنبيه بشكل مستقل.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = tokens.secondaryText
-                            )
-                        }
-                        Switch(
-                            checked = settings.alarmShakeOnlyGlobal,
-                            onCheckedChange = { onUpdateSettings { s -> s.copy(alarmShakeOnlyGlobal = it) } },
-                            modifier = Modifier.testTag("settings_alarm_shake_only_switch")
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
 @Composable
 internal fun SakinahSoundsSettingsSubPage(
     settings: AppSettingsEntity,
@@ -567,11 +412,7 @@ internal fun SakinahSoundsSettingsSubPage(
     val context = LocalContext.current
     val tokens = LocalMawaqeetTokens.current
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    SettingsSectionList {
         item { SubPageHeader("أصوات وإشعارات سكينة", onBack) }
 
         item {
@@ -700,12 +541,8 @@ internal fun SakinahPermissionsSettingsSubPage(onBack: () -> Unit) {
         )
     }
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        item { SubPageHeader("صلاحيات وحماية سكينة", onBack) }
+    SettingsSectionList {
+        item { SubPageHeader("أذونات وحماية سكينة", onBack) }
 
         item {
             MawaqeetCard {
@@ -713,8 +550,12 @@ internal fun SakinahPermissionsSettingsSubPage(onBack: () -> Unit) {
                     StatusLine("إمكانية الوصول (Accessibility)", permStatus.accessibilityGranted)
                     StatusLine("بيانات الاستخدام (Usage Access)", permStatus.usageAccessGranted)
                     StatusLine("الظهور فوق التطبيقات (Overlay)", permStatus.overlayGranted)
-                    StatusLine("الإشعارات", alarmStatus.notificationsGranted)
-                    StatusLine("التنبيهات الدقيقة (Exact Alarms)", alarmStatus.exactAlarmsGranted)
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                        StatusLine("الإشعارات", alarmStatus.notificationsGranted)
+                    }
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        StatusLine("التنبيهات الدقيقة (Exact Alarms)", alarmStatus.exactAlarmsGranted)
+                    }
                     StatusLine("مسؤول الجهاز (قفل الشاشة الاختياري)", deviceAdminActive)
                     Spacer(Modifier.height(4.dp))
                     Text(

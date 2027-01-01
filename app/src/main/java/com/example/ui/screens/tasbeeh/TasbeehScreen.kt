@@ -7,6 +7,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
@@ -28,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -708,6 +711,8 @@ private fun RealisticBeadTasbeehView(
     val thresholdPx = with(density) { 52.dp.toPx() }
     val tracker = remember(item.id, thresholdPx) { RealisticBeadGestureTracker(thresholdPx = thresholdPx) }
     val dragOffset = remember(item.id) { Animatable(0f) }
+    val zoomAnim = remember(item.id) { Animatable(1f) }
+    val zoomPercent by remember { derivedStateOf { (zoomAnim.value * 100f).toInt() } }
 
     Column(
         modifier = modifier,
@@ -727,13 +732,51 @@ private fun RealisticBeadTasbeehView(
                 color = tokens.secondaryText
             )
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
+
+        // Accessible smooth zoom controls (48dp touch targets)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = {
+                    scope.launch {
+                        zoomAnim.animateTo((zoomAnim.value - 0.15f).coerceIn(0.7f, 1.8f), spring(stiffness = Spring.StiffnessMedium))
+                    }
+                },
+                modifier = Modifier.testTag("tasbeeh_zoom_out_btn")
+            ) {
+                Icon(Icons.Rounded.ZoomOut, contentDescription = "تصغير السبحة", tint = accentText)
+            }
+            TextButton(
+                onClick = {
+                    scope.launch { zoomAnim.animateTo(1f, spring(stiffness = Spring.StiffnessMedium)) }
+                },
+                modifier = Modifier.testTag("tasbeeh_zoom_reset_btn")
+            ) {
+                Text("$zoomPercent%", style = MaterialTheme.typography.labelLarge, color = accentText)
+            }
+            IconButton(
+                onClick = {
+                    scope.launch {
+                        zoomAnim.animateTo((zoomAnim.value + 0.15f).coerceIn(0.7f, 1.8f), spring(stiffness = Spring.StiffnessMedium))
+                    }
+                },
+                modifier = Modifier.testTag("tasbeeh_zoom_in_btn")
+            ) {
+                Icon(Icons.Rounded.ZoomIn, contentDescription = "تكبير السبحة", tint = accentText)
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 240.dp, max = 300.dp)
+                .heightIn(min = 240.dp, max = 320.dp)
                 .clip(RoundedCornerShape(tokens.corners.hero))
+                .clipToBounds()
                 .background(
                     Brush.verticalGradient(
                         listOf(
@@ -743,6 +786,23 @@ private fun RealisticBeadTasbeehView(
                         )
                     )
                 )
+                // Multi-touch pinch zoom (leaves single-finger drag & tap strictly untouched)
+                .pointerInput(item.id) {
+                    awaitEachGesture {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.changes.count { it.pressed } >= 2) {
+                                val zoomChange = event.calculateZoom()
+                                if (zoomChange != 1f) {
+                                    event.changes.forEach { it.consume() }
+                                    val target = (zoomAnim.value * zoomChange).coerceIn(0.7f, 1.8f)
+                                    scope.launch { zoomAnim.snapTo(target) }
+                                }
+                            }
+                            if (event.changes.none { it.pressed }) break
+                        }
+                    }
+                }
                 .pointerInput(item.id) {
                     detectVerticalDragGestures(
                         onDragStart = {
@@ -802,60 +862,22 @@ private fun RealisticBeadTasbeehView(
                 .testTag("tasbeeh_realistic_bead_track"),
             contentAlignment = Alignment.Center
         ) {
-            // Braided central vertical cord
-            Box(
+            EmeraldBeadStrandCanvas(
+                dragOffsetPx = dragOffset.value,
+                isDark = tokens.isDark,
                 modifier = Modifier
-                    .width(5.dp)
-                    .fillMaxHeight()
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                Color(0xFF4B2D18),
-                                Color(0xFF8C5B34),
-                                Color(0xFF4B2D18)
-                            )
-                        )
-                    )
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val s = zoomAnim.value
+                        scaleX = s
+                        scaleY = s
+                    }
             )
-
-            // 5-bead realistic vertical strand with depth parallax
-            val beadSpecs = listOf(
-                Triple(-104.dp, 54.dp, 0.50f),
-                Triple(-54.dp, 72.dp, 0.78f),
-                Triple(0.dp, 108.dp, 1.0f),
-                Triple(56.dp, 72.dp, 0.78f),
-                Triple(106.dp, 54.dp, 0.50f)
-            )
-            beadSpecs.forEachIndexed { idx, (baseY, beadSize, beadAlpha) ->
-                val isHero = idx == 2
-                Image(
-                    painter = painterResource(id = R.drawable.img_tasbeeh_realistic_bead),
-                    contentDescription = if (isHero) "خرزة التسبيح الرئيسية — اضغط أو اسحب للأسفل" else null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .offset(y = baseY)
-                        .graphicsLayer {
-                            val parallax = if (isHero) 1f else 0.72f
-                            translationY = dragOffset.value * parallax
-                            val scaleBoost = if (isHero) 1f + (abs(dragOffset.value) / 600f) else 1f
-                            scaleX = scaleBoost
-                            scaleY = scaleBoost
-                        }
-                        .size(beadSize)
-                        .alpha(beadAlpha)
-                        .shadow(
-                            elevation = if (isHero) 12.dp else 4.dp,
-                            shape = CircleShape,
-                            ambientColor = Color.Black.copy(alpha = 0.45f),
-                            spotColor = Color.Black.copy(alpha = 0.45f)
-                        )
-                )
-            }
         }
 
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "اضغط أو اسحب الخرزة للأسفل للتسبيح، وللأعلى للتراجع",
+            text = "اضغط أو اسحب الخرزة للأسفل للتسبيح، وللأعلى للتراجع • استخدم إصبعين أو الأزرار للتكبير والتصغير",
             style = MaterialTheme.typography.bodySmall,
             color = tokens.secondaryText,
             textAlign = TextAlign.Center

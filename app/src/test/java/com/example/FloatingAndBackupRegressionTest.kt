@@ -5,7 +5,6 @@ import android.os.Build
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.*
-import com.example.floating.*
 import com.example.platform.*
 import com.example.ui.screens.notes.NoteBlock
 import com.example.ui.screens.notes.NoteDocument
@@ -200,57 +199,7 @@ class FloatingAndBackupRegressionTest {
         assertTrue(summary.warnings.isNotEmpty())
     }
 
-    // ==================== PILLAR 4: Floating Ball Geometry & Policy ====================
-
-    @Test
-    fun floatingBallGeometry_clampsSnapsPartialHidesAndRespectsSakinah() {
-        val clamped = FloatingBallGeometry.clampToBounds(
-            x = -50f, y = 5000f,
-            itemW = 100f, itemH = 100f,
-            boundsW = 1080f, boundsH = 2400f,
-            insetTop = 60f, insetBottom = 80f
-        )
-        assertEquals(0f, clamped.x, 0.01f)
-        assertEquals(2220f, clamped.y, 0.01f)
-
-        val (snapLeftX, _) = FloatingBallGeometry.snapToEdgeX(120f, 100f, 1080f, marginPx = 8f)
-        assertEquals(8f, snapLeftX, 0.01f)
-        val (snapRightX, _) = FloatingBallGeometry.snapToEdgeX(900f, 100f, 1080f, marginPx = 8f)
-        assertEquals(972f, snapRightX, 0.01f)
-
-        val hiddenLeft = FloatingBallGeometry.partialHideX(100f, 1080f, snappedToLeftPhysical = true, hiddenFraction = 0.5f)
-        assertEquals(-50f, hiddenLeft, 0.01f)
-
-        val radial = FloatingBallGeometry.computeRadialPositions(
-            ballCenterX = 50f, ballCenterY = 1200f,
-            itemCount = 6, radiusPx = 220f, itemSizePx = 110f,
-            boundsW = 1080f, boundsH = 2400f,
-            insetTop = 60f, insetBottom = 80f
-        )
-        assertEquals(6, radial.size)
-        radial.forEach { pt ->
-            assertTrue(pt.x >= 0f && pt.x + 110f <= 1080f)
-            assertTrue(pt.y >= 60f && pt.y + 110f <= 2320f)
-        }
-
-        // Sakinah policy
-        assertFalse(FloatingBallGeometry.shouldRestrictForSakinah(isSakinahActive = false, isStrictMode = false, module = FloatingModuleId.NOTES))
-        assertTrue(FloatingBallGeometry.shouldRestrictForSakinah(isSakinahActive = true, isStrictMode = false, module = FloatingModuleId.NOTES))
-        assertFalse(FloatingBallGeometry.shouldRestrictForSakinah(isSakinahActive = true, isStrictMode = false, module = FloatingModuleId.TASBEEH))
-        assertTrue(FloatingBallGeometry.shouldRestrictForSakinah(isSakinahActive = true, isStrictMode = true, module = FloatingModuleId.TASBEEH))
-        assertFalse(FloatingBallGeometry.shouldRestrictForSakinah(isSakinahActive = true, isStrictMode = true, module = FloatingModuleId.SAKINAH))
-
-        // Order & window config serialization round-trip
-        val order = listOf(FloatingModuleId.PRAYER, FloatingModuleId.TASBEEH, FloatingModuleId.NOTES)
-        assertEquals(order, FloatingBallGeometry.parseModuleOrder(FloatingBallGeometry.serializeModuleOrder(order)))
-
-        val cfgMap = mapOf(FloatingModuleId.NOTES.key to FloatingWindowConfig(320f, 400f, 0.25f, 0.4f, 0.9f, "DARK"))
-        val roundTrip = FloatingBallGeometry.parseWindowConfigs(FloatingBallGeometry.serializeWindowConfigs(cfgMap))
-        assertEquals(320f, roundTrip[FloatingModuleId.NOTES.key]?.widthDp ?: 0f, 0.01f)
-        assertEquals("DARK", roundTrip[FloatingModuleId.NOTES.key]?.appearanceMode)
-    }
-
-    // ==================== PILLAR 5: Selective Backup, Merge & Encryption ====================
+    // ==================== PILLAR 4: Selective Backup, Merge & Encryption ====================
 
     @Test
     fun backupSelection_coversAllCategoriesAndSerializesCleanly() {

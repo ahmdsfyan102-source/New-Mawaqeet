@@ -95,11 +95,7 @@ internal fun AppearanceOnlySubPage(
     }
     val parsedCustomColor = AppBackgroundPresets.parseHexOrNull(customHexInput)
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    SettingsSectionList {
         item { SubPageHeader("المظهر والثيمات", onBack) }
 
         item {
@@ -262,11 +258,7 @@ internal fun FontsSubPage(
     onBack: () -> Unit
 ) {
     val tokens = LocalMawaqeetTokens.current
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    SettingsSectionList {
         item { SubPageHeader("الخطوط", onBack) }
         item {
             MawaqeetCard(borderColor = tokens.gold.copy(alpha = 0.5f)) {
@@ -321,11 +313,7 @@ internal fun AccessibilityPrefsSubPage(
             ?.state == com.example.platform.PermissionState.GRANTED
     }
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    SettingsSectionList {
         item { SubPageHeader("إمكانية الوصول", onBack) }
 
         item {
@@ -421,11 +409,7 @@ internal fun DateSettingsSubPage(
         "EEEE, d MMMM yyyy" to "مع اسم اليوم (الجمعة، 15 رمضان 1447)"
     )
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    SettingsSectionList {
         item { SubPageHeader("إعدادات التاريخ", onBack) }
         item {
             MawaqeetCard {
@@ -489,11 +473,7 @@ internal fun HijriCalendarSubPage(
         FormatUtils.formatDateShortAr(System.currentTimeMillis(), settings.timeZoneId)
     }
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    SettingsSectionList {
         item { SubPageHeader("التقويم الهجري", onBack) }
         item {
             MawaqeetCard(borderColor = tokens.gold.copy(alpha = 0.5f)) {
@@ -538,11 +518,7 @@ internal fun CalendarPrefsSubPage(
 ) {
     val tokens = LocalMawaqeetTokens.current
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    SettingsSectionList {
         item { SubPageHeader("تفضيلات التقويم", onBack) }
 
         item {

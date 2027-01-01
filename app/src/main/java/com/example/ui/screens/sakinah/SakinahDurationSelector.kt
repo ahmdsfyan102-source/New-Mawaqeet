@@ -46,6 +46,7 @@ import com.example.domain.format.FormatUtils
 import com.example.ui.theme.LocalMawaqeetTokens
 import java.time.Instant
 import java.time.ZoneId
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -284,12 +285,12 @@ fun SakinahDurationSelector(
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(266.dp),
+                        .heightIn(min = 286.dp, max = 340.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    val colonGap = 24.dp
-                    val maxRadiusByWidth = ((maxWidth - colonGap - 8.dp) / 2f).coerceIn(108.dp, 152.dp)
-                    val radiusDp = minOf(maxRadiusByWidth, 128.dp)
+                    val colonGap = 28.dp
+                    val maxRadiusByWidth = ((maxWidth - colonGap - 8.dp) / 2f).coerceIn(118.dp, 168.dp)
+                    val radiusDp = minOf(maxRadiusByWidth, 148.dp)
                     val diameterDp = radiusDp * 2f
 
                     Row(
@@ -354,7 +355,7 @@ fun SakinahDurationSelector(
             ) {
                 Text(
                     text = if (totalMins > 0) {
-                        "${DurationDialMath.formatDurationSummaryAr(hours, minutes)}  •  ${FormatUtils.ltr(String.format("%02d:%02d", hours, minutes))}"
+                        "${DurationDialMath.formatDurationSummaryAr(hours, minutes)}  •  ${FormatUtils.ltr(String.format(Locale.US, "%02d:%02d", hours, minutes))}"
                     } else {
                         "اختر مدة لا تقل عن دقيقة واحدة"
                     },
@@ -442,6 +443,10 @@ private fun SingleSemicircleDial(
         }
     }
 
+    val digitLabels = remember(count) {
+        Array(count.coerceAtLeast(1)) { i -> String.format(Locale.US, "%02d", i) }
+    }
+
     Box(
         modifier = Modifier
             .size(width = radiusDp, height = diameterDp)
@@ -449,7 +454,7 @@ private fun SingleSemicircleDial(
             .testTag(testTag)
             .semantics {
                 contentDescription = if (faceRight) "اختيار الساعات" else "اختيار الدقائق"
-                stateDescription = String.format("%02d %s", DurationDialMath.wheelPositionToValue(wheelPos.value, count), unitLabel)
+                stateDescription = String.format(Locale.US, "%02d %s", DurationDialMath.wheelPositionToValue(wheelPos.value, count), unitLabel)
             }
             // Tap anywhere in the semicircle above/below center axis to jump that slot straight to the colon
             .pointerInput(count, radiusPx, heightPx, faceRight) {
@@ -660,25 +665,22 @@ private fun SingleSemicircleDial(
         val centerIndex = currentPos.roundToInt()
         val frac = currentPos - centerIndex
         val visibleSlots = -4..4
-
-        val slotData = visibleSlots.map { slot ->
-            val absSlot = centerIndex + slot
-            val displayVal = DurationDialMath.wrapValue(absSlot, count)
-            val delta = slot - frac
-            val absDelta = abs(delta)
-            Triple(displayVal, delta, absDelta)
-        }
+        val centerFontSize = (34f + ((radiusDp.value - 118f) * 0.14f)).coerceIn(33f, 40f)
 
         Layout(
             modifier = Modifier.fillMaxSize(),
             content = {
-                slotData.forEach { (displayVal, _, absDelta) ->
+                for (slot in visibleSlots) {
+                    val absSlot = centerIndex + slot
+                    val displayVal = DurationDialMath.wrapValue(absSlot, count)
+                    val delta = slot - frac
+                    val absDelta = abs(delta)
                     val isCenter = absDelta < 0.35f
-                    val fontSizeSp = (31f - absDelta * 6.4f).coerceAtLeast(12f).sp
-                    val alpha = (1f - absDelta * 0.26f).coerceIn(0f, 1f)
+                    val fontSizeSp = (centerFontSize - absDelta * 6.8f).coerceAtLeast(12f).sp
+                    val alpha = (1f - absDelta * 0.25f).coerceIn(0f, 1f)
                     Text(
-                        text = String.format("%02d", displayVal),
-                        style = MaterialTheme.typography.headlineSmall.copy(
+                        text = digitLabels.getOrElse(displayVal) { String.format(Locale.US, "%02d", displayVal) },
+                        style = MaterialTheme.typography.headlineMedium.copy(
                             fontSize = fontSizeSp,
                             fontWeight = if (isCenter) FontWeight.Bold else FontWeight.Medium,
                             fontFeatureSettings = "tnum",
@@ -708,7 +710,9 @@ private fun SingleSemicircleDial(
                 val numR = radiusPx * 0.72f
 
                 numberPlaceables.forEachIndexed { idx, placeable ->
-                    val (_, delta, absDelta) = slotData[idx]
+                    val slot = visibleSlots.first + idx
+                    val delta = slot - frac
+                    val absDelta = abs(delta)
                     if (absDelta <= 4.1f) {
                         val pt = DurationDialMath.slotPosition(
                             cx = layoutCx,

@@ -106,7 +106,11 @@ object ReminderReconciler {
             soundUri = event.alertSoundUri,
             entityId = event.id,
             entitySubtype = SUBTYPE_EVENT,
-            occurrenceDateIso = occDateIso
+            occurrenceDateIso = occDateIso,
+            repeatDurationMinutes = event.repeatDurationMinutes,
+            repeatCount = event.repeatCount,
+            snoozeMinutes = event.snoozeMinutes,
+            snoozeMaxCount = event.snoozeMaxCount
         )
         return if (scheduled) reqCode else null
     }
@@ -139,6 +143,7 @@ object ReminderReconciler {
                     title = occasion.name,
                     subtitle = label,
                     alertMode = occasion.alertMode,
+                    shakeOnlyMode = occasion.shakeOnlyMode,
                     soundKey = occasion.alertSoundKey,
                     soundUri = occasion.alertSoundUri,
                     snoozeAllowed = true,
@@ -232,6 +237,7 @@ object ReminderReconciler {
                     title = "موعد جرعة: ${med.name}",
                     subtitle = med.doseText.ifBlank { med.instructions.ifBlank { "التزم بتعليمات الطبيب" } },
                     alertMode = med.alertMode,
+                    shakeOnlyMode = med.shakeOnlyMode,
                     soundKey = med.alertSoundKey,
                     soundUri = med.alertSoundUri,
                     volume = med.alertVolume,
@@ -271,6 +277,7 @@ object ReminderReconciler {
             title = reminder.label.ifBlank { "موعد جرعة: ${med.name}" },
             subtitle = med.instructions.ifBlank { med.doseText.ifBlank { "تذكير الدواء" } },
             alertMode = reminder.alertMode,
+            shakeOnlyMode = reminder.shakeOnlyMode,
             soundKey = reminder.soundKey,
             soundUri = reminder.soundUri,
             volume = reminder.volume,
@@ -483,8 +490,22 @@ object ReminderReconciler {
         return codes
     }
 
+    private val reconcileMutex = kotlinx.coroutines.sync.Mutex()
+
     /** Rebuilds ALL domain reminders cleanly and prunes orphaned alarms/notifications for deleted items. */
     suspend fun reconcileAll(context: Context) {
+        if (!reconcileMutex.tryLock()) {
+            // Another reconciliation is already running; wait and run once cleanly afterwards.
+            reconcileMutex.lock()
+        }
+        try {
+            reconcileAllLocked(context)
+        } finally {
+            reconcileMutex.unlock()
+        }
+    }
+
+    private suspend fun reconcileAllLocked(context: Context) {
         val app = context.applicationContext as? MawaqeetApp ?: return
         val repo = app.container.repository
         val db = app.container.database
@@ -616,14 +637,14 @@ object ReminderReconciler {
         runCatching { MawaqeetWidgetRenderer.updateAllWidgetsSuspend(appContext) }
         runCatching { MawaqeetTasksWidget.updateAllWidgetsSuspend(appContext) }
         runCatching { MawaqeetNotesWidget.updateAllWidgetsSuspend(appContext) }
+        runCatching { MawaqeetAllNotesWidget.updateAllWidgetsSuspend(appContext) }
+        runCatching { MawaqeetCalendarWidget.updateAllWidgetsSuspend(appContext) }
         runCatching { MawaqeetTasbihWidget.updateAllWidgetsSuspend(appContext) }
         runCatching { MawaqeetTasksWidget.requestRefresh(appContext) }
         runCatching { MawaqeetNotesWidget.requestRefresh(appContext) }
+        runCatching { MawaqeetAllNotesWidget.requestRefresh(appContext) }
+        runCatching { MawaqeetCalendarWidget.requestRefresh(appContext) }
         runCatching { MawaqeetTasbihWidget.requestRefresh(appContext) }
-        if (settings != null) {
-            runCatching { com.example.floating.FloatingBallService.refreshIfRunning(appContext, settings) }
-                .onFailure { android.util.Log.w("ReminderReconciler", "Post-restore Floating Ball refresh skipped", it) }
-        }
     }
 
     // ==================== PURE TRIGGER CALCULATORS (UNIT-TESTABLE) ====================

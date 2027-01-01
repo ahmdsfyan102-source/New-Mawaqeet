@@ -181,6 +181,29 @@ class MawaqeetTasksWidget : AppWidgetProvider() {
                     }
                 }
             }
+            ACTION_ITEM_CLICK -> {
+                val actionType = intent.getStringExtra(EXTRA_ACTION_TYPE)
+                if (actionType == "TOGGLE") {
+                    val taskId = intent.getLongExtra(EXTRA_TASK_ID, 0L)
+                    if (taskId > 0L) {
+                        val pending = goAsync()
+                        InteractiveWidgetStyle.scope.launch {
+                            try {
+                                toggleTaskAndRefresh(context, taskId)
+                            } finally {
+                                pending.finish()
+                            }
+                        }
+                    }
+                } else {
+                    val openIntent = Intent(context, MainActivity::class.java).apply {
+                        action = "com.mawaqeet.app.ACTION_OPEN_tasks"
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        putExtra(PrayerCountdownNotifier.EXTRA_OPEN_ROUTE, "tasks")
+                    }
+                    runCatching { context.startActivity(openIntent) }
+                }
+            }
             ACTION_REFRESH, Intent.ACTION_DATE_CHANGED -> {
                 val mgr = AppWidgetManager.getInstance(context)
                 val ids = mgr.getAppWidgetIds(ComponentName(context, MawaqeetTasksWidget::class.java))
@@ -191,18 +214,10 @@ class MawaqeetTasksWidget : AppWidgetProvider() {
 
     companion object {
         const val ACTION_COMPLETE_TASK = "com.mawaqeet.app.ACTION_WIDGET_COMPLETE_TASK"
+        const val ACTION_ITEM_CLICK = "com.mawaqeet.app.ACTION_WIDGET_TASK_ITEM_CLICK"
         const val ACTION_REFRESH = "com.mawaqeet.app.ACTION_WIDGET_REFRESH_TASKS"
         const val EXTRA_TASK_ID = "extra_task_id"
-
-        private val rowIds = intArrayOf(
-            R.id.task_row_0, R.id.task_row_1, R.id.task_row_2, R.id.task_row_3, R.id.task_row_4
-        )
-        private val checkIds = intArrayOf(
-            R.id.task_check_0, R.id.task_check_1, R.id.task_check_2, R.id.task_check_3, R.id.task_check_4
-        )
-        private val textIds = intArrayOf(
-            R.id.task_text_0, R.id.task_text_1, R.id.task_text_2, R.id.task_text_3, R.id.task_text_4
-        )
+        const val EXTRA_ACTION_TYPE = "extra_action_type"
 
         /** Filter tasks belonging to [todayIso], keeping completed items visible until end of day. */
         fun filterTodayTasks(tasks: List<TaskEntity>, todayIso: String): List<TaskEntity> {
@@ -257,7 +272,8 @@ class MawaqeetTasksWidget : AppWidgetProvider() {
             settings: AppSettingsEntity,
             tasks: List<TaskEntity>,
             todayIso: String = MawaqeetRepository.todayIso(settings.timeZoneId),
-            widgetOptions: Bundle? = null
+            widgetOptions: Bundle? = null,
+            appWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID
         ): RemoteViews {
             val palette = InteractiveWidgetStyle.resolvePalette(context, settings, widgetOptions, 240, 180)
             val rv = RemoteViews(context.packageName, R.layout.widget_tasks)
@@ -272,7 +288,6 @@ class MawaqeetTasksWidget : AppWidgetProvider() {
             rv.setTextViewTextSize(R.id.widget_tasks_empty, TypedValue.COMPLEX_UNIT_SP, 13f * palette.textScale)
 
             val todayTasks = filterTodayTasks(tasks, todayIso)
-            val visibleTasks = todayTasks.take(5)
             val remainingCount = todayTasks.count { !it.isCompleted }
             val countLabel = if (todayTasks.isEmpty()) "0" else "$remainingCount/${todayTasks.size}"
             rv.setTextViewText(R.id.widget_tasks_count, countLabel)
@@ -282,51 +297,35 @@ class MawaqeetTasksWidget : AppWidgetProvider() {
             rv.setOnClickPendingIntent(R.id.widget_tasks_header, openTasksPi)
             rv.setOnClickPendingIntent(R.id.widget_tasks_empty, openTasksPi)
 
-            if (visibleTasks.isEmpty()) {
+            if (todayTasks.isEmpty()) {
                 rv.setViewVisibility(R.id.widget_tasks_empty, View.VISIBLE)
-                rv.setViewVisibility(R.id.widget_tasks_list, View.GONE)
+                rv.setViewVisibility(R.id.widget_tasks_listview, View.GONE)
             } else {
                 rv.setViewVisibility(R.id.widget_tasks_empty, View.GONE)
-                rv.setViewVisibility(R.id.widget_tasks_list, View.VISIBLE)
-                for (i in rowIds.indices) {
-                    val item = visibleTasks.getOrNull(i)
-                    if (item == null) {
-                        rv.setViewVisibility(rowIds[i], View.GONE)
-                    } else {
-                        rv.setViewVisibility(rowIds[i], View.VISIBLE)
-                        val displayTitle: CharSequence = if (item.isCompleted) {
-                            SpannableString(item.title).apply {
-                                setSpan(StrikethroughSpan(), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                            }
-                        } else {
-                            item.title
-                        }
-                        rv.setTextViewText(textIds[i], displayTitle)
-                        rv.setTextViewTextSize(textIds[i], TypedValue.COMPLEX_UNIT_SP, 13f * palette.textScale)
-                        rv.setTextColor(
-                            textIds[i],
-                            if (item.isCompleted) palette.secondaryText else palette.primaryText
-                        )
-                        rv.setTextViewText(checkIds[i], if (item.isCompleted) "✓" else "○")
-                        rv.setTextColor(
-                            checkIds[i],
-                            if (item.isCompleted) palette.secondaryText else palette.accentText
-                        )
-                        val toggleIntent = Intent(context, MawaqeetTasksWidget::class.java).apply {
-                            action = ACTION_COMPLETE_TASK
-                            data = Uri.parse("mawaqeet://widget/task/toggle/${item.id}")
-                            putExtra(EXTRA_TASK_ID, item.id)
-                        }
-                        val togglePi = PendingIntent.getBroadcast(
-                            context,
-                            9300 + (item.id.toInt() and 0xFFF),
-                            toggleIntent,
-                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                        )
-                        rv.setOnClickPendingIntent(checkIds[i], togglePi)
-                        rv.setOnClickPendingIntent(textIds[i], openTasksPi)
-                    }
+                rv.setViewVisibility(R.id.widget_tasks_listview, View.VISIBLE)
+                val svcIntent = Intent(context, TasksWidgetRemoteViewsService::class.java).apply {
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+                    data = Uri.parse(toUri(Intent.URI_INTENT_SCHEME))
                 }
+                @Suppress("DEPRECATION")
+                rv.setRemoteAdapter(R.id.widget_tasks_listview, svcIntent)
+
+                val itemTemplateIntent = Intent(context, MawaqeetTasksWidget::class.java).apply {
+                    action = ACTION_ITEM_CLICK
+                    data = Uri.parse("mawaqeet://widget/tasks/item/$appWidgetId")
+                }
+                val templateFlags = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                } else {
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                }
+                val itemTemplatePi = PendingIntent.getBroadcast(
+                    context,
+                    9250 + (appWidgetId and 0xFFF),
+                    itemTemplateIntent,
+                    templateFlags
+                )
+                rv.setPendingIntentTemplate(R.id.widget_tasks_listview, itemTemplatePi)
             }
             return rv
         }
@@ -344,8 +343,10 @@ class MawaqeetTasksWidget : AppWidgetProvider() {
             ids.forEach { id ->
                 runCatching {
                     val opts = runCatching { mgr.getAppWidgetOptions(id) }.getOrNull()
-                    val rv = buildRemoteViews(context, settings, tasks, widgetOptions = opts)
+                    val rv = buildRemoteViews(context, settings, tasks, widgetOptions = opts, appWidgetId = id)
                     mgr.updateAppWidget(id, rv)
+                    @Suppress("DEPRECATION")
+                    mgr.notifyAppWidgetViewDataChanged(id, R.id.widget_tasks_listview)
                 }.onFailure { Log.e("MawaqeetTasksWidget", "Failed updating widget id=$id", it) }
             }
         }
@@ -449,29 +450,38 @@ class MawaqeetNotesWidget : AppWidgetProvider() {
             // Privacy-safe rendering: NEVER show unrelated or locked note content!
             when {
                 pinnedNote == null || pinnedNote.trashDeletedAtMillis != null -> {
+                    rv.setViewVisibility(R.id.widget_note_body, View.VISIBLE)
+                    rv.setViewVisibility(R.id.widget_note_blocks_list, View.GONE)
                     rv.setTextViewText(R.id.widget_note_badge, "الملاحظات المثبتة")
                     rv.setTextViewText(R.id.widget_note_title, "تثبيت ملاحظة")
                     rv.setTextViewText(R.id.widget_note_body, "اضغط لاختيار ملاحظة لعرضها هنا دون كشف أي ملاحظات أخرى.")
                     rv.setOnClickPendingIntent(R.id.widget_notes_root, configPi)
                 }
                 pinnedNote.isLocked -> {
+                    rv.setViewVisibility(R.id.widget_note_body, View.VISIBLE)
+                    rv.setViewVisibility(R.id.widget_note_blocks_list, View.GONE)
                     rv.setTextViewText(R.id.widget_note_badge, "ملاحظة مقفلة")
                     rv.setTextViewText(
                         R.id.widget_note_title,
-                        if (pinnedNote.lockVisibilityMode == "TITLE_ONLY") pinnedNote.title.ifBlank { "ملاحظة محمية" } else "ملاحظة محمية"
+                        if (pinnedNote.lockVisibilityMode == "TITLE_ONLY" || pinnedNote.lockVisibilityMode == "SHOW_TITLE") {
+                            pinnedNote.title.ifBlank { "ملاحظة محمية" }
+                        } else "ملاحظة محمية"
                     )
                     rv.setTextViewText(R.id.widget_note_body, "افتح التطبيق لإلغاء القفل وعرض المحتوى.")
                     rv.setOnClickPendingIntent(R.id.widget_notes_root, openNotesPi)
                 }
                 else -> {
+                    rv.setViewVisibility(R.id.widget_note_body, View.GONE)
+                    rv.setViewVisibility(R.id.widget_note_blocks_list, View.VISIBLE)
                     rv.setTextViewText(R.id.widget_note_badge, "الملاحظات المثبتة")
                     rv.setTextViewText(R.id.widget_note_title, pinnedNote.title.ifBlank { "ملاحظة" })
-                    val body = when {
-                        pinnedNote.content.isNotBlank() -> pinnedNote.content
-                        pinnedNote.noteType == "CHECKLIST" -> "قائمة مهام داخل الملاحظة"
-                        else -> "افتح الملاحظة لعرض التفاصيل"
+                    val svcIntent = Intent(context, PinnedNoteRemoteViewsService::class.java).apply {
+                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+                        data = Uri.parse(toUri(Intent.URI_INTENT_SCHEME))
                     }
-                    rv.setTextViewText(R.id.widget_note_body, body)
+                    @Suppress("DEPRECATION")
+                    rv.setRemoteAdapter(R.id.widget_note_blocks_list, svcIntent)
+                    rv.setPendingIntentTemplate(R.id.widget_note_blocks_list, openNotesPi)
                     rv.setOnClickPendingIntent(R.id.widget_notes_root, openNotesPi)
                 }
             }
@@ -487,7 +497,13 @@ class MawaqeetNotesWidget : AppWidgetProvider() {
             } else null
             val opts = runCatching { mgr.getAppWidgetOptions(appWidgetId) }.getOrNull()
             val rv = buildRemoteViews(context, appWidgetId, settings, note, widgetOptions = opts)
-            runCatching { mgr.updateAppWidget(appWidgetId, rv) }
+            runCatching {
+                mgr.updateAppWidget(appWidgetId, rv)
+                if (note != null && !note.isLocked && note.trashDeletedAtMillis == null) {
+                    @Suppress("DEPRECATION")
+                    mgr.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_note_blocks_list)
+                }
+            }
         }
 
         suspend fun updateAllWidgetsSuspend(context: Context) {

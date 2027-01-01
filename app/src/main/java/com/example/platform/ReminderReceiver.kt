@@ -36,6 +36,15 @@ class ReminderReceiver : BroadcastReceiver() {
         val entitySubtype = intent.getStringExtra("entity_subtype")?.takeIf { it.isNotBlank() }
             ?: ReminderReconciler.inferSubtypeFromRequestCode(reqCode)
         val occurrenceDateIso = intent.getStringExtra("occurrence_date_iso")
+        val hasRepeatDur = intent.hasExtra("repeat_duration_minutes")
+        val repeatDurationMinutes = intent.getIntExtra("repeat_duration_minutes", -1)
+        val hasRepeatCount = intent.hasExtra("repeat_count")
+        val repeatCount = intent.getIntExtra("repeat_count", -1)
+        val hasSnoozeMin = intent.hasExtra("snooze_minutes")
+        val snoozeMinutes = intent.getIntExtra("snooze_minutes", -1)
+        val hasSnoozeMax = intent.hasExtra("snooze_max_count")
+        val snoozeMaxCount = intent.getIntExtra("snooze_max_count", -1)
+        val snoozeAttempt = intent.getIntExtra("snooze_attempt", 0)
 
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
@@ -175,6 +184,11 @@ class ReminderReceiver : BroadcastReceiver() {
                     putExtra("sound_key", soundKey)
                     if (!soundUri.isNullOrBlank()) putExtra("sound_uri", soundUri)
                     putExtra("volume", volume)
+                    if (hasRepeatDur) putExtra("repeat_duration_minutes", repeatDurationMinutes)
+                    if (hasRepeatCount) putExtra("repeat_count", repeatCount)
+                    if (hasSnoozeMin) putExtra("snooze_minutes", snoozeMinutes)
+                    if (hasSnoozeMax) putExtra("snooze_max_count", snoozeMaxCount)
+                    if (snoozeAttempt > 0) putExtra("snooze_attempt", snoozeAttempt)
                 }
 
                 val fullScreenPi = PendingIntent.getActivity(
@@ -185,8 +199,10 @@ class ReminderReceiver : BroadcastReceiver() {
                 )
 
                 val isStandardMode = alertMode.equals("STANDARD", ignoreCase = true)
+                val isFullscreenMode = alertMode.equals("FULLSCREEN", ignoreCase = true)
+                val isPopupMode = alertMode.equals("POPUP", ignoreCase = true)
                 val canLaunchDirect = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || Settings.canDrawOverlays(context)
-                val willLaunchAlertActivity = !isStandardMode && alertMode == "FULLSCREEN" && canLaunchDirect
+                val shouldLaunchActivity = !isStandardMode && (isFullscreenMode || isPopupMode) && canLaunchDirect
 
                 val channelId = if (app != null) {
                     app.container.reminderScheduler.ensureNotificationChannels()
@@ -194,10 +210,25 @@ class ReminderReceiver : BroadcastReceiver() {
                         section = section,
                         soundKey = soundKey,
                         soundUri = soundUri,
-                        silentForActivity = willLaunchAlertActivity
+                        silentForActivity = shouldLaunchActivity
                     )
                 } else {
                     NotificationChannels.baseChannelForSection(section)
+                }
+
+                if (app != null) {
+                    val diag = app.container.reminderScheduler.diagnoseChannel(channelId)
+                    if (diag.isBlocked) {
+                        android.util.Log.w(
+                            TAG,
+                            "Channel diagnostic WARNING req=$reqCode section=$section channel=$channelId appEnabled=${diag.appNotificationsEnabled} importance=${diag.importance}"
+                        )
+                    } else if (!shouldLaunchActivity && soundKey != BuiltInSounds.KEY_SILENT && !diag.hasSound) {
+                        android.util.Log.w(
+                            TAG,
+                            "Channel diagnostic WARNING req=$reqCode section=$section channel=$channelId hasSound=false (expected audible)"
+                        )
+                    }
                 }
 
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -210,11 +241,17 @@ class ReminderReceiver : BroadcastReceiver() {
                     .setContentTitle(displayTitle)
                     .setContentText(displaySubtitle)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
-                    .setCategory(if (section == "PRAYER" || section == "MEDICATION") NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
+                    .setCategory(
+                        if (section == "PRAYER" || section == "MEDICATION" || (section == "APPOINTMENT" && (isFullscreenMode || isPopupMode))) {
+                            NotificationCompat.CATEGORY_ALARM
+                        } else {
+                            NotificationCompat.CATEGORY_REMINDER
+                        }
+                    )
                     .setAutoCancel(true)
                     .setContentIntent(fullScreenPi)
                     .apply {
-                        if (!isStandardMode && alertMode == "FULLSCREEN") {
+                        if (isFullscreenMode || isPopupMode) {
                             setFullScreenIntent(fullScreenPi, true)
                         }
                         if (settings?.hideSensitiveNotifContent == true) {
@@ -227,19 +264,22 @@ class ReminderReceiver : BroadcastReceiver() {
                 try {
                     nm.notify(reqCode, buildNotification(channelId))
                     posted = true
-                    android.util.Log.i(TAG, "Posted notification req=$reqCode section=$section channel=$channelId")
+                    android.util.Log.i(TAG, "Posted notification req=$reqCode section=$section mode=$alertMode channel=$channelId activityLaunch=$shouldLaunchActivity")
                 } catch (se: SecurityException) {
                     android.util.Log.w(TAG, "POST_NOTIFICATIONS permission denied for req=$reqCode section=$section", se)
                 } catch (e: Exception) {
                     android.util.Log.e(TAG, "Failed posting notification req=$reqCode section=$section channel=$channelId", e)
                 }
 
-                if (willLaunchAlertActivity) {
+                if (shouldLaunchActivity) {
+                    // Start ActiveAlarmService first so audio, repeat timers, snooze tracking, and shake-only
+                    // detection live safely outside the Activity lifecycle.
+                    ActiveAlarmService.startAlarm(context, alertIntent)
                     val launched = try {
                         context.startActivity(alertIntent)
                         true
                     } catch (e: Exception) {
-                        android.util.Log.e(TAG, "AlertActivity direct launch failed for req=$reqCode; posting audible fallback", e)
+                        android.util.Log.e(TAG, "AlertActivity direct launch failed for req=$reqCode; ActiveAlarmService remains active", e)
                         false
                     }
                     if (!launched && app != null) {
@@ -251,6 +291,7 @@ class ReminderReceiver : BroadcastReceiver() {
                         )
                         try {
                             nm.notify(reqCode, buildNotification(audibleChannel))
+                            android.util.Log.i(TAG, "Posted audible fallback notification req=$reqCode channel=$audibleChannel")
                         } catch (se: SecurityException) {
                             android.util.Log.w(TAG, "POST_NOTIFICATIONS denied for audible fallback req=$reqCode", se)
                         } catch (e: Exception) {

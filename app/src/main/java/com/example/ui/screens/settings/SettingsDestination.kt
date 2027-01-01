@@ -11,15 +11,16 @@ import androidx.compose.ui.graphics.vector.ImageVector
 /**
  * Typed destination hierarchy for the restructured MAWAQEET Settings hub.
  *
- * Top-level hub displays exactly 6 category destinations + 1 inline Technical Support card
- * (NOT a separate screen) in this exact order:
+ * Top-level hub displays EXACTLY 8 category destinations rendered with vertical
+ * non-collapsed inline subsections (NO accordion collapse, NO separate sub-page per subsection):
  * 1. المظهر والتخصيص
  * 2. البيانات والنسخ الاحتياطي
- * 3. الخصوصية والأمان والصلاحيات
- * 4. الإشعارات والتنبيهات
- * 5. الوقت والتاريخ والتقويم
- * 6. إعدادات سكينة
- * 7. الدعم الفني (inline card -> https://t.me/Sofian8888_Bot)
+ * 3. الخصوصية والأمان والأذونات
+ * 4. الوقت والتاريخ والتقويم
+ * 5. إعدادات سكينة
+ * 6. الإشعارات والتنبيهات
+ * 7. إعدادات التنبيه
+ * 8. الدعم الفني
  */
 enum class SettingsDestination(
     val routeKey: String,
@@ -39,9 +40,9 @@ enum class SettingsDestination(
     APPEARANCE_CAT(
         routeKey = "APPEARANCE_CAT",
         titleAr = "المظهر والتخصيص",
-        subtitleAr = "المظهر والثيمات، الخطوط، إمكانية الوصول، الرئيسية، الويدجات",
+        subtitleAr = "المظهر والثيمات، الخطوط، إمكانية الوصول، الرئيسية والتنقل، الويدجات",
         parentCategory = HOME,
-        searchKeywords = listOf("مظهر", "تخصيص", "ثيم", "لون", "خط", "ويدجت", "رئيسية", "وصول", "زوايا", "خلفية")
+        searchKeywords = listOf("مظهر", "تخصيص", "ثيم", "لون", "خط", "ويدجت", "رئيسية", "وصول", "زوايا", "خلفية", "شريط سفلي")
     ),
     APPEARANCE(
         routeKey = "APPEARANCE",
@@ -67,9 +68,9 @@ enum class SettingsDestination(
     HOME_NAV(
         routeKey = "HOME_NAV",
         titleAr = "الرئيسية والتنقل",
-        subtitleAr = "تخطيط الشبكة، ترتيب الأقسام التسعة، الشريط السفلي، شريط العناصر القادمة",
+        subtitleAr = "تخطيط الشبكة، سحب وإفلات الأقسام التسعة، محرر الشريط السفلي",
         parentCategory = APPEARANCE_CAT,
-        searchKeywords = listOf("رئيسية", "تنقل", "ترتيب", "شبكة", "أقسام", "شريط سفلي", "عمودين", "كاروسيل")
+        searchKeywords = listOf("رئيسية", "تنقل", "ترتيب", "شبكة", "أقسام", "شريط سفلي", "عمودين", "كاروسيل", "سحب")
     ),
     WIDGETS(
         routeKey = "WIDGETS",
@@ -77,13 +78,6 @@ enum class SettingsDestination(
         subtitleAr = "النمط، لون الخلفية، الشفافية، لون التمييز، وضبط التباين",
         parentCategory = APPEARANCE_CAT,
         searchKeywords = listOf("ويدجت", "widget", "شاشة رئيسية", "شفافية", "خلفية ويدجت", "تمييز", "لون")
-    ),
-    FLOATING_BALL(
-        routeKey = "FLOATING_BALL",
-        titleAr = "كرة مواقيت",
-        subtitleAr = "الكرة العائمة، النوافذ المصغّرة التفاعلية، الإيماءات والأقسام",
-        parentCategory = APPEARANCE_CAT,
-        searchKeywords = listOf("كرة", "كرة مواقيت", "عائمة", "نافذة مصغرة", "اختصارات", "floating", "ball", "mini")
     ),
 
     // 2. البيانات والنسخ الاحتياطي
@@ -123,11 +117,11 @@ enum class SettingsDestination(
         searchKeywords = listOf("سلة", "مهملات", "محذوف", "محذوفة", "استرجاع", "trash")
     ),
 
-    // 3. الخصوصية والأمان والصلاحيات
+    // 3. الخصوصية والأمان والأذونات
     PRIVACY_SECURITY_CAT(
         routeKey = "PRIVACY_SECURITY_CAT",
-        titleAr = "الخصوصية والأمان والصلاحيات",
-        subtitleAr = "قفل التطبيق والخصوصية، إدارة الصلاحيات والأذونات",
+        titleAr = "الخصوصية والأمان والأذونات",
+        subtitleAr = "قفل التطبيق والخصوصية، إدارة الأذونات الموحّدة",
         parentCategory = HOME,
         searchKeywords = listOf("خصوصية", "أمان", "قفل", "صلاحيات", "أذونات", "pin", "بصمة", "نمط")
     ),
@@ -140,36 +134,13 @@ enum class SettingsDestination(
     ),
     PERMISSIONS(
         routeKey = "PERMISSIONS",
-        titleAr = "الصلاحيات والأذونات",
-        subtitleAr = "فحص مباشر لحالة كل صلاحية مع الشرح وإعدادات النظام",
+        titleAr = "الأذونات والصلاحيات",
+        subtitleAr = "فحص مباشر لحالة كل إذن منطبق على إصدار أندرويد في جهازك",
         parentCategory = PRIVACY_SECURITY_CAT,
         searchKeywords = listOf("إذن", "أذونات", "صلاحية", "صلاحيات", "موقع", "ظهور", "بطارية", "وصول", "إشعارات")
     ),
 
-    // 4. الإشعارات والتنبيهات
-    NOTIFICATIONS_CAT(
-        routeKey = "NOTIFICATIONS_CAT",
-        titleAr = "الإشعارات والتنبيهات",
-        subtitleAr = "الصوت والاهتزاز، فئات الإشعارات، أوقات الهدوء، قنوات النظام",
-        parentCategory = HOME,
-        searchKeywords = listOf("إشعار", "إشعارات", "تنبيه", "تنبيهات", "صوت", "اهتزاز", "أذان", "هدوء", "قنوات")
-    ),
-    SOUND(
-        routeKey = "SOUND",
-        titleAr = "الصوت والاهتزاز",
-        subtitleAr = "الأذان الافتراضي، أصوات التذكيرات، مستوى الصوت، الاهتزاز، المعاينة",
-        parentCategory = NOTIFICATIONS_CAT,
-        searchKeywords = listOf("صوت", "اهتزاز", "نغمة", "أذان", "مستوى الصوت", "كتم", "معاينة")
-    ),
-    NOTIFICATIONS(
-        routeKey = "NOTIFICATIONS",
-        titleAr = "الإشعارات والتنبيهات",
-        subtitleAr = "التحكم في جميع الفئات، أوقات الهدوء المتعددة، وإعدادات قنوات أندرويد",
-        parentCategory = NOTIFICATIONS_CAT,
-        searchKeywords = listOf("إشعار", "إشعارات", "تنبيه", "مجموعات", "هدوء", "عدّاد", "خصوصية شاشة القفل", "قناة")
-    ),
-
-    // 5. الوقت والتاريخ والتقويم
+    // 4. الوقت والتاريخ والتقويم
     TIME_CALENDAR_CAT(
         routeKey = "TIME_CALENDAR_CAT",
         titleAr = "الوقت والتاريخ والتقويم",
@@ -206,13 +177,13 @@ enum class SettingsDestination(
         searchKeywords = listOf("تفضيلات التقويم", "بداية الأسبوع", "السبت", "الأحد", "الإثنين", "مناسبات دينية", "أوقات", "كتل زمنية")
     ),
 
-    // 6. إعدادات سكينة
+    // 5. إعدادات سكينة
     SAKINAH_CAT(
         routeKey = "SAKINAH_CAT",
         titleAr = "إعدادات سكينة",
-        subtitleAr = "الإعدادات العامة، سلوك القفل، التطبيقات المحظورة، الهز، الأصوات، الصلاحيات",
+        subtitleAr = "الإعدادات العامة، سلوك القفل، التطبيقات المحظورة، الأصوات، الأذونات",
         parentCategory = HOME,
-        searchKeywords = listOf("سكينة", "تركيز", "قفل", "هز", "حظر", "تطبيقات", "مواقع", "صارم", "طوارئ")
+        searchKeywords = listOf("سكينة", "تركيز", "قفل", "حظر", "تطبيقات", "مواقع", "صارم", "طوارئ")
     ),
     SAKINAH_GENERAL(
         routeKey = "SAKINAH_GENERAL",
@@ -224,9 +195,9 @@ enum class SettingsDestination(
     SAKINAH_BEHAVIOR(
         routeKey = "SAKINAH_BEHAVIOR",
         titleAr = "سلوك القفل",
-        subtitleAr = "سياسة التطبيق الواحد، قفل النوافذ المتعددة، رمز الطوارئ، إشعار العداد",
+        subtitleAr = "سياسة التطبيق الواحد، قفل النوافذ المتعددة، ورمز الطوارئ",
         parentCategory = SAKINAH_CAT,
-        searchKeywords = listOf("سلوك القفل", "تطبيق واحد", "نوافذ", "متعددة", "صارم", "رمز طوارئ", "عداد")
+        searchKeywords = listOf("سلوك القفل", "تطبيق واحد", "نوافذ", "متعددة", "صارم", "رمز طوارئ")
     ),
     SAKINAH_BLOCKING(
         routeKey = "SAKINAH_BLOCKING",
@@ -235,26 +206,53 @@ enum class SettingsDestination(
         parentCategory = SAKINAH_CAT,
         searchKeywords = listOf("محظورة", "مسموح", "تطبيقات", "مواقع", "قائمة", "حظر")
     ),
-    SAKINAH_SHAKE(
-        routeKey = "SAKINAH_SHAKE",
-        titleAr = "الإيقاف بالهز",
-        subtitleAr = "تفعيل الإيقاف بهز الهاتف، عدد الهزات (الحد الأدنى 10)، الوضع الإلزامي",
-        parentCategory = SAKINAH_CAT,
-        searchKeywords = listOf("هز", "اهتزاز", "إيقاف بالهز", "هزات", "shake", "منبّه", "قفل")
-    ),
     SAKINAH_SOUNDS(
         routeKey = "SAKINAH_SOUNDS",
         titleAr = "أصوات وإشعارات سكينة",
-        subtitleAr = "أصوات بدء وانتهاء القفل المستقلة، المعاينة، الاهتزاز، وإشعار العد التنازلي",
+        subtitleAr = "أصوات بدء وانتهاء القفل المستقلة، المعاينة، الاهتزاز، وإشعار الوقت المتبقي",
         parentCategory = SAKINAH_CAT,
-        searchKeywords = listOf("أصوات سكينة", "بدء", "انتهاء", "إتمام", "إشعار سكينة", "عداد", "معاينة")
+        searchKeywords = listOf("أصوات سكينة", "بدء", "انتهاء", "إتمام", "إشعار سكينة", "عداد", "معاينة", "وقت متبقي")
     ),
     SAKINAH_PERMISSIONS(
         routeKey = "SAKINAH_PERMISSIONS",
-        titleAr = "صلاحيات وحماية سكينة",
+        titleAr = "أذونات وحماية سكينة",
         subtitleAr = "حالة إمكانية الوصول، الاستخدام، النوافذ العائمة، مسؤول الجهاز، والبطارية",
         parentCategory = SAKINAH_CAT,
-        searchKeywords = listOf("صلاحيات سكينة", "وصول", "استخدام", "نوافذ", "مسؤول الجهاز", "بطارية", "حماية")
+        searchKeywords = listOf("صلاحيات سكينة", "أذونات سكينة", "وصول", "استخدام", "نوافذ", "مسؤول الجهاز", "بطارية", "حماية")
+    ),
+
+    // 6. الإشعارات والتنبيهات
+    NOTIFICATIONS_CAT(
+        routeKey = "NOTIFICATIONS_CAT",
+        titleAr = "الإشعارات والتنبيهات",
+        subtitleAr = "فئات الإشعارات، أوقات الهدوء المتعددة، عدّاد الصلاة، وقنوات النظام",
+        parentCategory = HOME,
+        searchKeywords = listOf("إشعار", "إشعارات", "تنبيهات", "هدوء", "قنوات", "عدّاد", "خصوصية شاشة القفل")
+    ),
+    NOTIFICATIONS(
+        routeKey = "NOTIFICATIONS",
+        titleAr = "إدارة الإشعارات والفئات",
+        subtitleAr = "التحكم في جميع الفئات، أوقات الهدوء المتعددة، وإعدادات قنوات أندرويد",
+        parentCategory = NOTIFICATIONS_CAT,
+        searchKeywords = listOf("إشعار", "إشعارات", "مجموعات", "هدوء", "عدّاد", "خصوصية شاشة القفل", "قناة")
+    ),
+
+    // 7. إعدادات التنبيه (dedicated top-level category)
+    ALERT_SETTINGS_CAT(
+        routeKey = "ALERT_SETTINGS_CAT",
+        titleAr = "إعدادات التنبيه",
+        subtitleAr = "الصوت، المعاينة، الاهتزاز، نمط العرض، التكرار، الغفوة، والإيقاف بالهز",
+        parentCategory = HOME,
+        searchKeywords = listOf("تنبيه", "منبه", "رنين", "صوت", "معاينة", "اهتزاز", "تكرار", "غفوة", "هز", "إيقاف بالهز", "shake", "snooze", "repeat")
+    ),
+
+    // 8. الدعم الفني (dedicated top-level category)
+    SUPPORT_CAT(
+        routeKey = "SUPPORT_CAT",
+        titleAr = "الدعم الفني",
+        subtitleAr = "التواصل عبر تيليجرام ونسخ معلومات التطبيق والجهاز",
+        parentCategory = HOME,
+        searchKeywords = listOf("دعم", "فني", "مساعدة", "تواصل", "تيليجرام", "نسخ", "معلومات", "تشخيص", "telegram", "support")
     );
 
     companion object {
@@ -267,9 +265,11 @@ enum class SettingsDestination(
             APPEARANCE_CAT,
             DATA_BACKUP_CAT,
             PRIVACY_SECURITY_CAT,
-            NOTIFICATIONS_CAT,
             TIME_CALENDAR_CAT,
-            SAKINAH_CAT
+            SAKINAH_CAT,
+            NOTIFICATIONS_CAT,
+            ALERT_SETTINGS_CAT,
+            SUPPORT_CAT
         )
 
         fun childrenOf(category: SettingsDestination): List<SettingsDestination> =
@@ -278,10 +278,12 @@ enum class SettingsDestination(
         fun fromRouteKey(raw: String?): SettingsDestination {
             if (raw.isNullOrBlank()) return HOME
             val upper = raw.trim().uppercase()
-            // Legacy aliases kept safe
+            // Legacy aliases kept safe so deep links never crash
             return when (upper) {
                 "TIME_DATE" -> TIME_CALENDAR_CAT
                 "SAKINAH" -> SAKINAH_CAT
+                "SOUND", "SAKINAH_SHAKE" -> ALERT_SETTINGS_CAT
+                "FLOATING_BALL" -> APPEARANCE_CAT
                 else -> entries.firstOrNull { it.routeKey == upper } ?: HOME
             }
         }
@@ -296,14 +298,14 @@ enum class SettingsDestination(
         fun contextualDestinationForRoute(route: String?): SettingsDestination? {
             val base = route?.substringBefore("?")?.substringBefore("/") ?: return null
             return when (base) {
-                "home" -> HOME_NAV
+                "home" -> null
                 "prayer_hub", "obligatory_prayers", "sunnah_rawatib",
                 "eclipse_prayer", "istikhara_prayer", "duha_prayer" -> TIME_SETTINGS
                 "adhkar_hub", "mosque_adhkar_hub", "adhkar_list", "wadhkuru_allah", "tasbeeh" -> NOTIFICATIONS
                 "calendar" -> CALENDAR_PREFS
                 "tasks" -> NOTIFICATIONS
-                "appointments_hub", "normal_appointments", "occasions" -> NOTIFICATIONS
-                "medication" -> NOTIFICATIONS
+                "appointments_hub", "normal_appointments", "occasions" -> ALERT_SETTINGS_CAT
+                "medication" -> ALERT_SETTINGS_CAT
                 "financial" -> NOTIFICATIONS
                 "study" -> NOTIFICATIONS
                 "travel" -> NOTIFICATIONS
@@ -320,7 +322,6 @@ enum class SettingsDestination(
             ACCESSIBILITY -> Icons.Rounded.AccessibilityNew
             HOME_NAV -> Icons.Rounded.DashboardCustomize
             WIDGETS -> Icons.Rounded.Widgets
-            FLOATING_BALL -> Icons.Rounded.RadioButtonChecked
             DATA_BACKUP_CAT -> Icons.Rounded.Storage
             ABOUT -> Icons.Rounded.Info
             BACKUP -> Icons.Rounded.Backup
@@ -329,9 +330,6 @@ enum class SettingsDestination(
             PRIVACY_SECURITY_CAT -> Icons.Rounded.Security
             APP_LOCK -> Icons.Rounded.Lock
             PERMISSIONS -> Icons.Rounded.AdminPanelSettings
-            NOTIFICATIONS_CAT -> Icons.Rounded.Notifications
-            SOUND -> Icons.Rounded.VolumeUp
-            NOTIFICATIONS -> Icons.Rounded.NotificationsActive
             TIME_CALENDAR_CAT -> Icons.Rounded.Schedule
             TIME_SETTINGS -> Icons.Rounded.AccessTime
             DATE_SETTINGS -> Icons.Rounded.DateRange
@@ -341,9 +339,12 @@ enum class SettingsDestination(
             SAKINAH_GENERAL -> Icons.Rounded.Tune
             SAKINAH_BEHAVIOR -> Icons.Rounded.Shield
             SAKINAH_BLOCKING -> Icons.Rounded.AppBlocking
-            SAKINAH_SHAKE -> Icons.Rounded.Vibration
             SAKINAH_SOUNDS -> Icons.Rounded.MusicNote
             SAKINAH_PERMISSIONS -> Icons.Rounded.VerifiedUser
+            NOTIFICATIONS_CAT -> Icons.Rounded.Notifications
+            NOTIFICATIONS -> Icons.Rounded.NotificationsActive
+            ALERT_SETTINGS_CAT -> Icons.Rounded.Alarm
+            SUPPORT_CAT -> Icons.Rounded.SupportAgent
             HOME -> Icons.Rounded.Settings
         }
 

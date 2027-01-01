@@ -80,7 +80,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BackupSyncIdentityEntity::class,
         BackupRecoveryJournalEntity::class
     ],
-    version = 15,
+    version = 17,
     exportSchema = false
 )
 abstract class MawaqeetDatabase : RoomDatabase() {
@@ -1177,7 +1177,7 @@ abstract class MawaqeetDatabase : RoomDatabase() {
                     "floatingBallSmartTapAction TEXT NOT NULL DEFAULT 'RADIAL'",
                     "floatingBallSmartDoubleTapAction TEXT NOT NULL DEFAULT 'LAST_MODULE'",
                     "floatingBallSmartLongPressAction TEXT NOT NULL DEFAULT 'HIDE_TEMP'",
-                    "floatingBallModulesCsv TEXT NOT NULL DEFAULT '${AppSettingsEntity.DEFAULT_FLOATING_BALL_MODULES_CSV}'",
+                    "floatingBallModulesCsv TEXT NOT NULL DEFAULT 'TASBEEH,NOTES,ADHKAR,PRAYER,TASKS,CALENDAR,SAKINAH,APPOINTMENTS'",
                     "floatingBallSizeDp REAL NOT NULL DEFAULT 56.0",
                     "floatingBallNormalAlpha REAL NOT NULL DEFAULT 0.94",
                     "floatingBallIdleAlpha REAL NOT NULL DEFAULT 0.58",
@@ -1229,6 +1229,293 @@ abstract class MawaqeetDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v15 -> v16: Non-destructive migration adding floatingBallScope so users can run
+         * Mawaqeet Floating Ball strictly inside the app (no overlay permission needed) or
+         * outside the app via SYSTEM_ALERT_WINDOW.
+         */
+        val MIGRATION_15_16: Migration = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN floatingBallScope TEXT NOT NULL DEFAULT 'OUTSIDE_APP'")
+            }
+        }
+
+        /**
+         * v16 -> v17: Non-destructive API 26+ (SQLite 3.18 safe, no DROP COLUMN) migration:
+         * - Completely removes legacy Floating Ball columns from `app_settings` via table recreation
+         *   while preserving 100% of all retained user settings and data across every table.
+         * - Adds global alarm repeat duration, repeat count, snooze interval/count, volume-button
+         *   snooze, default presentation mode, and default vibrate columns.
+         * - Adds per-reminder override columns on `calendar_events`, `occasions`, `medications`,
+         *   and `medication_reminders`.
+         */
+        val MIGRATION_16_17: Migration = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingCols = mutableSetOf<String>()
+                db.query("PRAGMA table_info(app_settings)").use { cursor ->
+                    val nameIdx = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIdx >= 0) existingCols += cursor.getString(nameIdx)
+                    }
+                }
+
+                val targetCols = listOf(
+                    "id", "onboardingCompleted", "onboardingStep", "isDarkMode", "themeMode",
+                    "highContrast", "cardStyle", "cornerRadiusDp", "appBgMode", "appBgColorHex",
+                    "fontKey", "textSizeMode", "textScaleDelta", "spacingMode", "hapticsEnabled",
+                    "soundsEnabled", "globalSoundVolume", "customSoundUri", "use24Hour",
+                    "primaryCalendarSystem", "dateFormatPattern", "hijriOffset", "weekStartDay",
+                    "cityNameAr", "cityNameEn", "countryNameAr", "countryNameEn", "adminRegion",
+                    "geoNameId", "latitude", "longitude", "locationSelected", "locationPinned",
+                    "gpsEnabled", "autoCityUpdateEnabled", "manualTimeZoneEnabled", "timeZoneId",
+                    "calculationMethod", "madhhab", "highLatitudeRule", "prayerSnoozeEnabled",
+                    "defaultSnoozeMinutes", "persistentPrayerNotifEnabled",
+                    "alarmShakeToDismissEnabled", "alarmShakeCountRequired", "alarmShakeOnlyGlobal",
+                    "alarmRepeatDurationMinutes", "alarmRepeatCount", "alarmSnoozeMinutes",
+                    "alarmSnoozeMaxCount", "alarmVolumeButtonSnoozeEnabled",
+                    "alarmVolumeButtonSnoozeMinutes", "alarmDefaultPresentationMode",
+                    "alarmDefaultVibrateEnabled", "globalNotifsEnabled", "quietHoursEnabled",
+                    "quietHoursStart", "quietHoursEnd", "quietHoursExemptCsv",
+                    "hideSensitiveNotifContent", "announcementsEnabled",
+                    "morningAdhkarReminderEnabled", "morningAdhkarReminderTime",
+                    "eveningAdhkarReminderEnabled", "eveningAdhkarReminderTime",
+                    "homeGridLayout", "homeOrderCsv", "bottomNavCsv", "homeCarouselEnabled",
+                    "homeCarouselCategoriesCsv", "homeCarouselShowIndicators", "homeCarouselMaxItems",
+                    "lastCalendarType", "defaultCalendarType", "traditionalCalendarView",
+                    "timeBlockCalendarView", "showReligiousOccasions", "calendarPastRetentionMode",
+                    "calendarPastRetentionDays", "timeBlockStartHour", "timeBlockEndHour",
+                    "calendarSplitRatio", "calendarSplitMode", "appointmentViewStyle",
+                    "retainOccasionHistory", "occasionHistoryPromptShown", "retainFinancialHistory",
+                    "financialHistoryPromptShown", "retainTravelHistory", "notesViewMode",
+                    "notesSortMode", "showNotesTrashOnHome", "tasksDefaultView",
+                    "tasksOverduePolicy", "tasbeehDisplayStyle", "overlayEnabled",
+                    "overlayPosition", "overlayDirection", "overlayIntervalMinutes",
+                    "overlayDurationSeconds", "overlayFontSizeStep", "overlayAlpha",
+                    "overlayLongTextMode", "overlaySoundEnabled", "overlaySoundKey",
+                    "overlaySoundUri", "overlaySoundVolume", "overlayHapticEnabled",
+                    "overlayAllowFullscreen", "overlayOrderMode", "shakeMinCount",
+                    "sakinahEnabled", "sakinahSessionDisplayStyle", "sakinahBlockDisplayStyle",
+                    "sakinahBlockPhrase", "sakinahFavAppsCsv", "sakinahSoundEnabled",
+                    "sakinahHapticEnabled", "sakinahEmergencyPinHash", "sakinahLockName",
+                    "sakinahCountdownNotifEnabled", "sakinahStartSoundEnabled",
+                    "sakinahStartSoundKey", "sakinahCompleteSoundEnabled",
+                    "sakinahCompleteSoundKey", "sakinahCompletionMessage",
+                    "sakinahSingleAppPolicyEnabled", "sakinahMultiWindowLockEnabled",
+                    "salawatDailyCount", "salawatDateIso", "ballighooItemIndex",
+                    "dhikrCardStepIndex", "dhikrCardStepCount", "dhikrCardCompleted",
+                    "appLockEnabled", "appLockMethod", "appLockPinHash", "appLockSalt",
+                    "appLockPatternHash", "appLockPatternSalt", "appLockTimeoutSeconds",
+                    "recentAppsPrivacyEnabled", "autoBackupEnabled", "autoBackupFreq",
+                    "autoBackupMode", "autoBackupTime", "autoBackupIntervalDays",
+                    "autoBackupUri", "autoBackupMaxCount", "autoBackupLastStatus",
+                    "autoBackupLastError", "autoBackupLastRunMillis", "lastBackupEpochMillis",
+                    "widgetDesignKey", "widgetTransparency", "widgetAccentKey",
+                    "widgetBgColorHex", "sakinahAutoLockDeviceOnStart", "backupLastSelectionJson",
+                    "supportTelegramUrl", "aboutVersion", "updatedAtMillis"
+                )
+
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS app_settings_new (
+                        id INTEGER NOT NULL PRIMARY KEY,
+                        onboardingCompleted INTEGER NOT NULL DEFAULT 0,
+                        onboardingStep INTEGER NOT NULL DEFAULT 0,
+                        isDarkMode INTEGER NOT NULL DEFAULT 0,
+                        themeMode TEXT NOT NULL DEFAULT 'LIGHT',
+                        highContrast INTEGER NOT NULL DEFAULT 0,
+                        cardStyle TEXT NOT NULL DEFAULT 'SOFT_SHADOWS',
+                        cornerRadiusDp REAL NOT NULL DEFAULT 18.0,
+                        appBgMode TEXT NOT NULL DEFAULT 'DEFAULT',
+                        appBgColorHex TEXT NOT NULL DEFAULT '',
+                        fontKey TEXT NOT NULL DEFAULT 'THMANYAH',
+                        textSizeMode TEXT NOT NULL DEFAULT 'MEDIUM',
+                        textScaleDelta REAL NOT NULL DEFAULT 0.0,
+                        spacingMode TEXT NOT NULL DEFAULT 'BALANCED',
+                        hapticsEnabled INTEGER NOT NULL DEFAULT 1,
+                        soundsEnabled INTEGER NOT NULL DEFAULT 1,
+                        globalSoundVolume REAL NOT NULL DEFAULT 0.85,
+                        customSoundUri TEXT,
+                        use24Hour INTEGER NOT NULL DEFAULT 0,
+                        primaryCalendarSystem TEXT NOT NULL DEFAULT 'HIJRI',
+                        dateFormatPattern TEXT NOT NULL DEFAULT 'd MMMM yyyy',
+                        hijriOffset INTEGER NOT NULL DEFAULT 0,
+                        weekStartDay INTEGER NOT NULL DEFAULT 6,
+                        cityNameAr TEXT NOT NULL DEFAULT '',
+                        cityNameEn TEXT NOT NULL DEFAULT '',
+                        countryNameAr TEXT NOT NULL DEFAULT '',
+                        countryNameEn TEXT NOT NULL DEFAULT '',
+                        adminRegion TEXT NOT NULL DEFAULT '',
+                        geoNameId INTEGER NOT NULL DEFAULT 0,
+                        latitude REAL NOT NULL DEFAULT 21.4225,
+                        longitude REAL NOT NULL DEFAULT 39.8262,
+                        locationSelected INTEGER NOT NULL DEFAULT 0,
+                        locationPinned INTEGER NOT NULL DEFAULT 0,
+                        gpsEnabled INTEGER NOT NULL DEFAULT 0,
+                        autoCityUpdateEnabled INTEGER NOT NULL DEFAULT 0,
+                        manualTimeZoneEnabled INTEGER NOT NULL DEFAULT 0,
+                        timeZoneId TEXT NOT NULL DEFAULT 'Asia/Riyadh',
+                        calculationMethod TEXT NOT NULL DEFAULT 'UMM_AL_QURA',
+                        madhhab TEXT NOT NULL DEFAULT 'SHAFI',
+                        highLatitudeRule TEXT NOT NULL DEFAULT 'MIDDLE_OF_THE_NIGHT',
+                        prayerSnoozeEnabled INTEGER NOT NULL DEFAULT 0,
+                        defaultSnoozeMinutes INTEGER NOT NULL DEFAULT 5,
+                        persistentPrayerNotifEnabled INTEGER NOT NULL DEFAULT 1,
+                        alarmShakeToDismissEnabled INTEGER NOT NULL DEFAULT 0,
+                        alarmShakeCountRequired INTEGER NOT NULL DEFAULT 10,
+                        alarmShakeOnlyGlobal INTEGER NOT NULL DEFAULT 0,
+                        alarmRepeatDurationMinutes INTEGER NOT NULL DEFAULT 10,
+                        alarmRepeatCount INTEGER NOT NULL DEFAULT 0,
+                        alarmSnoozeMinutes INTEGER NOT NULL DEFAULT 5,
+                        alarmSnoozeMaxCount INTEGER NOT NULL DEFAULT 3,
+                        alarmVolumeButtonSnoozeEnabled INTEGER NOT NULL DEFAULT 1,
+                        alarmVolumeButtonSnoozeMinutes INTEGER NOT NULL DEFAULT 5,
+                        alarmDefaultPresentationMode TEXT NOT NULL DEFAULT 'FULLSCREEN',
+                        alarmDefaultVibrateEnabled INTEGER NOT NULL DEFAULT 1,
+                        globalNotifsEnabled INTEGER NOT NULL DEFAULT 1,
+                        quietHoursEnabled INTEGER NOT NULL DEFAULT 0,
+                        quietHoursStart TEXT NOT NULL DEFAULT '22:00',
+                        quietHoursEnd TEXT NOT NULL DEFAULT '06:00',
+                        quietHoursExemptCsv TEXT NOT NULL DEFAULT 'PRAYER,MEDICATION,SAKINAH',
+                        hideSensitiveNotifContent INTEGER NOT NULL DEFAULT 0,
+                        announcementsEnabled INTEGER NOT NULL DEFAULT 0,
+                        morningAdhkarReminderEnabled INTEGER NOT NULL DEFAULT 0,
+                        morningAdhkarReminderTime TEXT NOT NULL DEFAULT '06:00',
+                        eveningAdhkarReminderEnabled INTEGER NOT NULL DEFAULT 0,
+                        eveningAdhkarReminderTime TEXT NOT NULL DEFAULT '17:00',
+                        homeGridLayout TEXT NOT NULL DEFAULT 'THREE_COL',
+                        homeOrderCsv TEXT NOT NULL DEFAULT '${AppSettingsEntity.DEFAULT_HOME_ORDER_CSV}',
+                        bottomNavCsv TEXT NOT NULL DEFAULT '${AppSettingsEntity.DEFAULT_BOTTOM_NAV_CSV}',
+                        homeCarouselEnabled INTEGER NOT NULL DEFAULT 1,
+                        homeCarouselCategoriesCsv TEXT NOT NULL DEFAULT '${AppSettingsEntity.DEFAULT_CAROUSEL_CATEGORIES_CSV}',
+                        homeCarouselShowIndicators INTEGER NOT NULL DEFAULT 1,
+                        homeCarouselMaxItems INTEGER NOT NULL DEFAULT 6,
+                        lastCalendarType INTEGER NOT NULL DEFAULT 0,
+                        defaultCalendarType INTEGER NOT NULL DEFAULT 0,
+                        traditionalCalendarView TEXT NOT NULL DEFAULT 'MONTH',
+                        timeBlockCalendarView TEXT NOT NULL DEFAULT 'WEEK',
+                        showReligiousOccasions INTEGER NOT NULL DEFAULT 1,
+                        calendarPastRetentionMode TEXT NOT NULL DEFAULT 'RETAIN_ALL',
+                        calendarPastRetentionDays INTEGER NOT NULL DEFAULT 90,
+                        timeBlockStartHour INTEGER NOT NULL DEFAULT 0,
+                        timeBlockEndHour INTEGER NOT NULL DEFAULT 24,
+                        calendarSplitRatio REAL NOT NULL DEFAULT 0.48,
+                        calendarSplitMode TEXT NOT NULL DEFAULT 'BOTH',
+                        appointmentViewStyle TEXT NOT NULL DEFAULT 'TIMELINE',
+                        retainOccasionHistory INTEGER NOT NULL DEFAULT 0,
+                        occasionHistoryPromptShown INTEGER NOT NULL DEFAULT 0,
+                        retainFinancialHistory INTEGER NOT NULL DEFAULT 0,
+                        financialHistoryPromptShown INTEGER NOT NULL DEFAULT 0,
+                        retainTravelHistory INTEGER NOT NULL DEFAULT 0,
+                        notesViewMode TEXT NOT NULL DEFAULT 'GRID',
+                        notesSortMode TEXT NOT NULL DEFAULT 'MODIFIED',
+                        showNotesTrashOnHome INTEGER NOT NULL DEFAULT 0,
+                        tasksDefaultView TEXT NOT NULL DEFAULT 'LIST',
+                        tasksOverduePolicy TEXT NOT NULL DEFAULT 'KEEP_OVERDUE',
+                        tasbeehDisplayStyle TEXT NOT NULL DEFAULT 'CIRCULAR',
+                        overlayEnabled INTEGER NOT NULL DEFAULT 0,
+                        overlayPosition TEXT NOT NULL DEFAULT 'TOP',
+                        overlayDirection TEXT NOT NULL DEFAULT 'FROM_TOP',
+                        overlayIntervalMinutes INTEGER NOT NULL DEFAULT 15,
+                        overlayDurationSeconds INTEGER NOT NULL DEFAULT 15,
+                        overlayFontSizeStep INTEGER NOT NULL DEFAULT 2,
+                        overlayAlpha REAL NOT NULL DEFAULT 0.92,
+                        overlayLongTextMode TEXT NOT NULL DEFAULT 'EXPAND',
+                        overlaySoundEnabled INTEGER NOT NULL DEFAULT 0,
+                        overlaySoundKey TEXT NOT NULL DEFAULT 'SOFT_CHIME',
+                        overlaySoundUri TEXT,
+                        overlaySoundVolume REAL NOT NULL DEFAULT 0.7,
+                        overlayHapticEnabled INTEGER NOT NULL DEFAULT 0,
+                        overlayAllowFullscreen INTEGER NOT NULL DEFAULT 0,
+                        overlayOrderMode TEXT NOT NULL DEFAULT 'APP_ORDER',
+                        shakeMinCount INTEGER NOT NULL DEFAULT 10,
+                        sakinahEnabled INTEGER NOT NULL DEFAULT 1,
+                        sakinahSessionDisplayStyle TEXT NOT NULL DEFAULT 'CARDS',
+                        sakinahBlockDisplayStyle TEXT NOT NULL DEFAULT 'FULLSCREEN',
+                        sakinahBlockPhrase TEXT NOT NULL DEFAULT 'توقف قليلاً وركّز على ما ينفعك',
+                        sakinahFavAppsCsv TEXT NOT NULL DEFAULT '',
+                        sakinahSoundEnabled INTEGER NOT NULL DEFAULT 1,
+                        sakinahHapticEnabled INTEGER NOT NULL DEFAULT 1,
+                        sakinahEmergencyPinHash TEXT,
+                        sakinahLockName TEXT NOT NULL DEFAULT 'جلسة سكينة',
+                        sakinahCountdownNotifEnabled INTEGER NOT NULL DEFAULT 0,
+                        sakinahStartSoundEnabled INTEGER NOT NULL DEFAULT 1,
+                        sakinahStartSoundKey TEXT NOT NULL DEFAULT 'GENTLE_FOCUS_START',
+                        sakinahCompleteSoundEnabled INTEGER NOT NULL DEFAULT 1,
+                        sakinahCompleteSoundKey TEXT NOT NULL DEFAULT 'GENTLE_FOCUS_COMPLETE',
+                        sakinahCompletionMessage TEXT NOT NULL DEFAULT 'أحسنت، لقد التزمت بالمدة التي حددتها لنفسك. يمكنك الآن متابعة يومك.',
+                        sakinahSingleAppPolicyEnabled INTEGER NOT NULL DEFAULT 1,
+                        sakinahMultiWindowLockEnabled INTEGER NOT NULL DEFAULT 1,
+                        salawatDailyCount INTEGER NOT NULL DEFAULT 0,
+                        salawatDateIso TEXT NOT NULL DEFAULT '',
+                        ballighooItemIndex INTEGER NOT NULL DEFAULT 0,
+                        dhikrCardStepIndex INTEGER NOT NULL DEFAULT 0,
+                        dhikrCardStepCount INTEGER NOT NULL DEFAULT 0,
+                        dhikrCardCompleted INTEGER NOT NULL DEFAULT 0,
+                        appLockEnabled INTEGER NOT NULL DEFAULT 0,
+                        appLockMethod TEXT NOT NULL DEFAULT 'PIN',
+                        appLockPinHash TEXT,
+                        appLockSalt TEXT,
+                        appLockPatternHash TEXT,
+                        appLockPatternSalt TEXT,
+                        appLockTimeoutSeconds INTEGER NOT NULL DEFAULT 0,
+                        recentAppsPrivacyEnabled INTEGER NOT NULL DEFAULT 0,
+                        autoBackupEnabled INTEGER NOT NULL DEFAULT 0,
+                        autoBackupFreq TEXT NOT NULL DEFAULT 'WEEKLY',
+                        autoBackupMode TEXT NOT NULL DEFAULT 'FIXED_TIME',
+                        autoBackupTime TEXT NOT NULL DEFAULT '03:00',
+                        autoBackupIntervalDays INTEGER NOT NULL DEFAULT 7,
+                        autoBackupUri TEXT,
+                        autoBackupMaxCount INTEGER NOT NULL DEFAULT 0,
+                        autoBackupLastStatus TEXT NOT NULL DEFAULT '',
+                        autoBackupLastError TEXT NOT NULL DEFAULT '',
+                        autoBackupLastRunMillis INTEGER NOT NULL DEFAULT 0,
+                        lastBackupEpochMillis INTEGER NOT NULL DEFAULT 0,
+                        widgetDesignKey TEXT NOT NULL DEFAULT 'CLASSIC',
+                        widgetTransparency REAL NOT NULL DEFAULT 0.92,
+                        widgetAccentKey TEXT NOT NULL DEFAULT 'IDENTITY',
+                        widgetBgColorHex TEXT NOT NULL DEFAULT '',
+                        sakinahAutoLockDeviceOnStart INTEGER NOT NULL DEFAULT 1,
+                        backupLastSelectionJson TEXT NOT NULL DEFAULT '',
+                        supportTelegramUrl TEXT NOT NULL DEFAULT '',
+                        aboutVersion TEXT NOT NULL DEFAULT '1.0.0',
+                        updatedAtMillis INTEGER NOT NULL DEFAULT 0
+                    )"""
+                )
+
+                val copyCols = targetCols.filter { it in existingCols }
+                if (copyCols.isNotEmpty()) {
+                    val csv = copyCols.joinToString(", ")
+                    db.execSQL("INSERT INTO app_settings_new ($csv) SELECT $csv FROM app_settings")
+                }
+                db.execSQL("DROP TABLE app_settings")
+                db.execSQL("ALTER TABLE app_settings_new RENAME TO app_settings")
+
+                // Per-reminder override columns (safe ALTER ADD COLUMN)
+                val tableAdds = listOf(
+                    "calendar_events" to "repeatDurationMinutes INTEGER",
+                    "calendar_events" to "repeatCount INTEGER",
+                    "calendar_events" to "snoozeMinutes INTEGER",
+                    "calendar_events" to "snoozeMaxCount INTEGER",
+                    "occasions" to "shakeOnlyMode TEXT NOT NULL DEFAULT 'INHERIT'",
+                    "medications" to "shakeOnlyMode TEXT NOT NULL DEFAULT 'INHERIT'",
+                    "medication_reminders" to "shakeOnlyMode TEXT NOT NULL DEFAULT 'INHERIT'"
+                )
+                tableAdds.forEach { (table, colDef) ->
+                    val colName = colDef.substringBefore(" ")
+                    val hasTable = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name=?", arrayOf(table)).use { it.moveToFirst() }
+                    if (hasTable) {
+                        val cols = mutableSetOf<String>()
+                        db.query("PRAGMA table_info($table)").use { c ->
+                            val idx = c.getColumnIndex("name")
+                            while (c.moveToNext()) if (idx >= 0) cols += c.getString(idx)
+                        }
+                        if (colName !in cols) {
+                            db.execSQL("ALTER TABLE $table ADD COLUMN $colDef")
+                        }
+                    }
+                }
+            }
+        }
+
         @Volatile
         private var INSTANCE: MawaqeetDatabase? = null
 
@@ -1253,7 +1540,9 @@ abstract class MawaqeetDatabase : RoomDatabase() {
                         MIGRATION_11_12,
                         MIGRATION_12_13,
                         MIGRATION_13_14,
-                        MIGRATION_14_15
+                        MIGRATION_14_15,
+                        MIGRATION_15_16,
+                        MIGRATION_16_17
                     )
                     .build()
                     .also { INSTANCE = it }

@@ -379,7 +379,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (widgetAppearanceChanged) {
                     com.example.platform.MawaqeetTasksWidget.requestRefresh(app)
                     com.example.platform.MawaqeetNotesWidget.requestRefresh(app)
+                    com.example.platform.MawaqeetAllNotesWidget.requestRefresh(app)
+                    com.example.platform.MawaqeetCalendarWidget.requestRefresh(app)
                     com.example.platform.MawaqeetTasbihWidget.requestRefresh(app)
+                } else if (previousSettings.primaryCalendarSystem != updatedSettings.primaryCalendarSystem ||
+                    previousSettings.weekStartDay != updatedSettings.weekStartDay ||
+                    previousSettings.hijriOffset != updatedSettings.hijriOffset
+                ) {
+                    com.example.platform.MawaqeetCalendarWidget.requestRefresh(app)
                 }
             }
         }
@@ -822,6 +829,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val finalId = if (note.id == 0L) id else note.id
         ReminderReconciler.scheduleNote(scheduler, note.copy(id = finalId))
         com.example.platform.MawaqeetNotesWidget.requestRefresh(getApplication())
+        com.example.platform.MawaqeetAllNotesWidget.requestRefresh(getApplication())
         finalId
     }
     fun deleteNotePermanent(note: NoteEntity) = viewModelScope.launch {
@@ -829,11 +837,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         app.container.database.widgetNotePinDao().deletePinsForNote(note.id)
         repository.deleteNote(note)
         com.example.platform.MawaqeetNotesWidget.requestRefresh(getApplication())
+        com.example.platform.MawaqeetAllNotesWidget.requestRefresh(getApplication())
     }
     fun trashNotes(ids: List<Long>) = viewModelScope.launch {
         ids.forEach { ReminderReconciler.cancelNote(scheduler, it) }
         extRepository.trashNotes(ids)
         com.example.platform.MawaqeetNotesWidget.requestRefresh(getApplication())
+        com.example.platform.MawaqeetAllNotesWidget.requestRefresh(getApplication())
     }
     fun restoreNotes(ids: List<Long>) = viewModelScope.launch {
         extRepository.restoreNotes(ids)
@@ -842,6 +852,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .filter { it.id in restoredSet }
             .forEach { ReminderReconciler.scheduleNote(scheduler, it) }
         com.example.platform.MawaqeetNotesWidget.requestRefresh(getApplication())
+        com.example.platform.MawaqeetAllNotesWidget.requestRefresh(getApplication())
     }
     fun upsertNoteFolder(f: NoteFolderEntity) = viewModelScope.launch { extRepository.upsertNoteFolder(f) }
     fun deleteNoteFolder(f: NoteFolderEntity, trashNotes: Boolean) =

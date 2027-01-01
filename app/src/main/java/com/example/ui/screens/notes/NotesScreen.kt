@@ -751,6 +751,7 @@ private fun MawaqeetNoteCard(
                     is NoteBlock.TableBlock -> it.rows.isNotEmpty()
                     is NoteBlock.ChecklistBlock -> it.items.any { item -> item.text.isNotBlank() }
                     is NoteBlock.DrawingBlock -> it.strokes.isNotEmpty()
+                    is NoteBlock.ImageBlock -> it.localPath.isNotBlank()
                 }
             }.take(4)
 
@@ -812,6 +813,25 @@ private fun MawaqeetNoteCard(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (isDark) Color(0xFF281F1A) else Color.White.copy(alpha = 0.65f))
                         )
+                    }
+                    is NoteBlock.ImageBlock -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (isDark) Color.White.copy(alpha = 0.08f) else EspressoBrown.copy(alpha = 0.06f))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Icon(Icons.Rounded.Image, contentDescription = null, tint = tokens.goldText, modifier = Modifier.size(14.dp))
+                            Text(
+                                block.caption.trim().ifBlank { "صورة مرفقة" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.secondaryText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

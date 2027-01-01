@@ -154,6 +154,7 @@ object PdfExporter {
                 is NoteBlock.TableBlock -> it.rows.sumOf { r -> r.sumOf { c -> c.length } } + 80
                 is NoteBlock.ChecklistBlock -> it.items.sumOf { c -> c.text.length + 24 }
                 is NoteBlock.DrawingBlock -> if (it.strokes.isNotEmpty()) 450 else 0
+                is NoteBlock.ImageBlock -> 650
             }
         }
         val imageWeight = (imageAtts.size - missing).coerceAtLeast(0) * 650
@@ -668,21 +669,59 @@ object PdfExporter {
                             pc.y += boxH + 10f
                         }
                     }
+
+                    is NoteBlock.ImageBlock -> {
+                        val bmp = decodeDownsampledBitmap(block.localPath) ?: return@forEach
+                        try {
+                            val maxImgH = 340f
+                            val (drawW, drawH) = fitAspectRatio(bmp.width, bmp.height, CONTENT_WIDTH - 4f, maxImgH)
+                            val capText = block.caption.trim().takeIf { it.isNotBlank() }
+                            val capH = if (capText != null) 16f else 0f
+                            pc.ensureSpace(drawH + capH + 14f)
+                            val c = pc.canvas ?: return@forEach
+                            val left = MARGIN_H + (CONTENT_WIDTH - drawW) / 2f
+                            val dest = RectF(left, pc.y, left + drawW, pc.y + drawH)
+                            val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = palette.border
+                                style = Paint.Style.STROKE
+                                strokeWidth = 0.8f
+                            }
+                            c.drawBitmap(bmp, null, dest, Paint(Paint.FILTER_BITMAP_FLAG))
+                            c.drawRect(dest, framePaint)
+                            pc.y += drawH + 4f
+                            if (capText != null) {
+                                val capPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                                    color = palette.mutedText
+                                    textSize = 9f
+                                    typeface = regularTf
+                                }
+                                val cl = buildRtlLayout(capText, capPaint, CONTENT_WIDTH.toInt())
+                                c.save()
+                                c.translate(MARGIN_H, pc.y)
+                                cl.draw(c)
+                                c.restore()
+                                pc.y += cl.height + 8f
+                            } else {
+                                pc.y += 8f
+                            }
+                        } finally {
+                            bmp.recycle()
+                        }
+                    }
                 }
             }
 
-            // 2. Render real embedded images preserving aspect ratio (NO "(صورة)" placeholders!)
-            val imageAtts = attachments.filter { it.attachmentType == "IMAGE" }
+            // 2. Render any legacy images NOT already embedded as inline ImageBlocks (never print automatic filenames!)
+            val inlinePaths = document.blocks.filterIsInstance<NoteBlock.ImageBlock>().map { it.localPath }.toSet()
+            val inlineAttIds = document.blocks.filterIsInstance<NoteBlock.ImageBlock>().mapNotNull { it.attachmentId.takeIf { id -> id > 0L } }.toSet()
+            val imageAtts = attachments.filter {
+                it.attachmentType == "IMAGE" && it.localPath !in inlinePaths && it.id !in inlineAttIds
+            }
             val orderedIds = document.images.sortedBy { it.orderIndex }.map { it.attachmentId }
             val orderedImages = orderedIds.mapNotNull { id -> imageAtts.firstOrNull { it.id == id } } +
                 imageAtts.filterNot { it.id in orderedIds }
 
             if (orderedImages.isNotEmpty()) {
-                val capPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = palette.mutedText
-                    textSize = 9f
-                    typeface = regularTf
-                }
                 val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = palette.border
                     style = Paint.Style.STROKE
@@ -693,25 +732,13 @@ object PdfExporter {
                     try {
                         val maxImgH = 340f
                         val (drawW, drawH) = fitAspectRatio(bmp.width, bmp.height, CONTENT_WIDTH - 4f, maxImgH)
-                        val capText = att.displayName.takeIf { it.isNotBlank() }
-                        val capH = if (capText != null) 16f else 0f
-                        pc.ensureSpace(drawH + capH + 14f)
+                        pc.ensureSpace(drawH + 14f)
                         val c = pc.canvas ?: return@forEach
                         val left = MARGIN_H + (CONTENT_WIDTH - drawW) / 2f
                         val dest = RectF(left, pc.y, left + drawW, pc.y + drawH)
                         c.drawBitmap(bmp, null, dest, Paint(Paint.FILTER_BITMAP_FLAG))
                         c.drawRect(dest, framePaint)
-                        pc.y += drawH + 4f
-                        if (capText != null) {
-                            val cl = buildRtlLayout(capText, capPaint, CONTENT_WIDTH.toInt())
-                            c.save()
-                            c.translate(MARGIN_H, pc.y)
-                            cl.draw(c)
-                            c.restore()
-                            pc.y += cl.height + 8f
-                        } else {
-                            pc.y += 8f
-                        }
+                        pc.y += drawH + 10f
                     } finally {
                         bmp.recycle()
                     }

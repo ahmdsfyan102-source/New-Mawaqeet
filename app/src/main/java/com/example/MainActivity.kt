@@ -75,6 +75,8 @@ class MainActivity : FragmentActivity() {
             MawaqeetWidgetRenderer.updateAllWidgetsSuspend(applicationContext)
             com.example.platform.MawaqeetTasksWidget.requestRefresh(applicationContext)
             com.example.platform.MawaqeetNotesWidget.requestRefresh(applicationContext)
+            com.example.platform.MawaqeetAllNotesWidget.requestRefresh(applicationContext)
+            com.example.platform.MawaqeetCalendarWidget.requestRefresh(applicationContext)
             com.example.platform.MawaqeetTasbihWidget.requestRefresh(applicationContext)
         }
     }

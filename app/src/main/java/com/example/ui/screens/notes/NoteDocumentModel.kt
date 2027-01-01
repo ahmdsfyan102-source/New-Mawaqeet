@@ -184,6 +184,16 @@ sealed class NoteBlock(open val id: String) {
         override val id: String = newNoteElementId("drw"),
         val strokes: List<DrawingStroke> = emptyList()
     ) : NoteBlock(id)
+
+    data class ImageBlock(
+        override val id: String = newNoteElementId("img"),
+        val attachmentId: Long = 0L,
+        val localPath: String = "",
+        val caption: String = "",
+        val widthPercent: Float = 1.0f,
+        val rotationDegrees: Int = 0,
+        val cropToFill: Boolean = false
+    ) : NoteBlock(id)
 }
 
 fun newNoteElementId(prefix: String): String = "${prefix}_${UUID.randomUUID().toString().take(8)}"
@@ -626,6 +636,76 @@ data class NoteDocument(
         return copy(blocks = ensureLeadingAndTrailingText(updated)) to newTable
     }
 
+    /**
+     * Inserts an inline [NoteBlock.ImageBlock] directly at [cursorOffset] inside [targetBlockId],
+     * splitting any surrounding text & spans cleanly so the user can write before, after,
+     * and between images or insert tables around them.
+     */
+    fun insertImageAtCursor(
+        targetBlockId: String?,
+        cursorOffset: Int,
+        localPath: String,
+        attachmentId: Long = 0L,
+        caption: String = ""
+    ): Pair<NoteDocument, NoteBlock.ImageBlock> {
+        val newImage = NoteBlock.ImageBlock(
+            attachmentId = attachmentId,
+            localPath = localPath,
+            caption = caption
+        )
+        val idx = targetBlockId?.let { id -> blocks.indexOfFirst { it.id == id } } ?: -1
+        if (idx >= 0 && blocks[idx] is NoteBlock.TextBlock) {
+            val target = blocks[idx] as NoteBlock.TextBlock
+            val safeCut = cursorOffset.coerceIn(0, target.text.length)
+            val beforeText = target.text.substring(0, safeCut)
+            val afterText = target.text.substring(safeCut)
+            val cleanAfter = if (afterText.startsWith("\n")) afterText.substring(1) else afterText
+            val afterDelta = if (afterText.startsWith("\n")) 1 else 0
+            val (leftSpans, rightSpansRaw) = InlineSpanEngine.splitSpans(target.spans, target.text.length, safeCut)
+            val rightSpans = if (afterDelta > 0) {
+                InlineSpanEngine.normalize(
+                    rightSpansRaw.mapNotNull {
+                        val ns = (it.start - afterDelta).coerceAtLeast(0)
+                        val ne = it.end - afterDelta
+                        if (ne > ns) it.copy(start = ns, end = ne) else null
+                    },
+                    cleanAfter.length
+                )
+            } else {
+                rightSpansRaw
+            }
+            val cleanBefore = if (beforeText.endsWith("\n")) beforeText.dropLast(1) else beforeText
+            val adjustedLeft = InlineSpanEngine.normalize(leftSpans, cleanBefore.length)
+
+            val updated = mutableListOf<NoteBlock>()
+            updated.addAll(blocks.subList(0, idx))
+            updated.add(NoteBlock.TextBlock(id = target.id, text = cleanBefore, spans = adjustedLeft))
+            updated.add(newImage)
+            updated.add(NoteBlock.TextBlock(text = cleanAfter, spans = rightSpans))
+            if (idx + 1 < blocks.size) {
+                updated.addAll(blocks.subList(idx + 1, blocks.size))
+            }
+            return copy(blocks = ensureTrailingTextBlock(updated)) to newImage
+        }
+
+        val updated = blocks.toMutableList()
+        val insertPos = if (idx >= 0) idx + 1 else updated.size
+        updated.add(insertPos, newImage)
+        if (insertPos == updated.lastIndex || updated[insertPos + 1] !is NoteBlock.TextBlock) {
+            updated.add(insertPos + 1, NoteBlock.TextBlock())
+        }
+        return copy(blocks = ensureLeadingAndTrailingText(updated)) to newImage
+    }
+
+    fun updateImageBlock(
+        blockId: String,
+        transform: (NoteBlock.ImageBlock) -> NoteBlock.ImageBlock
+    ): NoteDocument = copy(
+        blocks = blocks.map { b ->
+            if (b is NoteBlock.ImageBlock && b.id == blockId) transform(b) else b
+        }
+    )
+
     /** Inserts an inline checklist block at cursor or appends cleanly. */
     fun insertChecklistBlockAt(targetBlockId: String?): NoteDocument {
         val newBlock = NoteBlock.ChecklistBlock()
@@ -821,6 +901,7 @@ data class NoteDocument(
             is NoteBlock.TableBlock -> b.rows.isNotEmpty()
             is NoteBlock.ChecklistBlock -> b.items.any { it.text.isNotBlank() }
             is NoteBlock.DrawingBlock -> b.strokes.isNotEmpty()
+            is NoteBlock.ImageBlock -> b.localPath.isNotBlank()
         }
     }
 
@@ -836,6 +917,7 @@ data class NoteDocument(
                 .joinToString("\n") { (if (it.checked) "☑ " else "☐ ") + it.text }
                 .takeIf { it.isNotBlank() }
             is NoteBlock.DrawingBlock -> if (b.strokes.isNotEmpty()) "[رسم]" else null
+            is NoteBlock.ImageBlock -> b.caption.trim().takeIf { it.isNotBlank() }
         }
     }.joinToString("\n")
 
@@ -913,6 +995,15 @@ data class NoteDocument(
                 is NoteBlock.DrawingBlock -> {
                     obj.put("type", "DRAWING")
                     obj.put("strokes", strokesToJsonArray(block.strokes))
+                }
+                is NoteBlock.ImageBlock -> {
+                    obj.put("type", "IMAGE")
+                    obj.put("attachmentId", block.attachmentId)
+                    obj.put("localPath", block.localPath)
+                    obj.put("caption", block.caption)
+                    obj.put("widthPercent", block.widthPercent.toDouble())
+                    obj.put("rotationDegrees", block.rotationDegrees)
+                    obj.put("cropToFill", block.cropToFill)
                 }
             }
             blocksArr.put(obj)
@@ -1088,6 +1179,22 @@ data class NoteDocument(
                         val stArr = bo.optJSONArray("strokes") ?: JSONArray()
                         val strokes = parseStrokesArray(stArr)
                         if (strokes.isNotEmpty()) blocks.add(NoteBlock.DrawingBlock(id = id, strokes = strokes))
+                    }
+                    "IMAGE" -> {
+                        val path = bo.optString("localPath", "")
+                        if (path.isNotBlank()) {
+                            blocks.add(
+                                NoteBlock.ImageBlock(
+                                    id = id,
+                                    attachmentId = bo.optLong("attachmentId", 0L),
+                                    localPath = path,
+                                    caption = bo.optString("caption", ""),
+                                    widthPercent = bo.optDouble("widthPercent", 1.0).toFloat().coerceIn(0.35f, 1.0f),
+                                    rotationDegrees = ((bo.optInt("rotationDegrees", 0) % 360) + 360) % 360,
+                                    cropToFill = bo.optBoolean("cropToFill", false)
+                                )
+                            )
+                        }
                     }
                 }
             }

@@ -108,14 +108,50 @@ object SakinahSoundEffects {
         return out
     }
 
+    @Volatile
+    private var activeJob: kotlinx.coroutines.Job? = null
+    @Volatile
+    private var activeTrack: AudioTrack? = null
+
+    fun stop() {
+        activeJob?.cancel()
+        activeJob = null
+        val t = activeTrack
+        activeTrack = null
+        if (t != null) {
+            runCatching { t.pause() }
+            runCatching { t.flush() }
+            runCatching { t.stop() }
+            runCatching { t.release() }
+        }
+    }
+
     private fun playPresetAsync(context: Context, preset: TonePreset, volume: Float) {
-        if (preset.key == KEY_SILENT || preset.notesHz.isEmpty()) return
-        scope.launch {
-            runCatching {
+        if (preset.key == KEY_SILENT || preset.notesHz.isEmpty()) {
+            stop()
+            return
+        }
+        stop()
+        val appCtx = context.applicationContext
+        activeJob = scope.launch {
+            var track: AudioTrack? = null
+            try {
                 val pcm = synthesizePcm16(preset, volume)
                 if (pcm.isEmpty()) return@launch
+
+                val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+                val notifMuted = runCatching {
+                    am?.getStreamVolume(android.media.AudioManager.STREAM_NOTIFICATION) == 0
+                }.getOrDefault(false)
+
+                // Use USAGE_MEDIA fallback when notification stream is muted so user previews stay audible.
+                val usage = if (notifMuted) {
+                    AudioAttributes.USAGE_MEDIA
+                } else {
+                    AudioAttributes.USAGE_NOTIFICATION_EVENT
+                }
                 val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                    .setUsage(usage)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
                 val format = AudioFormat.Builder()
@@ -123,27 +159,48 @@ object SakinahSoundEffects {
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
-                val byteLen = pcm.size * 2
-                val builder = AudioTrack.Builder()
+                val minBuf = AudioTrack.getMinBufferSize(
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                ).coerceAtLeast(4096)
+                val byteLen = (pcm.size * 2).coerceAtLeast(minBuf)
+
+                val created = AudioTrack.Builder()
                     .setAudioAttributes(attrs)
                     .setAudioFormat(format)
                     .setBufferSizeInBytes(byteLen)
                     .setTransferMode(AudioTrack.MODE_STATIC)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+                    .build()
+                track = created
+                if (created.state != AudioTrack.STATE_INITIALIZED) {
+                    Log.w(TAG, "AudioTrack failed to initialize for preset=${preset.key}")
+                    return@launch
                 }
-                val track = builder.build()
-                try {
-                    track.write(pcm, 0, pcm.size)
-                    track.play()
-                    val sleepMs = ((pcm.size.toLong() * 1000L) / SAMPLE_RATE) + 120L
-                    Thread.sleep(sleepMs)
-                } finally {
+                activeTrack = created
+                val written = created.write(pcm, 0, pcm.size)
+                if (written <= 0) {
+                    Log.w(TAG, "AudioTrack write returned $written for preset=${preset.key}")
+                    return@launch
+                }
+                created.setVolume(volume.coerceIn(0.1f, 1.0f))
+                created.play()
+                val sleepMs = ((pcm.size.toLong() * 1000L) / SAMPLE_RATE) + 180L
+                kotlinx.coroutines.delay(sleepMs)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                Log.w(TAG, "Unable to play Sakinah tone preset=${preset.key}", err)
+            } finally {
+                if (activeTrack === track) {
+                    activeTrack = null
+                }
+                if (track != null) {
+                    runCatching { track.pause() }
+                    runCatching { track.flush() }
                     runCatching { track.stop() }
                     runCatching { track.release() }
                 }
-            }.onFailure { err ->
-                Log.w(TAG, "Unable to play Sakinah tone preset=${preset.key}", err)
             }
         }
     }

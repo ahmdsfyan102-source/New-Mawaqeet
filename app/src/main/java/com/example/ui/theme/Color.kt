@@ -23,18 +23,18 @@ val MutedGoldTextDay = Color(0xFF785212) // Accessible text/icon gold on light i
 val MutedGoldLight = Color(0xFFD8AE62)
 val MutedGoldContainer = Color(0xFFF2E4C8)
 
-// Night Mode Palette (centralized, verified WCAG AA contrast on dark espresso surfaces)
-val NightBackground = Color(0xFF17110E)    // Deep espresso base so cards separate clearly
-val NightSurface = Color(0xFF221915)       // Bottom bar, sheets, secondary containers
-val NightCard = Color(0xFF2C221D)          // Standard cards
-val NightCardElevated = Color(0xFF3A2D26)  // Elevated cards, dialogs, pickers, inputs
-val NightOutline = Color(0xFF8C7567)       // >=3.0:1 borders/outlines even on elevated cards
-val NightTextPrimary = Color(0xFFF8F2EA)   // >12:1 on NightCardElevated
-val NightTextSecondary = Color(0xFFE0D2C4) // >8.8:1 on NightCardElevated
-val NightTextMuted = Color(0xFFC5B4A5)     // >6.5:1 on NightCardElevated
-val NightGold = Color(0xFFE6BA65)          // Warm luminous gold for active buttons & indicators
-val NightGoldText = Color(0xFFF3CF82)      // >8.9:1 on NightCardElevated
-val NightGoldContainer = Color(0xFF523C1E) // Distinct selected container/pill in dark mode
+// Night Mode Palette (centralized, verified WCAG AA+ contrast & crisp surface separation)
+val NightBackground = Color(0xFF120E0C)    // Deep warm espresso canvas so cards separate unmistakably
+val NightSurface = Color(0xFF1B1512)       // Bottom bar, sheets, secondary containers
+val NightCard = Color(0xFF261E1A)          // Standard cards clearly distinct from background
+val NightCardElevated = Color(0xFF332822)  // Elevated cards, dialogs, pickers, inputs
+val NightOutline = Color(0xFF9A8374)       // High-clarity borders/dividers/switches on dark surfaces
+val NightTextPrimary = Color(0xFFFAF4EC)   // Crisp primary text (>13:1 on NightCardElevated)
+val NightTextSecondary = Color(0xFFE5D7C9) // Clear secondary hierarchy (>9.5:1 on NightCardElevated)
+val NightTextMuted = Color(0xFFCCBBAE)     // Legible supporting labels (>7.2:1 on NightCardElevated)
+val NightGold = Color(0xFFECC26C)          // Luminous warm gold for active buttons, sliders & switches
+val NightGoldText = Color(0xFFF7D58B)      // Accessible gold text/icons (>10:1 on NightCardElevated)
+val NightGoldContainer = Color(0xFF5B421F) // Distinct selected container/pill in dark mode
 
 // High-Contrast overrides
 val HighContrastLightBg = Color(0xFFF7F2EA)

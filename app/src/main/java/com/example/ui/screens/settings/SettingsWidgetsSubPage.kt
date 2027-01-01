@@ -86,11 +86,7 @@ internal fun WidgetsSubPage(
     }
     val opacityPercent = (settings.widgetTransparency.coerceIn(0.50f, 1.0f) * 100).toInt()
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding),
-        contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    SettingsSectionList {
         item { SubPageHeader("الويدجات", onBack) }
 
         // Style selection (NO preview images)

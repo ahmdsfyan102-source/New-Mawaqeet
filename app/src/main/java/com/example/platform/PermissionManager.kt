@@ -340,6 +340,19 @@ object PermissionManager {
     private const val PREFS_NAME = "mawaqeet_permission_state"
     private const val KEY_LAST_GRANTED_PREFIX = "was_granted_"
 
+    fun isApplicable(
+        spec: PermissionSpec,
+        apiLevel: Int = Build.VERSION.SDK_INT
+    ): Boolean = apiLevel >= spec.minApiLevel
+
+    fun checkApplicable(
+        context: Context,
+        apiLevel: Int = Build.VERSION.SDK_INT
+    ): List<PermissionStatusEntry> =
+        PermissionCatalog.allSpecs
+            .filter { isApplicable(it, apiLevel) }
+            .map { check(context, it.id, apiLevel) }
+
     fun checkAll(
         context: Context,
         apiLevel: Int = Build.VERSION.SDK_INT
