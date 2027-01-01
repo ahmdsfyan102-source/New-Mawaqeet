@@ -96,8 +96,8 @@ enum class BackupCategoryId(
     ),
     SETTINGS(
         key = "SETTINGS",
-        titleAr = "الإعدادات والمظهر وكرة مواقيت",
-        descriptionAr = "المظهر، الخطوط، التوقيت، الويدجات، إعدادات كرة مواقيت",
+        titleAr = "الإعدادات والمظهر",
+        descriptionAr = "المظهر، الخطوط، التوقيت، الويدجات والإعدادات العامة",
         tables = listOf("app_settings")
     );
 
@@ -126,6 +126,7 @@ enum class BackupCategoryId(
             return runCatching {
                 val arr = JSONArray(json)
                 val out = mutableSetOf<BackupCategoryId>()
+                if (arr.length() == 0) return emptySet()
                 for (i in 0 until arr.length()) {
                     fromKey(arr.optString(i))?.let { out.add(it) }
                 }
@@ -154,7 +155,7 @@ enum class BackupCategoryId(
                 notes.add("تنبيه: لم يتم تحديد «الإشعارات والأصوات المخصصة»؛ قد تعود التنبيهات ذات النغمات المخصصة للنغمة الافتراضية.")
             }
             if (BackupCategoryId.NOTES in selected && BackupCategoryId.SETTINGS !in selected) {
-                notes.add("ملاحظة: إعدادات مظهر كرة مواقيت والخطوط محفوظة ضمن «الإعدادات والمظهر وكرة مواقيت».")
+                notes.add("ملاحظة: إعدادات المظهر والخطوط محفوظة ضمن فئة «الإعدادات والمظهر».")
             }
             return notes
         }
