@@ -48,7 +48,8 @@ internal val PRIMARY_TAB_ROOTS = setOf(
 internal fun NavController.navigatePrimaryTab(target: String) {
     if (target !in PRIMARY_TAB_ROOTS) return
     val currentRoute = currentDestination?.route
-    val isAlreadyOnTarget = currentRoute == target ||
+    val normalizedCurrentRoute = currentRoute?.substringBefore("?")
+    val isAlreadyOnTarget = normalizedCurrentRoute == target ||
         (target == "settings" && currentRoute?.startsWith("settings?") == true)
     if (isAlreadyOnTarget) {
         if (target == "settings" && currentRoute != "settings") {
