@@ -212,6 +212,7 @@ class FloatingAndBackupRegressionTest {
 
         val subset = setOf(BackupCategoryId.NOTES, BackupCategoryId.TRIPS)
         assertEquals(subset, BackupCategoryId.parseSelection(BackupCategoryId.serializeSelection(subset)))
+        assertEquals(emptySet<BackupCategoryId>(), BackupCategoryId.parseSelection("[]"))
 
         val disclosures = BackupCategoryId.resolveDependencyDisclosures(setOf(BackupCategoryId.TASKS))
         assertTrue(disclosures.any { it.contains("الأصوات") })
