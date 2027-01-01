@@ -190,16 +190,14 @@ fun MawaqeetTopBar(
                     text = title,
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 2
                 )
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.labelSmall,
                         color = tokens.secondaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        maxLines = 2
                     )
                 }
             }
@@ -311,7 +309,7 @@ fun MawaqeetFloatingBottomBar(
                                 color = tint,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false
                             )
                         }
                     }
@@ -487,9 +485,7 @@ fun NearestEventCard(
                     Text(
                         text = eventTitle,
                         style = MaterialTheme.typography.titleSmall,
-                        color = contentColor.copy(alpha = 0.94f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        color = contentColor.copy(alpha = 0.94f)
                     )
                     if (!eventDateTime.isNullOrBlank()) {
                         Text(

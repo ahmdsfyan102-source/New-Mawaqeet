@@ -1,9 +1,14 @@
 package com.example.ui.screens.tasbeeh
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -21,15 +26,23 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.TasbeehEntity
 import com.example.platform.AudioPreviewPlayer
@@ -38,6 +51,8 @@ import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.mawaqeetBottomClearance
 import com.example.ui.theme.*
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 @Composable
 fun TasbeehScreen(
@@ -130,7 +145,8 @@ fun TasbeehScreen(
                     listOf(
                         "CIRCULAR" to "زر دائري كبير",
                         "AREA" to "مساحة نقر واسعة",
-                        "BEADS" to "خرزات إلكترونية تفاعلية"
+                        "BEADS" to "خرزات إلكترونية تفاعلية",
+                        "REALISTIC_BEAD" to "الخرز الواقعي"
                     ).forEach { (key, lbl) ->
                         val active = settings.tasbeehDisplayStyle == key
                         MawaqeetCard(
@@ -411,6 +427,19 @@ fun TasbeehScreen(
                                 )
                             }
                         }
+                        "REALISTIC_BEAD" -> {
+                            RealisticBeadTasbeehView(
+                                item = item,
+                                accent = accent,
+                                accentText = accentText,
+                                onCountDelta = { delta ->
+                                    HapticsHelper.lightTap(context, item.hapticEnabled && tokens.hapticsEnabled)
+                                    if (delta > 0) audioPlayer.playSoftClick(item.soundEnabled && tokens.soundsEnabled)
+                                    onCountDelta(item.id, delta)
+                                },
+                                modifier = Modifier.weight(1f).fillMaxWidth()
+                            )
+                        }
                         else -> {
                             Box(
                                 modifier = Modifier
@@ -599,3 +628,238 @@ class BeadsSwipeTracker(private val thresholdPx: Float = 42f) {
         didCountThisSwipe = false
     }
 }
+
+/**
+ * Gesture state machine for the Realistic Bead Tasbih mode:
+ * - Strictly ONE count per completed vertical drag gesture once [thresholdPx] is reached.
+ * - No double-count when a tap fires immediately after a drag release.
+ * - Minimum cooldown guard against rapid accidental double-fires.
+ */
+class RealisticBeadGestureTracker(
+    private val thresholdPx: Float = 56f,
+    private val minCountIntervalMs: Long = 75L
+) {
+    private var accumulatedDyPx = 0f
+    private var didCountThisGesture = false
+    private var dragExceededSlop = false
+    private var lastCountAtMs = 0L
+    private var lastDragEndedAtMs = 0L
+
+    fun onDragStart() {
+        accumulatedDyPx = 0f
+        didCountThisGesture = false
+        dragExceededSlop = false
+    }
+
+    fun onDrag(deltaY: Float, nowMs: Long = System.currentTimeMillis()): Int {
+        accumulatedDyPx += deltaY
+        if (abs(accumulatedDyPx) >= 10f) {
+            dragExceededSlop = true
+        }
+        if (didCountThisGesture) return 0
+        if (lastCountAtMs > 0L && (nowMs - lastCountAtMs) < minCountIntervalMs) return 0
+
+        return when {
+            accumulatedDyPx >= thresholdPx -> {
+                didCountThisGesture = true
+                lastCountAtMs = nowMs
+                +1
+            }
+            accumulatedDyPx <= -thresholdPx -> {
+                didCountThisGesture = true
+                lastCountAtMs = nowMs
+                -1
+            }
+            else -> 0
+        }
+    }
+
+    fun onDragEnd(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val wasDrag = dragExceededSlop || didCountThisGesture
+        if (wasDrag) lastDragEndedAtMs = nowMs
+        accumulatedDyPx = 0f
+        didCountThisGesture = false
+        dragExceededSlop = false
+        return wasDrag
+    }
+
+    /** Returns true (+1 count) only for clean standalone taps, never immediately following a drag. */
+    fun onTap(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (lastDragEndedAtMs > 0L && (nowMs - lastDragEndedAtMs) < 160L) return false
+        if (lastCountAtMs > 0L && (nowMs - lastCountAtMs) < minCountIntervalMs) return false
+        lastCountAtMs = nowMs
+        return true
+    }
+
+    val currentOffsetPx: Float get() = accumulatedDyPx
+}
+
+@Composable
+private fun RealisticBeadTasbeehView(
+    item: TasbeehEntity,
+    accent: Color,
+    accentText: Color,
+    onCountDelta: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalMawaqeetTokens.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val thresholdPx = with(density) { 52.dp.toPx() }
+    val tracker = remember(item.id, thresholdPx) { RealisticBeadGestureTracker(thresholdPx = thresholdPx) }
+    val dragOffset = remember(item.id) { Animatable(0f) }
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = item.currentCount.toString(),
+            style = MaterialTheme.typography.displayLarge,
+            color = accentText,
+            fontWeight = FontWeight.Bold
+        )
+        if (item.targetCount > 0) {
+            Text(
+                text = "من ${item.targetCount}",
+                style = MaterialTheme.typography.labelLarge,
+                color = tokens.secondaryText
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 240.dp, max = 300.dp)
+                .clip(RoundedCornerShape(tokens.corners.hero))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Transparent,
+                            accent.copy(alpha = if (tokens.isDark) 0.14f else 0.08f),
+                            Color.Transparent
+                        )
+                    )
+                )
+                .pointerInput(item.id) {
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            tracker.onDragStart()
+                        },
+                        onDragEnd = {
+                            tracker.onDragEnd()
+                            scope.launch {
+                                dragOffset.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                )
+                            }
+                        },
+                        onDragCancel = {
+                            tracker.onDragEnd()
+                            scope.launch {
+                                dragOffset.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                )
+                            }
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            val delta = tracker.onDrag(dragAmount)
+                            scope.launch {
+                                dragOffset.snapTo((dragOffset.value + dragAmount * 0.65f).coerceIn(-96f, 96f))
+                            }
+                            if (delta != 0) {
+                                onCountDelta(delta)
+                            }
+                        }
+                    )
+                }
+                .clickable {
+                    if (tracker.onTap()) {
+                        onCountDelta(+1)
+                        scope.launch {
+                            dragOffset.snapTo(26f)
+                            dragOffset.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                        }
+                    }
+                }
+                .testTag("tasbeeh_realistic_bead_track"),
+            contentAlignment = Alignment.Center
+        ) {
+            // Braided central vertical cord
+            Box(
+                modifier = Modifier
+                    .width(5.dp)
+                    .fillMaxHeight()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color(0xFF4B2D18),
+                                Color(0xFF8C5B34),
+                                Color(0xFF4B2D18)
+                            )
+                        )
+                    )
+            )
+
+            // 5-bead realistic vertical strand with depth parallax
+            val beadSpecs = listOf(
+                Triple(-104.dp, 54.dp, 0.50f),
+                Triple(-54.dp, 72.dp, 0.78f),
+                Triple(0.dp, 108.dp, 1.0f),
+                Triple(56.dp, 72.dp, 0.78f),
+                Triple(106.dp, 54.dp, 0.50f)
+            )
+            beadSpecs.forEachIndexed { idx, (baseY, beadSize, beadAlpha) ->
+                val isHero = idx == 2
+                Image(
+                    painter = painterResource(id = R.drawable.img_tasbeeh_realistic_bead),
+                    contentDescription = if (isHero) "خرزة التسبيح الرئيسية — اضغط أو اسحب للأسفل" else null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .offset(y = baseY)
+                        .graphicsLayer {
+                            val parallax = if (isHero) 1f else 0.72f
+                            translationY = dragOffset.value * parallax
+                            val scaleBoost = if (isHero) 1f + (abs(dragOffset.value) / 600f) else 1f
+                            scaleX = scaleBoost
+                            scaleY = scaleBoost
+                        }
+                        .size(beadSize)
+                        .alpha(beadAlpha)
+                        .shadow(
+                            elevation = if (isHero) 12.dp else 4.dp,
+                            shape = CircleShape,
+                            ambientColor = Color.Black.copy(alpha = 0.45f),
+                            spotColor = Color.Black.copy(alpha = 0.45f)
+                        )
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "اضغط أو اسحب الخرزة للأسفل للتسبيح، وللأعلى للتراجع",
+            style = MaterialTheme.typography.bodySmall,
+            color = tokens.secondaryText,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+

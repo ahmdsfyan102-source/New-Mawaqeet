@@ -183,7 +183,7 @@ data class MawaqeetTokens(
     val warningColor: Color get() = if (isDark) StatusWarningNight else StatusWarningDay
     val infoColor: Color get() = if (isDark) StatusInfoNight else StatusInfoDay
 
-    val selectedContainer: Color get() = if (isDark) Color(0xFF47351D) else Color(0xFFECDEC0)
+    val selectedContainer: Color get() = if (isDark) NightGoldContainer else Color(0xFFECDEC0)
     val onSelectedContainer: Color get() = if (isDark) NightGoldText else EspressoBrown
 
     val cardSurfaceColor: Color
@@ -202,7 +202,7 @@ data class MawaqeetTokens(
             highContrast && !isDark -> EspressoBrown.copy(alpha = 0.42f)
             cardStyle == CardStyleMode.GLASSMORPHISM && isDark -> Color.White.copy(alpha = 0.22f)
             cardStyle == CardStyleMode.GLASSMORPHISM && !isDark -> EspressoBrown.copy(alpha = 0.14f)
-            isDark -> NightOutline.copy(alpha = 0.82f)
+            isDark -> NightOutline.copy(alpha = 0.90f)
             else -> EspressoBrown.copy(alpha = 0.16f)
         }
 
@@ -227,9 +227,9 @@ data class MawaqeetTokens(
         }
         return if (isDark) {
             when (variant % 3) {
-                0 -> Brush.verticalGradient(listOf(Color(0xFF231B17), NightBackground, Color(0xFF17120F)))
-                1 -> Brush.linearGradient(listOf(Color(0xFF251C18), NightBackground, Color(0xFF1A1411)))
-                else -> Brush.verticalGradient(listOf(NightBackground, Color(0xFF221A16), Color(0xFF181310)))
+                0 -> Brush.verticalGradient(listOf(Color(0xFF1D1612), NightBackground, Color(0xFF120D0B)))
+                1 -> Brush.linearGradient(listOf(Color(0xFF1F1713), NightBackground, Color(0xFF140F0C)))
+                else -> Brush.verticalGradient(listOf(NightBackground, Color(0xFF1C1511), Color(0xFF130E0B)))
             }
         } else {
             when (variant % 3) {
@@ -298,16 +298,16 @@ private fun buildDarkScheme(highContrast: Boolean) = darkColorScheme(
     onSurface = if (highContrast) HighContrastDarkText else NightTextPrimary,
     surfaceVariant = NightCardElevated,
     onSurfaceVariant = if (highContrast) Color(0xFFEAE0D6) else NightTextSecondary,
-    outline = if (highContrast) NightGold.copy(alpha = 0.6f) else NightOutline,
-    outlineVariant = NightOutline.copy(alpha = 0.6f),
-    surfaceContainerLowest = Color(0xFF17110E),
+    outline = if (highContrast) NightGold.copy(alpha = 0.65f) else NightOutline,
+    outlineVariant = NightOutline.copy(alpha = 0.72f),
+    surfaceContainerLowest = Color(0xFF120D0B),
     surfaceContainerLow = NightSurface,
     surfaceContainer = NightCard,
     surfaceContainerHigh = NightCardElevated,
-    surfaceContainerHighest = Color(0xFF473A32),
+    surfaceContainerHighest = Color(0xFF473830),
     error = StatusErrorNight,
     onError = Color(0xFF2E100E),
-    errorContainer = Color(0xFF51201C),
+    errorContainer = Color(0xFF5A2420),
     onErrorContainer = Color(0xFFFFDAD5)
 )
 

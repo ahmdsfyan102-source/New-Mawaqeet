@@ -150,8 +150,13 @@ class SakinahBlockActivity : ComponentActivity() {
                 }
             }
             delay(180L)
-            val locked = runCatching { SakinahDeviceAdminReceiver.tryLockScreenNow(this@SakinahBlockActivity) }.getOrDefault(false)
-            if (!locked) {
+            val outcome = runCatching {
+                SakinahDeviceLockCoordinator.lockDeviceBiometricFriendly(
+                    context = this@SakinahBlockActivity,
+                    allowDeviceAdminFallback = true
+                )
+            }.getOrNull()
+            if (outcome?.locked != true) {
                 val decision = buildCurrentDecision(snap)
                 runCatching { startActivity(createIntent(this@SakinahBlockActivity, decision)) }
             }
@@ -590,6 +595,13 @@ class SakinahBlockActivity : ComponentActivity() {
                                                         showAllowedAppsDialog = false
                                                         val launchIntent = context.packageManager.getLaunchIntentForPackage(appEntry.packageName)
                                                         if (launchIntent != null) {
+                                                            if (sessionId > 0L) {
+                                                                SakinahSessionAuthority.preAuthorizeSingleVisibleApp(
+                                                                    sessionId,
+                                                                    appEntry.packageName
+                                                                )
+                                                            }
+                                                            SakinahOverlayEnforcer.dismiss()
                                                             lifecycleScope.launch {
                                                                 if (sessionId > 0L) {
                                                                     runCatching {

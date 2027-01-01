@@ -221,9 +221,25 @@ internal fun SakinahBehaviorSettingsSubPage(
                     HorizontalDivider(color = tokens.cardBorderColor)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
+                            Text("قفل الشاشة تلقائياً عند بدء جلسة جديدة", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "يقفل الهاتف فوراً عند بدء قفل يدوي أو سريع أو مجدول باستخدام إمكانية الوصول للحفاظ على البصمة والوجه (أندرويد 9+).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.secondaryText
+                            )
+                        }
+                        Switch(
+                            checked = settings.sakinahAutoLockDeviceOnStart,
+                            onCheckedChange = { onUpdateSettings { s -> s.copy(sakinahAutoLockDeviceOnStart = it) } },
+                            modifier = Modifier.testTag("settings_sakinah_auto_lock_switch")
+                        )
+                    }
+                    HorizontalDivider(color = tokens.cardBorderColor)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text("قفل الشاشة عند المخالفة المتعددة", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "يحاول إغلاق النافذة المخالفة أولاً ثم قفل الجهاز عبر مسؤول الجهاز مرة واحدة دون تكرار لا نهائي.",
+                                "يحاول إغلاق النافذة المخالفة أولاً ثم قفل الجهاز عبر إمكانية الوصول (أو مسؤول الجهاز كخيار احتياطي) مرة واحدة دون تكرار لا نهائي.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tokens.secondaryText
                             )

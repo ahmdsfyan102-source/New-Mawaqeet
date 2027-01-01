@@ -78,6 +78,13 @@ enum class SettingsDestination(
         parentCategory = APPEARANCE_CAT,
         searchKeywords = listOf("ويدجت", "widget", "شاشة رئيسية", "شفافية", "خلفية ويدجت", "تمييز", "لون")
     ),
+    FLOATING_BALL(
+        routeKey = "FLOATING_BALL",
+        titleAr = "كرة مواقيت",
+        subtitleAr = "الكرة العائمة، النوافذ المصغّرة التفاعلية، الإيماءات والأقسام",
+        parentCategory = APPEARANCE_CAT,
+        searchKeywords = listOf("كرة", "كرة مواقيت", "عائمة", "نافذة مصغرة", "اختصارات", "floating", "ball", "mini")
+    ),
 
     // 2. البيانات والنسخ الاحتياطي
     DATA_BACKUP_CAT(
@@ -313,6 +320,7 @@ enum class SettingsDestination(
             ACCESSIBILITY -> Icons.Rounded.AccessibilityNew
             HOME_NAV -> Icons.Rounded.DashboardCustomize
             WIDGETS -> Icons.Rounded.Widgets
+            FLOATING_BALL -> Icons.Rounded.RadioButtonChecked
             DATA_BACKUP_CAT -> Icons.Rounded.Storage
             ABOUT -> Icons.Rounded.Info
             BACKUP -> Icons.Rounded.Backup

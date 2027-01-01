@@ -16,6 +16,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
+import android.util.TypedValue
 import android.widget.RemoteViews
 import androidx.annotation.FontRes
 import androidx.annotation.LayoutRes
@@ -110,7 +111,8 @@ object MawaqeetWidgetRenderer {
         settings: AppSettingsEntity,
         configs: List<PrayerConfigEntity>,
         style: Style,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        widgetOptions: Bundle? = null
     ): RemoteViews {
         val sched = PrayerCalculator.calculateDay(
             nowMillis = nowMillis,
@@ -186,18 +188,21 @@ object MawaqeetWidgetRenderer {
             Color.argb(borderAlpha, 0xC6, 0x91, 0x36)
         }
 
-        val (bgW, bgH) = when (style) {
-            Style.CLASSIC -> 480 to 240
-            Style.MINIMAL -> 460 to 140
-            Style.SCHEDULE -> 600 to 280
+        val (defaultW, defaultH) = when (style) {
+            Style.CLASSIC -> 260 to 130
+            Style.MINIMAL -> 230 to 70
+            Style.SCHEDULE -> 300 to 145
         }
-        val roundedBg = drawRoundedBackground(
-            width = bgW,
-            height = bgH,
-            radiusPx = settings.cornerRadiusDp.coerceIn(4f, 32f) * 2.2f,
+        val dims = WidgetSurfaceRenderer.resolveDimensionsDp(context, widgetOptions, defaultW, defaultH)
+        val textScale = WidgetSurfaceRenderer.computeTextScale(dims, defaultW, defaultH)
+        val roundedBg = WidgetSurfaceRenderer.drawRoundedBackground(
+            widthDp = dims.widthDp,
+            heightDp = dims.heightDp,
+            density = context.resources.displayMetrics.density,
+            cornerRadiusDp = settings.cornerRadiusDp.coerceIn(4f, 32f),
             fillColor = Color.argb(bgAlpha, Color.red(bgBaseRgb), Color.green(bgBaseRgb), Color.blue(bgBaseRgb)),
             borderColor = borderRgb,
-            strokeWidthPx = if (isHighContrast) 4.5f else 3f
+            strokeWidthDp = if (isHighContrast) 2.0f else 1.25f
         )
 
         val openPrayersPi = PendingIntent.getActivity(
@@ -248,9 +253,12 @@ object MawaqeetWidgetRenderer {
                 setImageViewBitmap(R.id.widget_bg_image, roundedBg)
                 setTextViewText(R.id.widget_next_prayer_label, "القادمة: ${sched.nextPrayer.key.labelAr}")
                 setTextColor(R.id.widget_next_prayer_label, readableAccent)
+                setTextViewTextSize(R.id.widget_next_prayer_label, TypedValue.COMPLEX_UNIT_SP, 12f * textScale)
                 setTextViewText(R.id.widget_next_prayer_time, nextTime)
                 setTextColor(R.id.widget_next_prayer_time, primaryTxt)
+                setTextViewTextSize(R.id.widget_next_prayer_time, TypedValue.COMPLEX_UNIT_SP, 18f * textScale)
                 setTextColor(R.id.widget_chronometer, primaryTxt)
+                setTextViewTextSize(R.id.widget_chronometer, TypedValue.COMPLEX_UNIT_SP, 14f * textScale)
                 setChronometer(R.id.widget_chronometer, chronoBase, null, true)
                 setChronometerCountDown(R.id.widget_chronometer, true)
                 setOnClickPendingIntent(R.id.widget_root, openPrayersPi)
@@ -267,9 +275,12 @@ object MawaqeetWidgetRenderer {
                     setImageViewBitmap(R.id.widget_bg_image, roundedBg)
                     setTextViewText(R.id.widget_schedule_header, "مواقيت ${settings.cityNameAr.ifBlank { "اليوم" }}")
                     setTextColor(R.id.widget_schedule_header, primaryTxt)
+                    setTextViewTextSize(R.id.widget_schedule_header, TypedValue.COMPLEX_UNIT_SP, 14f * textScale)
                     setTextViewText(R.id.widget_hijri_date, "${hijri.day} ${hijri.monthNameAr} ${hijri.year} هـ")
                     setTextColor(R.id.widget_hijri_date, readableAccent)
+                    setTextViewTextSize(R.id.widget_hijri_date, TypedValue.COMPLEX_UNIT_SP, 11f * textScale)
                     setTextColor(R.id.widget_chronometer, readableAccent)
+                    setTextViewTextSize(R.id.widget_chronometer, TypedValue.COMPLEX_UNIT_SP, 12f * textScale)
                     setChronometer(R.id.widget_chronometer, chronoBase, null, true)
                     setChronometerCountDown(R.id.widget_chronometer, true)
 
@@ -284,6 +295,7 @@ object MawaqeetWidgetRenderer {
                         val isNext = sched.nextPrayer.key == pair.first
                         setTextViewText(viewId, slotText(pair.first, pair.second))
                         setTextColor(viewId, if (isNext) readableAccent else primaryTxt)
+                        setTextViewTextSize(viewId, TypedValue.COMPLEX_UNIT_SP, 11f * textScale)
                     }
                     setTextColor(R.id.widget_calendar_btn, readableAccent)
                     setTextColor(R.id.widget_refresh_btn, readableAccent)
@@ -294,16 +306,22 @@ object MawaqeetWidgetRenderer {
                 }
             }
             Style.CLASSIC -> {
-                val ringBitmap = drawProgressRing(context, progress, surfaceIsDark, readableAccent, primaryTxt, settings.fontKey)
+                val ringPx = (minOf(dims.widthDp, dims.heightDp) * 0.62f * context.resources.displayMetrics.density)
+                    .toInt().coerceIn(144, 340)
+                val ringBitmap = drawProgressRing(context, progress, surfaceIsDark, readableAccent, primaryTxt, settings.fontKey, ringPx)
                 RemoteViews(context.packageName, layoutRes).apply {
                     setImageViewBitmap(R.id.widget_bg_image, roundedBg)
                     setTextViewText(R.id.widget_current_time, "$nowTime • ${hijri.day} ${hijri.monthNameAr}")
                     setTextColor(R.id.widget_current_time, primaryTxt)
+                    setTextViewTextSize(R.id.widget_current_time, TypedValue.COMPLEX_UNIT_SP, 11f * textScale)
                     setTextViewText(R.id.widget_next_prayer_label, "القادمة: ${sched.nextPrayer.key.labelAr}")
                     setTextColor(R.id.widget_next_prayer_label, readableAccent)
+                    setTextViewTextSize(R.id.widget_next_prayer_label, TypedValue.COMPLEX_UNIT_SP, 13f * textScale)
                     setTextViewText(R.id.widget_next_prayer_time, nextTime)
                     setTextColor(R.id.widget_next_prayer_time, primaryTxt)
+                    setTextViewTextSize(R.id.widget_next_prayer_time, TypedValue.COMPLEX_UNIT_SP, 20f * textScale)
                     setTextColor(R.id.widget_chronometer, primaryTxt)
+                    setTextViewTextSize(R.id.widget_chronometer, TypedValue.COMPLEX_UNIT_SP, 13f * textScale)
                     setChronometer(R.id.widget_chronometer, chronoBase, null, true)
                     setChronometerCountDown(R.id.widget_chronometer, true)
                     setImageViewBitmap(R.id.widget_progress_ring, ringBitmap)
@@ -331,7 +349,8 @@ object MawaqeetWidgetRenderer {
         val now = System.currentTimeMillis()
         ids.forEach { widgetId ->
             runCatching {
-                val views = buildRemoteViews(context, settings, configs, style, now)
+                val opts = runCatching { mgr.getAppWidgetOptions(widgetId) }.getOrNull()
+                val views = buildRemoteViews(context, settings, configs, style, now, widgetOptions = opts)
                 mgr.updateAppWidget(widgetId, views)
             }.onFailure { error ->
                 Log.e(TAG, "Failed updating widget id=$widgetId style=$style", error)
@@ -399,54 +418,30 @@ object MawaqeetWidgetRenderer {
         }.getOrNull()
     }
 
-    private fun drawRoundedBackground(
-        width: Int,
-        height: Int,
-        radiusPx: Float,
-        fillColor: Int,
-        borderColor: Int,
-        strokeWidthPx: Float = 3f
-    ): Bitmap {
-        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val inset = (strokeWidthPx / 2f) + 1f
-        val rect = RectF(inset, inset, width - inset, height - inset)
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = fillColor
-            style = Paint.Style.FILL
-        }
-        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = borderColor
-            style = Paint.Style.STROKE
-            strokeWidth = strokeWidthPx
-        }
-        canvas.drawRoundRect(rect, radiusPx, radiusPx, fill)
-        canvas.drawRoundRect(rect, radiusPx, radiusPx, stroke)
-        return bmp
-    }
-
     private fun drawProgressRing(
         context: Context,
         progress: Float,
         isDark: Boolean,
         activeColor: Int,
         textColor: Int,
-        fontKey: String
+        fontKey: String,
+        size: Int = 200
     ): Bitmap {
-        val size = 200
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val safeSize = size.coerceIn(144, 340)
+        val bmp = Bitmap.createBitmap(safeSize, safeSize, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        val pad = 18f
-        val rect = RectF(pad, pad, size - pad, size - pad)
+        val stroke = safeSize * 0.09f
+        val pad = stroke
+        val rect = RectF(pad, pad, safeSize - pad, safeSize - pad)
         val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 18f
+            strokeWidth = stroke
             color = if (isDark) Color.parseColor("#3D302A") else Color.parseColor("#DED4C6")
             strokeCap = Paint.Cap.ROUND
         }
         val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 18f
+            strokeWidth = stroke
             color = activeColor
             strokeCap = Paint.Cap.ROUND
         }
@@ -455,7 +450,7 @@ object MawaqeetWidgetRenderer {
         }.getOrNull()
         val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = textColor
-            textSize = 36f
+            textSize = safeSize * 0.185f
             textAlign = Paint.Align.CENTER
             if (customTypeface != null) {
                 typeface = customTypeface
@@ -465,7 +460,8 @@ object MawaqeetWidgetRenderer {
         }
         canvas.drawArc(rect, 0f, 360f, false, trackPaint)
         canvas.drawArc(rect, -90f, progress.coerceIn(0f, 1f) * 360f, false, activePaint)
-        canvas.drawText("${(progress * 100).toInt()}%", size / 2f, size / 2f + 13f, txtPaint)
+        val baseline = safeSize / 2f - (txtPaint.descent() + txtPaint.ascent()) / 2f
+        canvas.drawText("${(progress * 100).toInt()}%", safeSize / 2f, baseline, txtPaint)
         return bmp
     }
 }

@@ -92,9 +92,8 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:ellipsize="end"
                     android:fontFamily="@font/thmanyah_sans_bold"
-                    android:maxLines="1"
+                    android:maxLines="2"
                     android:textColor="@color/espresso_brown"
                     android:textSize="13sp" />
             </LinearLayout>
@@ -124,9 +123,8 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:ellipsize="end"
                     android:fontFamily="@font/thmanyah_sans_bold"
-                    android:maxLines="1"
+                    android:maxLines="2"
                     android:textColor="@color/espresso_brown"
                     android:textSize="13sp" />
             </LinearLayout>
@@ -156,9 +154,8 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:ellipsize="end"
                     android:fontFamily="@font/thmanyah_sans_bold"
-                    android:maxLines="1"
+                    android:maxLines="2"
                     android:textColor="@color/espresso_brown"
                     android:textSize="13sp" />
             </LinearLayout>
@@ -188,9 +185,8 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:ellipsize="end"
                     android:fontFamily="@font/thmanyah_sans_bold"
-                    android:maxLines="1"
+                    android:maxLines="2"
                     android:textColor="@color/espresso_brown"
                     android:textSize="13sp" />
             </LinearLayout>
@@ -220,9 +216,8 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:ellipsize="end"
                     android:fontFamily="@font/thmanyah_sans_bold"
-                    android:maxLines="1"
+                    android:maxLines="2"
                     android:textColor="@color/espresso_brown"
                     android:textSize="13sp" />
             </LinearLayout>

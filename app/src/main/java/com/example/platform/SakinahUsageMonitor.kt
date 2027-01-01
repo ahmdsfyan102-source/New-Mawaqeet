@@ -53,6 +53,44 @@ object SakinahUsageMonitor {
 
     const val SCOPE_SELECTED_APPS = "SELECTED_APPS"
     const val SCOPE_FULL_PHONE = "FULL_PHONE"
+    const val AUTHORIZED_LAUNCH_TRANSITION_MS = 3_000L
+
+    @Volatile private var lastAuthorizedSessionId: Long = 0L
+    @Volatile private var lastAuthorizedPackage: String? = null
+    @Volatile private var lastAuthorizedAtMs: Long = 0L
+
+    /** Records that the user intentionally launched [packageName] from Sakinah's allowed-apps list. */
+    fun recordAuthorizedLaunch(sessionId: Long, packageName: String?, nowMs: Long = System.currentTimeMillis()) {
+        if (packageName.isNullOrBlank()) {
+            lastAuthorizedSessionId = 0L
+            lastAuthorizedPackage = null
+            lastAuthorizedAtMs = 0L
+        } else {
+            lastAuthorizedSessionId = sessionId
+            lastAuthorizedPackage = packageName
+            lastAuthorizedAtMs = nowMs
+        }
+    }
+
+    /** Returns true while the OS is briefly transitioning from SakinahBlockActivity to the just-authorized app. */
+    fun isWithinAuthorizedLaunchTransition(
+        sessionId: Long,
+        authorizedPackage: String?,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (authorizedPackage.isNullOrBlank()) return false
+        val age = nowMs - lastAuthorizedAtMs
+        return lastAuthorizedSessionId == sessionId &&
+            lastAuthorizedPackage == authorizedPackage &&
+            age in 0L..AUTHORIZED_LAUNCH_TRANSITION_MS
+    }
+
+    /** Clears transient launch state (useful for unit tests and when a session stops). */
+    fun clearAuthorizedLaunchTransition() {
+        lastAuthorizedSessionId = 0L
+        lastAuthorizedPackage = null
+        lastAuthorizedAtMs = 0L
+    }
 
     /** Packages that must NEVER be blocked under any circumstance (safety & OS integrity). */
     private val EMERGENCY_AND_CRITICAL_SYSTEM = setOf(
@@ -400,7 +438,8 @@ object SakinahUsageMonitor {
         mawaqeetPackage: String,
         primarySession: SakinahActiveSessionEntity,
         generalAllowed: Set<String>,
-        phrase: String
+        phrase: String,
+        isLaunchTransition: Boolean = false
     ): SakinahBlockDecision? {
         val visibleThirdParty = windows.filter {
             it.packageName.isNotBlank() &&
@@ -450,20 +489,29 @@ object SakinahUsageMonitor {
         }
 
         // Case 2: MAWAQEET is visible alongside another non-home app window (split-screen / floating overlay over Sakinah)
+        // Exempt ONLY during the brief handoff immediately after the user explicitly opens an authorized allowed app.
         val mawaqeetVisible = windows.any { it.packageName == mawaqeetPackage && it.windowType == 1 }
         if (mawaqeetVisible && nonHomeDistinct.isNotEmpty()) {
             val offender = nonHomeDistinct.first()
-            return SakinahBlockDecision(
-                shouldBlock = true,
-                title = primarySession.title.ifBlank { "جلسة سكينة نشطة" },
-                message = "تم رصد نافذة أخرى ظاهرة بجانب سكينة.",
-                strict = primarySession.mode == "STRICT",
-                fullPhone = primarySession.restrictionScope == SCOPE_FULL_PHONE,
-                reasonType = "SPLIT_SCREEN_BYPASS",
-                endEpochMillis = primarySession.endEpochMillis,
-                sessionId = primarySession.id,
-                blockedPackage = offender
-            )
+            val isAuthorizedHandoff = isLaunchTransition &&
+                offender == authorizedPkg &&
+                offender in effectiveAllowed
+            val isAllowedInSelectedScope = isLaunchTransition &&
+                primarySession.restrictionScope != SCOPE_FULL_PHONE &&
+                offender in effectiveAllowed
+            if (!isAuthorizedHandoff && !isAllowedInSelectedScope) {
+                return SakinahBlockDecision(
+                    shouldBlock = true,
+                    title = primarySession.title.ifBlank { "جلسة سكينة نشطة" },
+                    message = "تم رصد نافذة أخرى ظاهرة بجانب سكينة.",
+                    strict = primarySession.mode == "STRICT",
+                    fullPhone = primarySession.restrictionScope == SCOPE_FULL_PHONE,
+                    reasonType = "SPLIT_SCREEN_BYPASS",
+                    endEpochMillis = primarySession.endEpochMillis,
+                    sessionId = primarySession.id,
+                    blockedPackage = offender
+                )
+            }
         }
 
         // Case 3: Exactly one non-home visible app (or home launcher) in FULL_PHONE mode
@@ -521,7 +569,8 @@ object SakinahUsageMonitor {
         schedules: List<SakinahScheduleEntity>,
         dailyLimits: List<SakinahDailyLimitEntity>,
         nowMillis: Long,
-        timeZoneId: String
+        timeZoneId: String,
+        isLaunchTransition: Boolean = false
     ): SakinahBlockDecision {
         if (!settings.sakinahEnabled) return SakinahBlockDecision(false)
 
@@ -537,7 +586,8 @@ object SakinahUsageMonitor {
                 mawaqeetPackage = mawaqeetPackage,
                 primarySession = primary,
                 generalAllowed = generalAllowed,
-                phrase = phrase
+                phrase = phrase,
+                isLaunchTransition = isLaunchTransition
             )
             if (singlePolicyDecision != null) return singlePolicyDecision
         }

@@ -57,7 +57,7 @@ val AdhkarSections = listOf(
     AdhkarSectionDef(DefaultAdhkarCatalog.KEY_WAKEUP, "أذكار الاستيقاظ", Icons.Rounded.Alarm),
     AdhkarSectionDef(DefaultAdhkarCatalog.KEY_AFTER_PRAYER, "الأذكار بعد الصلاة المفروضة", Icons.Rounded.Mosque),
     AdhkarSectionDef(DefaultAdhkarCatalog.KEY_TRAVEL, "أذكار السفر", Icons.Rounded.Flight),
-    AdhkarSectionDef(DefaultAdhkarCatalog.KEY_MOSQUE, "أذكار المسجد", Icons.Rounded.AccountBalance),
+    AdhkarSectionDef(DefaultAdhkarCatalog.KEY_MOSQUE, "أذكار المسجد", Icons.Rounded.Mosque),
     AdhkarSectionDef("WADHKURU", "واذكروا الله", Icons.Rounded.PictureInPictureAlt, isSpecial = true)
 )
 

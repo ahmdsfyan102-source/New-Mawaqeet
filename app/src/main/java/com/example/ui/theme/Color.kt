@@ -24,17 +24,17 @@ val MutedGoldLight = Color(0xFFD8AE62)
 val MutedGoldContainer = Color(0xFFF2E4C8)
 
 // Night Mode Palette (centralized, verified WCAG AA contrast on dark espresso surfaces)
-val NightBackground = Color(0xFF1D1613)
-val NightSurface = Color(0xFF261D19)
-val NightCard = Color(0xFF2F2520)
-val NightCardElevated = Color(0xFF3B2F28)
-val NightOutline = Color(0xFF665349)
-val NightTextPrimary = Color(0xFFF5EEE5)   // >12:1 on NightCard
-val NightTextSecondary = Color(0xFFD8C9BC) // >8:1 on NightCard
-val NightTextMuted = Color(0xFFBCAE9F)     // >6:1 on NightCard
-val NightGold = Color(0xFFE0B561)          // >7.5:1 on NightCard
-val NightGoldText = Color(0xFFEEC878)      // >9.3:1 on NightCard
-val NightGoldContainer = Color(0xFF47351D)
+val NightBackground = Color(0xFF17110E)    // Deep espresso base so cards separate clearly
+val NightSurface = Color(0xFF221915)       // Bottom bar, sheets, secondary containers
+val NightCard = Color(0xFF2C221D)          // Standard cards
+val NightCardElevated = Color(0xFF3A2D26)  // Elevated cards, dialogs, pickers, inputs
+val NightOutline = Color(0xFF8C7567)       // >=3.0:1 borders/outlines even on elevated cards
+val NightTextPrimary = Color(0xFFF8F2EA)   // >12:1 on NightCardElevated
+val NightTextSecondary = Color(0xFFE0D2C4) // >8.8:1 on NightCardElevated
+val NightTextMuted = Color(0xFFC5B4A5)     // >6.5:1 on NightCardElevated
+val NightGold = Color(0xFFE6BA65)          // Warm luminous gold for active buttons & indicators
+val NightGoldText = Color(0xFFF3CF82)      // >8.9:1 on NightCardElevated
+val NightGoldContainer = Color(0xFF523C1E) // Distinct selected container/pill in dark mode
 
 // High-Contrast overrides
 val HighContrastLightBg = Color(0xFFF7F2EA)

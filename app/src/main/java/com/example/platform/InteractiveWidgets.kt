@@ -19,6 +19,7 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.StrikethroughSpan
 import android.util.Log
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
@@ -53,13 +54,20 @@ private data class InteractiveWidgetPalette(
     val bgBitmap: Bitmap,
     val primaryText: Int,
     val secondaryText: Int,
-    val accentText: Int
+    val accentText: Int,
+    val textScale: Float = 1f
 )
 
 private object InteractiveWidgetStyle {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    fun resolvePalette(context: Context, settings: AppSettingsEntity): InteractiveWidgetPalette {
+    fun resolvePalette(
+        context: Context,
+        settings: AppSettingsEntity,
+        widgetOptions: Bundle? = null,
+        defaultWidthDp: Int = 220,
+        defaultHeightDp: Int = 140
+    ): InteractiveWidgetPalette {
         val isDark = when (ThemeMode.fromKey(settings.themeMode, settings.isDarkMode)) {
             ThemeMode.LIGHT -> false
             ThemeMode.DARK -> true
@@ -95,40 +103,26 @@ private object InteractiveWidgetStyle {
             darkText = if (highContrast) HighContrastLightText else androidx.compose.ui.graphics.Color(0xFF2B130C),
             lightText = if (highContrast) HighContrastDarkText else androidx.compose.ui.graphics.Color(0xFFF5EEE5)
         ).toArgb()
-        val secondary = if (surfaceIsDark) Color.argb(210, 238, 232, 220) else Color.argb(200, 72, 54, 42)
+        val secondary = if (surfaceIsDark) Color.argb(225, 232, 220, 206) else Color.argb(215, 72, 54, 42)
         val alpha = (settings.widgetTransparency.coerceIn(0.45f, 1f) * 255).toInt()
-        val rounded = buildRoundedBg(
-            bgColor = Color.argb(alpha, Color.red(bgRgb), Color.green(bgRgb), Color.blue(bgRgb)),
-            borderColor = Color.argb(if (surfaceIsDark) 90 else 65, Color.red(accent), Color.green(accent), Color.blue(accent)),
-            cornerPx = settings.cornerRadiusDp.coerceIn(12f, 28f) * context.resources.displayMetrics.density
+        val dims = WidgetSurfaceRenderer.resolveDimensionsDp(context, widgetOptions, defaultWidthDp, defaultHeightDp)
+        val textScale = WidgetSurfaceRenderer.computeTextScale(dims, defaultWidthDp, defaultHeightDp)
+        val rounded = WidgetSurfaceRenderer.drawRoundedBackground(
+            widthDp = dims.widthDp,
+            heightDp = dims.heightDp,
+            density = context.resources.displayMetrics.density,
+            cornerRadiusDp = settings.cornerRadiusDp.coerceIn(12f, 28f),
+            fillColor = Color.argb(alpha, Color.red(bgRgb), Color.green(bgRgb), Color.blue(bgRgb)),
+            borderColor = Color.argb(if (surfaceIsDark) 130 else 80, Color.red(accent), Color.green(accent), Color.blue(accent)),
+            strokeWidthDp = if (highContrast) 1.8f else 1.2f
         )
         return InteractiveWidgetPalette(
             bgBitmap = rounded,
             primaryText = primary,
             secondaryText = secondary,
-            accentText = accent
+            accentText = accent,
+            textScale = textScale
         )
-    }
-
-    private fun buildRoundedBg(bgColor: Int, borderColor: Int, cornerPx: Float): Bitmap {
-        val w = 360
-        val h = 220
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val rect = RectF(2f, 2f, w - 2f, h - 2f)
-        val r = cornerPx.coerceIn(14f, 44f)
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = bgColor
-            style = Paint.Style.FILL
-        }
-        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = borderColor
-            style = Paint.Style.STROKE
-            strokeWidth = 2.5f
-        }
-        canvas.drawRoundRect(rect, r, r, fill)
-        canvas.drawRoundRect(rect, r, r, stroke)
-        return bmp
     }
 
     fun openRouteIntent(context: Context, route: String, requestCode: Int): PendingIntent {
@@ -262,16 +256,20 @@ class MawaqeetTasksWidget : AppWidgetProvider() {
             context: Context,
             settings: AppSettingsEntity,
             tasks: List<TaskEntity>,
-            todayIso: String = MawaqeetRepository.todayIso(settings.timeZoneId)
+            todayIso: String = MawaqeetRepository.todayIso(settings.timeZoneId),
+            widgetOptions: Bundle? = null
         ): RemoteViews {
-            val palette = InteractiveWidgetStyle.resolvePalette(context, settings)
+            val palette = InteractiveWidgetStyle.resolvePalette(context, settings, widgetOptions, 240, 180)
             val rv = RemoteViews(context.packageName, R.layout.widget_tasks)
             rv.setImageViewBitmap(R.id.widget_bg_image, palette.bgBitmap)
             rv.setTextViewText(R.id.widget_tasks_title, "مهام اليوم")
             rv.setTextViewText(R.id.widget_tasks_empty, "لا توجد مهام اليوم")
             rv.setTextColor(R.id.widget_tasks_title, palette.primaryText)
+            rv.setTextViewTextSize(R.id.widget_tasks_title, TypedValue.COMPLEX_UNIT_SP, 15f * palette.textScale)
             rv.setTextColor(R.id.widget_tasks_count, palette.accentText)
+            rv.setTextViewTextSize(R.id.widget_tasks_count, TypedValue.COMPLEX_UNIT_SP, 13f * palette.textScale)
             rv.setTextColor(R.id.widget_tasks_empty, palette.secondaryText)
+            rv.setTextViewTextSize(R.id.widget_tasks_empty, TypedValue.COMPLEX_UNIT_SP, 13f * palette.textScale)
 
             val todayTasks = filterTodayTasks(tasks, todayIso)
             val visibleTasks = todayTasks.take(5)
@@ -304,6 +302,7 @@ class MawaqeetTasksWidget : AppWidgetProvider() {
                             item.title
                         }
                         rv.setTextViewText(textIds[i], displayTitle)
+                        rv.setTextViewTextSize(textIds[i], TypedValue.COMPLEX_UNIT_SP, 13f * palette.textScale)
                         rv.setTextColor(
                             textIds[i],
                             if (item.isCompleted) palette.secondaryText else palette.primaryText
@@ -342,10 +341,12 @@ class MawaqeetTasksWidget : AppWidgetProvider() {
             val db = MawaqeetDatabase.getInstance(context.applicationContext)
             val settings = runCatching { db.settingsDao().getSettingsOnce() }.getOrNull() ?: AppSettingsEntity()
             val tasks = runCatching { db.calendarDao().observeTasks().first() }.getOrDefault(emptyList())
-            val rv = buildRemoteViews(context, settings, tasks)
             ids.forEach { id ->
-                runCatching { mgr.updateAppWidget(id, rv) }
-                    .onFailure { Log.e("MawaqeetTasksWidget", "Failed updating widget id=$id", it) }
+                runCatching {
+                    val opts = runCatching { mgr.getAppWidgetOptions(id) }.getOrNull()
+                    val rv = buildRemoteViews(context, settings, tasks, widgetOptions = opts)
+                    mgr.updateAppWidget(id, rv)
+                }.onFailure { Log.e("MawaqeetTasksWidget", "Failed updating widget id=$id", it) }
             }
         }
 
@@ -416,15 +417,18 @@ class MawaqeetNotesWidget : AppWidgetProvider() {
             context: Context,
             appWidgetId: Int,
             settings: AppSettingsEntity,
-            pinnedNote: NoteEntity?
+            pinnedNote: NoteEntity?,
+            widgetOptions: Bundle? = null
         ): RemoteViews {
-            val palette = InteractiveWidgetStyle.resolvePalette(context, settings)
+            val palette = InteractiveWidgetStyle.resolvePalette(context, settings, widgetOptions, 220, 140)
             val rv = RemoteViews(context.packageName, R.layout.widget_notes)
             rv.setImageViewBitmap(R.id.widget_bg_image, palette.bgBitmap)
             rv.setTextColor(R.id.widget_note_badge, palette.accentText)
             rv.setTextColor(R.id.widget_note_pick_btn, palette.accentText)
             rv.setTextColor(R.id.widget_note_title, palette.primaryText)
+            rv.setTextViewTextSize(R.id.widget_note_title, TypedValue.COMPLEX_UNIT_SP, 15f * palette.textScale)
             rv.setTextColor(R.id.widget_note_body, palette.secondaryText)
+            rv.setTextViewTextSize(R.id.widget_note_body, TypedValue.COMPLEX_UNIT_SP, 12f * palette.textScale)
 
             val configIntent = Intent(context, NotesWidgetConfigureActivity::class.java).apply {
                 action = "com.mawaqeet.app.ACTION_CONFIGURE_NOTES_WIDGET"
@@ -481,7 +485,8 @@ class MawaqeetNotesWidget : AppWidgetProvider() {
             val note = if (pin != null) {
                 runCatching { db.calendarDao().observeNotes().first().firstOrNull { it.id == pin.noteId } }.getOrNull()
             } else null
-            val rv = buildRemoteViews(context, appWidgetId, settings, note)
+            val opts = runCatching { mgr.getAppWidgetOptions(appWidgetId) }.getOrNull()
+            val rv = buildRemoteViews(context, appWidgetId, settings, note, widgetOptions = opts)
             runCatching { mgr.updateAppWidget(appWidgetId, rv) }
         }
 
@@ -602,15 +607,20 @@ class MawaqeetTasbihWidget : AppWidgetProvider() {
         fun buildRemoteViews(
             context: Context,
             settings: AppSettingsEntity,
-            item: TasbeehEntity?
+            item: TasbeehEntity?,
+            widgetOptions: Bundle? = null
         ): RemoteViews {
-            val palette = InteractiveWidgetStyle.resolvePalette(context, settings)
+            val palette = InteractiveWidgetStyle.resolvePalette(context, settings, widgetOptions, 200, 120)
             val rv = RemoteViews(context.packageName, R.layout.widget_tasbih)
             rv.setImageViewBitmap(R.id.widget_bg_image, palette.bgBitmap)
             rv.setTextColor(R.id.widget_tasbih_dhikr, palette.accentText)
+            rv.setTextViewTextSize(R.id.widget_tasbih_dhikr, TypedValue.COMPLEX_UNIT_SP, 13f * palette.textScale)
             rv.setTextColor(R.id.widget_tasbih_count, palette.primaryText)
+            rv.setTextViewTextSize(R.id.widget_tasbih_count, TypedValue.COMPLEX_UNIT_SP, 30f * palette.textScale)
             rv.setTextColor(R.id.widget_tasbih_meta, palette.secondaryText)
+            rv.setTextViewTextSize(R.id.widget_tasbih_meta, TypedValue.COMPLEX_UNIT_SP, 11f * palette.textScale)
             rv.setTextColor(R.id.widget_tasbih_inc_btn, palette.primaryText)
+            rv.setTextViewTextSize(R.id.widget_tasbih_inc_btn, TypedValue.COMPLEX_UNIT_SP, 14f * palette.textScale)
 
             val openTasbihPi = InteractiveWidgetStyle.openRouteIntent(context, "tasbeeh", 9601)
             rv.setOnClickPendingIntent(R.id.widget_tasbih_root, openTasbihPi)
@@ -654,10 +664,12 @@ class MawaqeetTasbihWidget : AppWidgetProvider() {
             val db = MawaqeetDatabase.getInstance(context.applicationContext)
             val settings = runCatching { db.settingsDao().getSettingsOnce() }.getOrNull() ?: AppSettingsEntity()
             val item = runCatching { db.tasbeehDao().observeAll().first().firstOrNull() }.getOrNull()
-            val rv = buildRemoteViews(context, settings, item)
             ids.forEach { id ->
-                runCatching { mgr.updateAppWidget(id, rv) }
-                    .onFailure { Log.e("MawaqeetTasbihWidget", "Failed updating widget id=$id", it) }
+                runCatching {
+                    val opts = runCatching { mgr.getAppWidgetOptions(id) }.getOrNull()
+                    val rv = buildRemoteViews(context, settings, item, widgetOptions = opts)
+                    mgr.updateAppWidget(id, rv)
+                }.onFailure { Log.e("MawaqeetTasbihWidget", "Failed updating widget id=$id", it) }
             }
         }
 

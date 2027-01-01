@@ -348,11 +348,36 @@ object SakinahSessionAuthority {
             nowElapsedMs = nowElapsedMs,
             currentBootCount = bootCount
         )
+        // Lock the physical screen once for this NEW session (prefers biometric-safe Accessibility action on API 28+).
+        // Unlocking later will NOT re-lock because the guard records this session ID before locking.
+        val isFullPhone = anchored.restrictionScope == SakinahUsageMonitor.SCOPE_FULL_PHONE
+        val autoLockEnabled = settings?.sakinahAutoLockDeviceOnStart ?: true
+        SakinahDeviceLockCoordinator.lockOnceForNewSession(
+            context = context.applicationContext,
+            sessionId = id,
+            autoLockEnabled = autoLockEnabled,
+            isFullPhoneSession = isFullPhone,
+            allowDeviceAdminFallback = false
+        )
         id
+    }
+
+    /** Synchronously updates in-memory authority + launch transition window before starting an allowed app. */
+    fun preAuthorizeSingleVisibleApp(sessionId: Long, packageName: String?) {
+        val current = _state.value
+        val updatedLive = current.liveSessions.map { s ->
+            if (s.id == sessionId) s.copy(activeAuthorizedPackage = packageName) else s
+        }
+        val updatedPrimary = if (current.primarySession?.id == sessionId) {
+            current.primarySession.copy(activeAuthorizedPackage = packageName)
+        } else current.primarySession
+        _state.value = current.copy(liveSessions = updatedLive, primarySession = updatedPrimary)
+        SakinahUsageMonitor.recordAuthorizedLaunch(sessionId, packageName)
     }
 
     /** Authorizes a single visible package selected by the user from «التطبيقات المسموح بها». */
     suspend fun authorizeSingleVisibleApp(context: Context, sessionId: Long, packageName: String?) = mutex.withLock {
+        preAuthorizeSingleVisibleApp(sessionId, packageName)
         val app = context.applicationContext as? MawaqeetApp ?: return@withLock
         val db = app.container.database
         db.sakinahDao().updateActiveAuthorizedPackage(sessionId, packageName)
@@ -385,6 +410,7 @@ object SakinahSessionAuthority {
     suspend fun stopSession(context: Context, sessionId: Long, reason: String) = mutex.withLock {
         val app = context.applicationContext as? MawaqeetApp ?: return@withLock
         val db = app.container.database
+        SakinahUsageMonitor.clearAuthorizedLaunchTransition()
         val nowWall = System.currentTimeMillis()
         val nowElapsed = SystemClock.elapsedRealtime()
         db.sakinahDao().finishSession(sessionId, reason, nowWall)

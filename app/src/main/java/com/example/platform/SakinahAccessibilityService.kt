@@ -83,6 +83,13 @@ class SakinahAccessibilityService : AccessibilityService() {
                 val schedules = db.sakinahDao().observeSchedules().first()
                 val dailyLimits = db.sakinahDao().observeDailyLimits().first()
 
+                val primaryAuth = auth.primarySession
+                val inLaunchTransition = primaryAuth != null && SakinahUsageMonitor.isWithinAuthorizedLaunchTransition(
+                    sessionId = primaryAuth.id,
+                    authorizedPackage = primaryAuth.activeAuthorizedPackage,
+                    nowMs = now
+                )
+
                 val windowDecision = if (interactiveSnapshot.isNotEmpty()) {
                     SakinahUsageMonitor.evaluateInteractiveWindows(
                         windows = interactiveSnapshot,
@@ -93,7 +100,8 @@ class SakinahAccessibilityService : AccessibilityService() {
                         schedules = schedules,
                         dailyLimits = dailyLimits,
                         nowMillis = auth.lastReconcileAtMs,
-                        timeZoneId = settings.timeZoneId
+                        timeZoneId = settings.timeZoneId,
+                        isLaunchTransition = inLaunchTransition
                     )
                 } else {
                     SakinahBlockDecision(false)
@@ -117,6 +125,7 @@ class SakinahAccessibilityService : AccessibilityService() {
                     }
                     return@launch
                 } else {
+                    SakinahOverlayEnforcer.dismiss()
                     SakinahMultiWindowLockGuard.onConditionCleared(now, this@SakinahAccessibilityService)
                 }
 
@@ -281,6 +290,11 @@ class SakinahAccessibilityService : AccessibilityService() {
                 // Always inspect visible windows — never trust SakinahBlockActivity.isInForeground alone!
                 val snapshot = snapshotInteractiveWindows()
                 if (snapshot.isNotEmpty()) {
+                    val inLaunchTransition = SakinahUsageMonitor.isWithinAuthorizedLaunchTransition(
+                        sessionId = primary.id,
+                        authorizedPackage = primary.activeAuthorizedPackage,
+                        nowMs = now
+                    )
                     val winDecision = SakinahUsageMonitor.evaluateInteractiveWindows(
                         windows = snapshot,
                         mawaqeetPackage = packageName,
@@ -290,7 +304,8 @@ class SakinahAccessibilityService : AccessibilityService() {
                         schedules = db.sakinahDao().observeSchedules().first(),
                         dailyLimits = db.sakinahDao().observeDailyLimits().first(),
                         nowMillis = auth.lastReconcileAtMs,
-                        timeZoneId = settings.timeZoneId
+                        timeZoneId = settings.timeZoneId,
+                        isLaunchTransition = inLaunchTransition
                     )
                     if (winDecision.shouldBlock) {
                         val isMultiWindow = winDecision.reasonType in setOf(
@@ -305,6 +320,7 @@ class SakinahAccessibilityService : AccessibilityService() {
                         )
                         return@launch
                     } else {
+                        SakinahOverlayEnforcer.dismiss()
                         SakinahMultiWindowLockGuard.onConditionCleared(now, this@SakinahAccessibilityService)
                     }
                 }
@@ -369,10 +385,13 @@ class SakinahAccessibilityService : AccessibilityService() {
                     snapshotInteractiveWindows().any { it.packageName == offenderPkg && !it.isHomeLauncher }
 
                 if (settings.sakinahMultiWindowLockEnabled) {
-                    val locked = runCatching {
-                        SakinahDeviceAdminReceiver.tryLockScreenNow(this@SakinahAccessibilityService)
-                    }.getOrDefault(false)
-                    if (!locked) {
+                    val outcome = runCatching {
+                        SakinahDeviceLockCoordinator.lockDeviceBiometricFriendly(
+                            context = this@SakinahAccessibilityService,
+                            allowDeviceAdminFallback = true
+                        )
+                    }.getOrNull()
+                    if (outcome?.locked != true) {
                         val blockIntent = SakinahBlockActivity.createIntent(
                             this@SakinahAccessibilityService,
                             decision.copy(

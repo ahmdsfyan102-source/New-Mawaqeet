@@ -472,7 +472,7 @@ internal fun FullDrawingCanvasDialog(
     var activePoints by remember { mutableStateOf<List<DrawingPoint>>(emptyList()) }
     var selectedColorHex by remember { mutableStateOf(if (tokens.isDark) "FFF5EEE5" else "FF3C1810") }
     var strokeWidth by remember { mutableFloatStateOf(6f) }
-    val canvasBg = if (tokens.isDark) Color(0xFF281F1A) else Color(0xFFFFFDF9)
+    val canvasBg = if (tokens.isDark) MaterialTheme.colorScheme.surfaceContainerLow else Color(0xFFFFFDF9)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -622,13 +622,14 @@ internal fun ContextualFormattingToolbar(
     visible: Boolean,
     activeStyles: ActiveInlineStyles,
     noteDefaultFontKey: String = "THMANYAH",
+    formatToolbarConfig: List<NoteToolbarItemConfig> = NoteToolbarPreferences.defaultConfig(NoteToolbarGroup.FORMAT),
     onToggleFormat: (InlineFormatToggle) -> Unit,
     onSelectColor: (String) -> Unit,
     onSelectHighlight: (String) -> Unit,
     onAdjustFontSize: (Float) -> Unit = {},
     onSelectHeading: (Int) -> Unit = {},
-    onSelectFontFamily: (String) -> Unit = {},
     onSelectFontWeight: (Int) -> Unit = {},
+    onOpenCustomize: () -> Unit = {},
     onClearSelectionDone: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -639,8 +640,8 @@ internal fun ContextualFormattingToolbar(
         if (!visible) activeStrip = null
     }
 
-    val effectiveFamily = activeStyles.fontKey.ifBlank { noteDefaultFontKey }
-    val supportedWeights = remember(effectiveFamily) { NoteFontCatalog.weightsFor(effectiveFamily) }
+    val activeFontOption = remember(noteDefaultFontKey) { com.example.ui.theme.AppFontOption.fromKey(noteDefaultFontKey) }
+    val supportedWeights = remember(noteDefaultFontKey) { NoteFontCatalog.weightsFor(noteDefaultFontKey) }
 
     AnimatedVisibility(
         visible = visible,
@@ -650,9 +651,9 @@ internal fun ContextualFormattingToolbar(
     ) {
         Surface(
             shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
-            color = if (tokens.isDark) Color(0xFF332721) else Color(0xFFFFFDF9),
+            color = MaterialTheme.colorScheme.surfaceContainer,
             tonalElevation = 6.dp,
-            border = BorderStroke(1.dp, if (tokens.isDark) Color(0xFF7B6556).copy(alpha = 0.6f) else EspressoBrown.copy(alpha = 0.16f)),
+            border = BorderStroke(1.dp, tokens.cardBorderColor),
             modifier = Modifier
                 .fillMaxWidth()
                 .shadow(10.dp, RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
@@ -759,48 +760,34 @@ internal fun ContextualFormattingToolbar(
                         }
                     }
                     "FONT" -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "الخط النشط (من إعدادات المظهر): ${activeFontOption.labelAr}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.secondaryText,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(horizontal = 4.dp)
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                         ) {
                             item {
-                                val sel = activeStyles.fontKey.isBlank()
+                                val sel = activeStyles.fontWeightValue <= 0
                                 Surface(
-                                    onClick = { onSelectFontFamily("") },
+                                    onClick = { onSelectFontWeight(0) },
                                     shape = RoundedCornerShape(10.dp),
                                     color = if (sel) tokens.goldContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                                     border = BorderStroke(1.dp, if (sel) tokens.gold else tokens.cardBorderColor),
-                                    modifier = Modifier.heightIn(min = 48.dp).focusProperties { canFocus = false }.testTag("format_font_DEFAULT")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                                        Text("افتراضي", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                }
-                            }
-                            items(NoteFontCatalog.allFamilies) { (key, label) ->
-                                val sel = activeStyles.fontKey == key
-                                Surface(
-                                    onClick = { onSelectFontFamily(key) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (sel) tokens.goldContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                    border = BorderStroke(1.dp, if (sel) tokens.gold else tokens.cardBorderColor),
-                                    modifier = Modifier.heightIn(min = 48.dp).focusProperties { canFocus = false }.testTag("format_font_$key")
+                                    modifier = Modifier.heightIn(min = 48.dp).focusProperties { canFocus = false }.testTag("format_weight_AUTO")
                                 ) {
                                     Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
                                         Text(
-                                            label,
-                                            fontFamily = com.example.ui.theme.AppFontOption.fromKey(key).family,
+                                            "تلقائي",
+                                            fontFamily = activeFontOption.family,
                                             style = MaterialTheme.typography.labelMedium
                                         )
                                     }
                                 }
                             }
-                        }
-                        // Independent font-weight strip showing ONLY genuine bundled weights for the active family
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                        ) {
                             items(supportedWeights) { w ->
                                 val sel = activeStyles.fontWeightValue == w.value
                                 Surface(
@@ -813,7 +800,7 @@ internal fun ContextualFormattingToolbar(
                                     Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
                                         Text(
                                             w.labelAr,
-                                            fontFamily = com.example.ui.theme.AppFontOption.fromKey(effectiveFamily).family,
+                                            fontFamily = activeFontOption.family,
                                             fontWeight = FontWeight(w.value),
                                             style = MaterialTheme.typography.labelMedium
                                         )
@@ -824,93 +811,74 @@ internal fun ContextualFormattingToolbar(
                     }
                 }
 
+                val enabledFormatItems = remember(formatToolbarConfig) {
+                    formatToolbarConfig.filter { it.enabled }.map { it.item }
+                }
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    item {
-                        FormatBarToggleButton(
-                            active = activeStyles.bold,
-                            testTag = "format_bold_btn",
-                            onClick = { onToggleFormat(InlineFormatToggle.BOLD) }
-                        ) {
-                            Text("B", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                    items(enabledFormatItems, key = { it.key }) { toolItem ->
+                        when (toolItem) {
+                            NoteToolbarItem.BOLD -> FormatBarToggleButton(
+                                active = activeStyles.bold,
+                                testTag = "format_bold_btn",
+                                onClick = { onToggleFormat(InlineFormatToggle.BOLD) }
+                            ) { Text("B", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp) }
+                            NoteToolbarItem.ITALIC -> FormatBarToggleButton(
+                                active = activeStyles.italic,
+                                testTag = "format_italic_btn",
+                                onClick = { onToggleFormat(InlineFormatToggle.ITALIC) }
+                            ) { Text("I", fontStyle = FontStyle.Italic, fontWeight = FontWeight.SemiBold, fontSize = 17.sp) }
+                            NoteToolbarItem.UNDERLINE -> FormatBarToggleButton(
+                                active = activeStyles.underline,
+                                testTag = "format_underline_btn",
+                                onClick = { onToggleFormat(InlineFormatToggle.UNDERLINE) }
+                            ) { Text("U", textDecoration = TextDecoration.Underline, fontWeight = FontWeight.SemiBold, fontSize = 17.sp) }
+                            NoteToolbarItem.STRIKETHROUGH -> FormatBarToggleButton(
+                                active = activeStyles.strikethrough,
+                                testTag = "format_strike_btn",
+                                onClick = { onToggleFormat(InlineFormatToggle.STRIKETHROUGH) }
+                            ) { Text("S", textDecoration = TextDecoration.LineThrough, fontWeight = FontWeight.SemiBold, fontSize = 17.sp) }
+                            NoteToolbarItem.HEADING -> FormatBarToggleButton(
+                                active = activeStrip == "HEADING" || activeStyles.headingLevel > 0 || activeStyles.fontSizeSp != null,
+                                testTag = "format_heading_toggle_btn",
+                                onClick = { activeStrip = if (activeStrip == "HEADING") null else "HEADING" }
+                            ) { Text("H", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+                            NoteToolbarItem.WEIGHT -> FormatBarToggleButton(
+                                active = activeStrip == "FONT" || activeStyles.fontWeightValue > 0,
+                                testTag = "format_font_toggle_btn",
+                                onClick = { activeStrip = if (activeStrip == "FONT") null else "FONT" }
+                            ) { Icon(Icons.Rounded.FontDownload, contentDescription = "وزن الخط العام", modifier = Modifier.size(19.dp)) }
+                            NoteToolbarItem.TEXT_COLOR -> FormatBarToggleButton(
+                                active = activeStrip == "COLOR" || activeStyles.colorHex.isNotBlank(),
+                                testTag = "format_color_toggle_btn",
+                                onClick = { activeStrip = if (activeStrip == "COLOR") null else "COLOR" }
+                            ) { Icon(Icons.Rounded.FormatColorText, contentDescription = "لون النص", modifier = Modifier.size(20.dp)) }
+                            NoteToolbarItem.HIGHLIGHT -> FormatBarToggleButton(
+                                active = activeStrip == "HIGHLIGHT" || activeStyles.highlightHex.isNotBlank(),
+                                testTag = "format_highlight_toggle_btn",
+                                onClick = { activeStrip = if (activeStrip == "HIGHLIGHT") null else "HIGHLIGHT" }
+                            ) { Icon(Icons.Rounded.BorderColor, contentDescription = "تمييز النص", modifier = Modifier.size(19.dp)) }
+                            NoteToolbarItem.CLEAR -> FormatBarToggleButton(
+                                active = false,
+                                testTag = "format_clear_btn",
+                                onClick = { onToggleFormat(InlineFormatToggle.CLEAR) }
+                            ) { Icon(Icons.Rounded.FormatClear, contentDescription = "إزالة التنسيق", modifier = Modifier.size(20.dp)) }
+                            else -> Unit
                         }
                     }
-                    item {
-                        FormatBarToggleButton(
-                            active = activeStyles.italic,
-                            testTag = "format_italic_btn",
-                            onClick = { onToggleFormat(InlineFormatToggle.ITALIC) }
-                        ) {
-                            Text("I", fontStyle = FontStyle.Italic, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                        }
-                    }
-                    item {
-                        FormatBarToggleButton(
-                            active = activeStyles.underline,
-                            testTag = "format_underline_btn",
-                            onClick = { onToggleFormat(InlineFormatToggle.UNDERLINE) }
-                        ) {
-                            Text("U", textDecoration = TextDecoration.Underline, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                        }
-                    }
-                    item {
-                        FormatBarToggleButton(
-                            active = activeStyles.strikethrough,
-                            testTag = "format_strike_btn",
-                            onClick = { onToggleFormat(InlineFormatToggle.STRIKETHROUGH) }
-                        ) {
-                            Text("S", textDecoration = TextDecoration.LineThrough, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                        }
-                    }
-                    item {
-                        FormatBarToggleButton(
-                            active = activeStrip == "HEADING" || activeStyles.headingLevel > 0 || activeStyles.fontSizeSp != null,
-                            testTag = "format_heading_toggle_btn",
-                            onClick = { activeStrip = if (activeStrip == "HEADING") null else "HEADING" }
-                        ) {
-                            Text("H", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        }
-                    }
-                    item {
-                        FormatBarToggleButton(
-                            active = activeStrip == "FONT" || activeStyles.fontKey.isNotBlank() || activeStyles.fontWeightValue > 0,
-                            testTag = "format_font_toggle_btn",
-                            onClick = { activeStrip = if (activeStrip == "FONT") null else "FONT" }
-                        ) {
-                            Icon(Icons.Rounded.FontDownload, contentDescription = "الخط والوزن", modifier = Modifier.size(19.dp))
-                        }
-                    }
-                    item {
-                        FormatBarToggleButton(
-                            active = activeStrip == "COLOR" || activeStyles.colorHex.isNotBlank(),
-                            testTag = "format_color_toggle_btn",
-                            onClick = { activeStrip = if (activeStrip == "COLOR") null else "COLOR" }
-                        ) {
-                            Icon(Icons.Rounded.FormatColorText, contentDescription = "لون النص", modifier = Modifier.size(20.dp))
-                        }
-                    }
-                    item {
-                        FormatBarToggleButton(
-                            active = activeStrip == "HIGHLIGHT" || activeStyles.highlightHex.isNotBlank(),
-                            testTag = "format_highlight_toggle_btn",
-                            onClick = { activeStrip = if (activeStrip == "HIGHLIGHT") null else "HIGHLIGHT" }
-                        ) {
-                            Icon(Icons.Rounded.BorderColor, contentDescription = "تمييز النص", modifier = Modifier.size(19.dp))
-                        }
-                    }
-                    item {
+                    item(key = "FORMAT_CUSTOMIZE") {
                         FormatBarToggleButton(
                             active = false,
-                            testTag = "format_clear_btn",
-                            onClick = { onToggleFormat(InlineFormatToggle.CLEAR) }
+                            testTag = "format_toolbar_customize_btn",
+                            onClick = onOpenCustomize
                         ) {
-                            Icon(Icons.Rounded.FormatClear, contentDescription = "إزالة التنسيق", modifier = Modifier.size(20.dp))
+                            Icon(Icons.Rounded.Tune, contentDescription = "تخصيص وترتيب الشريط", modifier = Modifier.size(19.dp))
                         }
                     }
-                    item {
+                    item(key = "FORMAT_CLOSE") {
                         FormatBarToggleButton(
                             active = false,
                             testTag = "format_close_btn",

@@ -41,7 +41,7 @@ class SettingsArchitectureRegressionTest {
     @Test
     fun categoryChildren_matchExpectedSubsectionsAndParentBackLinks() {
         assertEquals(
-            listOf("المظهر والثيمات", "الخطوط", "إمكانية الوصول", "الرئيسية والتنقل", "الويدجات"),
+            listOf("المظهر والثيمات", "الخطوط", "إمكانية الوصول", "الرئيسية والتنقل", "الويدجات", "كرة مواقيت"),
             SettingsDestination.childrenOf(SettingsDestination.APPEARANCE_CAT).map { it.titleAr }
         )
         assertEquals(

@@ -167,6 +167,36 @@ data class AppSettingsEntity(
     val widgetTransparency: Float = 0.92f,
     val widgetAccentKey: String = "IDENTITY",
     val widgetBgColorHex: String = "", // Empty = follow app/theme background
+    // Sakinah automatic device lock on new session start (biometric-friendly via Accessibility on API 28+)
+    val sakinahAutoLockDeviceOnStart: Boolean = true,
+    // Floating Ball ("كرة مواقيت") & Interactive Mini-Windows
+    val floatingBallEnabled: Boolean = false,
+    val floatingBallMode: String = "SMART", // SINGLE | MULTI | SMART
+    val floatingBallSingleModule: String = "TASBEEH",
+    val floatingBallSmartTapAction: String = "RADIAL", // RADIAL | LAST_MODULE | SINGLE_MODULE
+    val floatingBallSmartDoubleTapAction: String = "LAST_MODULE", // NONE | LAST_MODULE | MINIMIZE_ALL | OPEN_APP | SINGLE_MODULE
+    val floatingBallSmartLongPressAction: String = "HIDE_TEMP", // NONE | RADIAL | HIDE_TEMP | OPEN_APP | OPEN_SETTINGS
+    val floatingBallModulesCsv: String = DEFAULT_FLOATING_BALL_MODULES_CSV,
+    val floatingBallSizeDp: Float = 56f,
+    val floatingBallNormalAlpha: Float = 0.94f,
+    val floatingBallIdleAlpha: Float = 0.58f,
+    val floatingBallActiveAlpha: Float = 1.0f,
+    val floatingBallEdgeSnapEnabled: Boolean = true,
+    val floatingBallPartialHideEnabled: Boolean = true,
+    val floatingBallIdleDelaySeconds: Int = 5,
+    val floatingBallHapticEnabled: Boolean = true,
+    val floatingBallAppearanceMode: String = "FOLLOW_APP", // FOLLOW_APP | LIGHT | DARK | SYSTEM
+    val floatingBallPerModuleStyle: Boolean = false,
+    val floatingBallMultiWindowEnabled: Boolean = false,
+    val floatingBallMaxWindows: Int = 2,
+    val floatingBallMgmtNotifEnabled: Boolean = false,
+    val floatingBallPosXFrac: Float = 1.0f,
+    val floatingBallPosYFrac: Float = 0.45f,
+    val floatingBallEdgeSide: String = "END", // START | END | FREE
+    val floatingBallWindowConfigsJson: String = "",
+    val floatingBallHiddenUntilMillis: Long = 0L,
+    // Selective Backup remembered selection
+    val backupLastSelectionJson: String = "",
     // Support & About
     val supportTelegramUrl: String = "",
     val aboutVersion: String = "1.0.0",
@@ -183,8 +213,41 @@ data class AppSettingsEntity(
             "home,prayer_hub,adhkar_hub,calendar,settings"
         const val DEFAULT_CAROUSEL_CATEGORIES_CSV =
             "TASK,APPOINTMENT,OCCASION,MEDICATION,STUDY,TRAVEL"
+        const val DEFAULT_FLOATING_BALL_MODULES_CSV =
+            "TASBEEH,NOTES,ADHKAR,PRAYER,TASKS,CALENDAR,SAKINAH,APPOINTMENTS"
     }
 }
+
+/**
+ * Persistent stable UUID identity mapping per Room table and row ID.
+ * Enables deterministic, idempotent Merge & conflict detection across devices/backups
+ * without altering existing table primary keys or breaking foreign-key relationships.
+ */
+@Entity(
+    tableName = "backup_sync_identities",
+    primaryKeys = ["tableName", "localId"],
+    indices = [Index(value = ["tableName", "stableUuid"], unique = true)]
+)
+data class BackupSyncIdentityEntity(
+    val tableName: String,
+    val localId: String,
+    val stableUuid: String,
+    val updatedAtMillis: Long = 0L,
+    val contentHash: String = ""
+)
+
+/**
+ * Tracks pre-restore safety checkpoint & staged cross-storage recovery status.
+ */
+@Entity(tableName = "backup_recovery_journal")
+data class BackupRecoveryJournalEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val operationType: String, // REPLACE | MERGE | SELECTIVE_RESTORE
+    val checkpointPath: String,
+    val status: String, // STAGED | COMMITTED | ROLLED_BACK | FAILED
+    val details: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
 
 @Entity(tableName = "prayer_configs")
 data class PrayerConfigEntity(

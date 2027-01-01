@@ -454,6 +454,7 @@ internal fun MawaqeetNavHost(
                 hijriOffsetDays = settings.hijriOffset,
                 weekStartDay = settings.weekStartDay,
                 use24Hour = settings.use24Hour,
+                fontKey = settings.fontKey,
                 onUpsertPerson = vm::upsertPerson,
                 onUpsertMed = vm::upsertMedication,
                 onDeleteMed = vm::deleteMedication,

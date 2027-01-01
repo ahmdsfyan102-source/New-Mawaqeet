@@ -461,6 +461,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun reschedulePrayers() {
         viewModelScope.launch {
+            scheduler.ensureNotificationChannels()
             val s = repository.getSettingsOnce()
             val cfgs = repository.getAllPrayerConfigsOnce()
             val customNotifs = app.container.database.settingsDao().getAllPrayerNotificationsOnce()

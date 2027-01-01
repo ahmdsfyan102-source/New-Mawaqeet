@@ -505,7 +505,8 @@ object InlineSpanEngine {
     fun toAnnotatedString(
         text: String,
         spans: List<InlineTextSpan>,
-        defaultColor: Color = Color.Unspecified
+        defaultColor: Color = Color.Unspecified,
+        activeGlobalFontKey: String = ""
     ): AnnotatedString {
         val norm = normalize(spans, text.length)
         if (norm.isEmpty()) return AnnotatedString(text)
@@ -523,7 +524,14 @@ object InlineSpanEngine {
                 val fg = AppBackgroundPresets.parseHexOrNull(sp.colorHex) ?: defaultColor
                 val bg = AppBackgroundPresets.parseHexOrNull(sp.highlightHex) ?: Color.Unspecified
                 val resolvedWeight = when {
-                    sp.fontWeightValue > 0 -> FontWeight(sp.fontWeightValue.coerceIn(100, 900))
+                    sp.fontWeightValue > 0 -> {
+                        val safeW = if (activeGlobalFontKey.isNotBlank()) {
+                            NoteFontCatalog.nearestSupportedWeight(activeGlobalFontKey, sp.fontWeightValue)
+                        } else {
+                            sp.fontWeightValue.coerceIn(100, 900)
+                        }
+                        FontWeight(safeW)
+                    }
                     sp.bold -> FontWeight.Bold
                     sp.headingLevel in 1..3 -> FontWeight.Bold
                     else -> null
@@ -533,13 +541,12 @@ object InlineSpanEngine {
                     sp.headingLevel in 1..3 -> NoteFontCatalog.headingFontSizeSp(sp.headingLevel)?.sp ?: TextUnit.Unspecified
                     else -> TextUnit.Unspecified
                 }
-                val resolvedFamily = if (sp.fontKey.isNotBlank()) AppFontOption.fromKey(sp.fontKey).family else null
                 addStyle(
                     SpanStyle(
                         fontWeight = resolvedWeight,
                         fontStyle = if (sp.italic) FontStyle.Italic else null,
                         fontSize = resolvedSize,
-                        fontFamily = resolvedFamily,
+                        fontFamily = null,
                         textDecoration = dec,
                         color = fg,
                         background = bg
@@ -732,6 +739,27 @@ data class NoteDocument(
             } else b
         }
         return copy(blocks = updated)
+    }
+
+    /**
+     * Safely migrates/normalizes a note to inherit [activeGlobalFontKey], stripping foreign
+     * inline font-family overrides and mapping weights to the nearest bundled weight of
+     * [activeGlobalFontKey] without losing any text, colors, headings, tables, or drawings.
+     */
+    fun normalizeToGlobalFont(activeGlobalFontKey: String): NoteDocument {
+        val safeFamily = activeGlobalFontKey.ifBlank { "THMANYAH" }
+        val normalizedBlocks = blocks.map { b ->
+            if (b is NoteBlock.TextBlock) {
+                val mappedSpans = b.spans.map { sp ->
+                    val mappedWeight = if (sp.fontWeightValue > 0) {
+                        NoteFontCatalog.nearestSupportedWeight(safeFamily, sp.fontWeightValue)
+                    } else 0
+                    sp.copy(fontKey = "", fontWeightValue = mappedWeight)
+                }
+                b.copy(spans = InlineSpanEngine.normalize(mappedSpans, b.text.length))
+            } else b
+        }
+        return copy(fontKey = safeFamily, blocks = normalizedBlocks)
     }
 
     fun updateTableCell(tableId: String, rowIdx: Int, colIdx: Int, value: String): NoteDocument =

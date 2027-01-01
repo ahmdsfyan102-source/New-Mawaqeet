@@ -52,7 +52,7 @@ fun PrayerHubScreen(onOpenDestination: (String) -> Unit) {
         Triple("obligatory_prayers", "الصلوات المكتوبة", Icons.Rounded.Mosque),
         Triple("sunnah_rawatib", "السنن الرواتب", Icons.Rounded.TableChart),
         Triple("eclipse_prayer", "صلاة الخسوف والكسوف", Icons.Rounded.NightsStay),
-        Triple("istikhara_prayer", "صلاة الاستخارة", Icons.Rounded.Explore),
+        Triple("istikhara_prayer", "صلاة الاستخارة", Icons.Rounded.WbSunny),
         Triple("duha_prayer", "صلاة الضحى", Icons.Rounded.WbSunny)
     )
     LazyColumn(
@@ -823,7 +823,7 @@ private fun PrayerNotificationEditorDialog(
                         FilterChip(
                             selected = triggerType == k,
                             onClick = { triggerType = k },
-                            label = { Text(lbl, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) },
+                            label = { Text(lbl, maxLines = 2, textAlign = TextAlign.Center) },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                         )
                     }
@@ -842,7 +842,7 @@ private fun PrayerNotificationEditorDialog(
                         FilterChip(
                             selected = alertMode == k,
                             onClick = { alertMode = k },
-                            label = { Text(lbl, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) },
+                            label = { Text(lbl, maxLines = 2, textAlign = TextAlign.Center) },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                         )
                     }
@@ -873,7 +873,7 @@ private fun PrayerNotificationEditorDialog(
                         FilterChip(
                             selected = shakeOnlyMode.equals(modeKey, ignoreCase = true),
                             onClick = { shakeOnlyMode = modeKey },
-                            label = { Text(modeLabel, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) },
+                            label = { Text(modeLabel, maxLines = 2, textAlign = TextAlign.Center) },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                 .testTag("prayer_notif_shake_only_$modeKey")
                         )

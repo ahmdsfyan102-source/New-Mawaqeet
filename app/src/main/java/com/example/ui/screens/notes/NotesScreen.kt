@@ -47,6 +47,7 @@ import com.example.platform.LocalMediaStorage
 import com.example.platform.PdfExporter
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.MawaqeetSearchField
+import com.example.ui.components.PdfExportPreviewDialog
 import com.example.ui.components.mawaqeetBottomClearance
 import com.example.ui.components.mawaqeetFabBottomOffset
 import com.example.ui.theme.ContrastUtils
@@ -114,6 +115,7 @@ fun NotesScreen(
     var showFolderManager by remember { mutableStateOf(false) }
     var deletingFolder by remember { mutableStateOf<NoteFolderEntity?>(null) }
     var storageWarnShown by remember { mutableStateOf(false) }
+    var pendingNotePdf by remember { mutableStateOf<Triple<String, NoteDocument, List<NoteAttachmentEntity>>?>(null) }
 
     val editorOpen = isCreating || openedNote != null
     LaunchedEffect(editorOpen) {
@@ -285,13 +287,14 @@ fun NotesScreen(
             noteType = createNoteType
         )
         val activeNoteId = openedNote?.id ?: 0L
+        val activeNoteAtts = if (activeNoteId > 0L) attachments.filter { it.noteId == activeNoteId } else emptyList()
         NoteRichEditorScreen(
             existing = initialEntity,
             initialSessionSecret = sessionUnlockSecret,
             startInEditMode = editorStartsInEditMode,
             openDrawingOnStart = editorOpensDrawing,
             settings = settings,
-            attachments = if (activeNoteId > 0L) attachments.filter { it.noteId == activeNoteId } else emptyList(),
+            attachments = activeNoteAtts,
             folders = folders,
             labels = labels,
             selectedFolderIds = if (activeNoteId > 0L) folderRefs.filter { it.noteId == activeNoteId }.map { it.folderId }.toSet() else emptySet(),
@@ -331,21 +334,28 @@ fun NotesScreen(
                 }
                 context.startActivity(Intent.createChooser(share, "مشاركة نص الملاحظة"))
             },
-            onExportPdf = { pdfTitle, body ->
-                val file = PdfExporter.exportArabicTextPdf(context, pdfTitle.ifBlank { "ملاحظة" }, body.split('\n'), "note_${System.currentTimeMillis()}.pdf")
-                if (file != null) {
-                    runCatching {
-                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "application/pdf"
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        context.startActivity(Intent.createChooser(intent, "تصدير PDF"))
-                    }
-                }
+            onExportPdf = { pdfTitle, doc ->
+                pendingNotePdf = Triple(pdfTitle.ifBlank { "ملاحظة" }, doc, activeNoteAtts)
             }
         )
+        pendingNotePdf?.let { (pdfTitle, doc, atts) ->
+            PdfExportPreviewDialog(
+                summary = PdfExporter.validateNoteForPdf(pdfTitle, doc, atts),
+                suggestedFileName = "note_${System.currentTimeMillis()}.pdf",
+                onGeneratePdf = { mode ->
+                    PdfExporter.exportRichNotePdf(
+                        context = context,
+                        title = pdfTitle,
+                        document = doc,
+                        attachments = atts,
+                        fontKey = settings.fontKey,
+                        appearanceMode = mode,
+                        fileName = "note_${System.currentTimeMillis()}.pdf"
+                    )
+                },
+                onDismiss = { pendingNotePdf = null }
+            )
+        }
         return
     }
 
@@ -447,7 +457,7 @@ fun NotesScreen(
             if (displayedNotes.isEmpty()) {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     MawaqeetEmptyState(
-                        icon = Icons.Rounded.Lightbulb,
+                        icon = Icons.Rounded.EditNote,
                         title = if (sectionFilter == "ACTIVE") "الملاحظات التي تضيفها تظهر هنا" else "لا توجد ملاحظات هنا",
                         subtitle = if (sectionFilter == "ACTIVE") "اضغط على زر (+) لإنشاء ملاحظة نصية أو قائمة أو رسم." else "جرّب تبديل القسم أو البحث بكلمة أخرى."
                     )
@@ -747,8 +757,12 @@ private fun MawaqeetNoteCard(
             previewBlocks.forEach { block ->
                 when (block) {
                     is NoteBlock.TextBlock -> {
-                        val annotated = remember(block.text, block.spans) {
-                            InlineSpanEngine.toAnnotatedString(block.text, block.spans)
+                        val annotated = remember(block.text, block.spans, tokens.activeFont.key) {
+                            InlineSpanEngine.toAnnotatedString(
+                                block.text,
+                                block.spans,
+                                activeGlobalFontKey = tokens.activeFont.key
+                            )
                         }
                         Text(
                             text = annotated,

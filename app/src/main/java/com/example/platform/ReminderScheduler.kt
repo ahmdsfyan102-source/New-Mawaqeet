@@ -229,6 +229,19 @@ class ReminderScheduler(private val context: Context) {
         configs: List<PrayerConfigEntity>,
         prayerNotifications: List<PrayerNotificationEntity> = emptyList()
     ): Set<Int> {
+        ensureNotificationChannels()
+        if (!settings.globalNotifsEnabled) {
+            prayerNotifications.forEach { n ->
+                cancelAlarmAndNotification(1500 + (n.id.toInt() and 0x7FFF))
+            }
+            for (idx in 0 until 6) {
+                val baseReqCode = 1000 + idx * 10
+                cancelAlarmAndNotification(baseReqCode)
+                cancelAlarmAndNotification(baseReqCode + 1)
+                cancelAlarmAndNotification(baseReqCode + 2)
+            }
+            return emptySet()
+        }
         if (!settings.locationSelected) return emptySet()
         val activeCodes = mutableSetOf<Int>()
         val now = System.currentTimeMillis()

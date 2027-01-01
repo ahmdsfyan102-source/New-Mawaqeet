@@ -144,6 +144,7 @@ fun SettingsScreen(
             )
             SettingsDestination.HOME_NAV -> HomeAndNavSubPage(settings, onUpdateSettings, navigateBack)
             SettingsDestination.WIDGETS -> WidgetsSubPage(settings, onUpdateSettings, navigateBack)
+            SettingsDestination.FLOATING_BALL -> com.example.floating.FloatingBallSettingsSubPage(settings, onUpdateSettings, navigateBack)
 
             SettingsDestination.ABOUT -> AboutSubPage(settings, navigateBack)
             SettingsDestination.BACKUP -> BackupSubPage(settings, backupHistory, db, onUpdateSettings, onRecordBackupMetadata, navigateBack)
@@ -895,6 +896,15 @@ private fun NotificationsSubPage(
     var editingPeriod by remember { mutableStateOf<QuietHoursPeriodEntity?>(null) }
     var addingPeriod by remember { mutableStateOf(false) }
 
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        permStatus = scheduler.checkPermissions()
+        if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            openAndroidNotificationSettings(context)
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) permStatus = scheduler.checkPermissions()
@@ -943,10 +953,17 @@ private fun NotificationsSubPage(
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(
-                            onClick = { openAndroidNotificationSettings(context) },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_open_android_notif_btn")
-                        ) { Text("قنوات أندرويد") }
+                        if (!permStatus.notificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            Button(
+                                onClick = { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_request_notif_perm_btn")
+                            ) { Text("منح إذن الإشعارات") }
+                        } else {
+                            OutlinedButton(
+                                onClick = { openAndroidNotificationSettings(context) },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_open_android_notif_btn")
+                            ) { Text("قنوات أندرويد") }
+                        }
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !permStatus.exactAlarmsGranted) {
                             OutlinedButton(
                                 onClick = {
@@ -956,6 +973,12 @@ private fun NotificationsSubPage(
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                             ) { Text("التنبيه الدقيق") }
                         }
+                    }
+                    if (!permStatus.notificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        OutlinedButton(
+                            onClick = { openAndroidNotificationSettings(context) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("settings_open_android_notif_btn")
+                        ) { Text("فتح إعدادات الإشعارات في النظام") }
                     }
                 }
             }
@@ -1165,10 +1188,10 @@ private fun SoundSubPage(
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         if (!permStatus.notificationsGranted) {
-                            OutlinedButton(
+                            Button(
                                 onClick = { openAndroidNotificationSettings(context) },
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            ) { Text("إعدادات الإشعارات") }
+                            ) { Text("تفعيل الإشعارات") }
                         }
                         if (!permStatus.exactAlarmsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                             OutlinedButton(

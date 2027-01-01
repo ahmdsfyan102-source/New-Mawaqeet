@@ -225,6 +225,17 @@
                 android:value="User-enabled floating dhikr reminder overlay (واذكروا الله)" />
         </service>
 
+        <!-- Mawaqeet Floating Ball Overlay Service ("كرة مواقيت") -->
+        <service
+            android:name=".floating.FloatingBallService"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled Mawaqeet Floating Ball quick-access mini-windows (كرة مواقيت)" />
+        </service>
+
         <!-- Sakinah Focus Block Reminder Screen (non-resizeable to discourage split-screen bypass) -->
         <activity
             android:name=".platform.SakinahBlockActivity"

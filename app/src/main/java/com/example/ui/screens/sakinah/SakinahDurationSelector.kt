@@ -138,30 +138,14 @@ object DurationDialMath {
         faceRight: Boolean,
         stepAngleRad: Double = STEP_ANGLE_RAD
     ): Float {
+        // Pure vertical tracking guarantees identical, reversal-free direction anywhere
+        // inside BOTH semicircular clocks (top, middle, bottom, rim, and inner edge):
+        // - Dragging DOWN (currY > prevY, dy > 0) -> NEGATIVE stepDelta -> wheelPos decreases -> numbers move DOWN.
+        // - Dragging UP (currY < prevY, dy < 0) -> POSITIVE stepDelta -> wheelPos increases -> numbers move UP.
         val dy = currY - prevY
-        val px = prevX - cx
-        val py = prevY - cy
-        val qx = currX - cx
-        val qy = currY - cy
-        val rPrev = hypot(px, py)
-        val rCurr = hypot(qx, qy)
         val safeRadius = radius.coerceAtLeast(1f)
-        val verticalSteps = (-dy / (safeRadius * stepAngleRad.toFloat())).coerceIn(-4f, 4f)
-
-        if (rPrev < safeRadius * 0.25f || rCurr < safeRadius * 0.25f) {
-            return verticalSteps
-        }
-
-        // Signed angle change from prev vector to curr vector in [-PI, PI]
-        val cross = px * qy - py * qx
-        val dot = px * qx + py * qy
-        val dAngle = atan2(cross.toDouble(), dot.toDouble())
-        val arcSteps = (if (faceRight) -dAngle else dAngle) / stepAngleRad
-
-        // Blend smoothly near the vertical diameter so crossing near the hub never spikes
-        val radialWeight = ((minOf(rPrev, rCurr) - safeRadius * 0.25f) / (safeRadius * 0.30f)).coerceIn(0f, 1f)
-        val blended = verticalSteps * (1f - radialWeight) + arcSteps.toFloat() * radialWeight
-        return blended.coerceIn(-4f, 4f)
+        val pixelsPerStep = (safeRadius * stepAngleRad.toFloat()).coerceAtLeast(12f)
+        return (-dy / pixelsPerStep).coerceIn(-4f, 4f)
     }
 
     /**
@@ -511,10 +495,14 @@ private fun SingleSemicircleDial(
                     },
                     onDragEnd = {
                         val velY = velocityTracker.calculateVelocity().y
-                        // Mild momentum converted to steps so release feels fluid yet controlled
+                        // Continue in the exact same vertical direction as the flick:
+                        // downward flick (velY > 0) -> negative steps -> numbers move DOWN.
+                        // upward flick (velY < 0) -> positive steps -> numbers move UP.
                         val momentumSteps = (-velY / (radiusPx * 11f)).coerceIn(-3f, 3f)
-                        val snapTarget = (activeDragPos + momentumSteps).roundToInt()
+                        val startPos = activeDragPos
+                        val snapTarget = (startPos + momentumSteps).roundToInt()
                         coroutineScope.launch {
+                            wheelPos.snapTo(startPos)
                             emitIfChanged(snapTarget.toFloat())
                             wheelPos.animateTo(
                                 targetValue = snapTarget.toFloat(),
@@ -528,8 +516,10 @@ private fun SingleSemicircleDial(
                         }
                     },
                     onDragCancel = {
-                        val snapTarget = activeDragPos.roundToInt()
+                        val startPos = activeDragPos
+                        val snapTarget = startPos.roundToInt()
                         coroutineScope.launch {
+                            wheelPos.snapTo(startPos)
                             emitIfChanged(snapTarget.toFloat())
                             wheelPos.animateTo(
                                 targetValue = snapTarget.toFloat(),
@@ -557,7 +547,6 @@ private fun SingleSemicircleDial(
                         if (stepDelta != 0f) {
                             val nextPos = activeDragPos + stepDelta
                             activeDragPos = nextPos
-                            coroutineScope.launch { wheelPos.snapTo(nextPos) }
                             emitIfChanged(nextPos)
                         }
                     }
@@ -666,7 +655,8 @@ private fun SingleSemicircleDial(
         }
 
         // Exact axis-centered curved labels using custom Layout (zero Box/touch-target offset distortion!)
-        val currentPos = wheelPos.value
+        // Read activeDragPos directly while dragging so numbers track the finger with zero coroutine lag.
+        val currentPos = if (isDragging) activeDragPos else wheelPos.value
         val centerIndex = currentPos.roundToInt()
         val frac = currentPos - centerIndex
         val visibleSlots = -4..4

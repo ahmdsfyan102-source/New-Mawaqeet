@@ -409,13 +409,15 @@ fun CalendarScreen(
                             }
                         }
 
-                        // Year / Month / Week / Day View Mode selector + Today + Categories
-                        Row(
+                        // Year / Month / Week / Day View Mode selector (horizontally scrollable, never wraps mid-word)
+                        LazyRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            listOf("YEAR" to "سنوي", "MONTH" to "شهري", "WEEK" to "أسبوعي", "DAY" to "يومي").forEach { (key, lbl) ->
+                            items(
+                                listOf("YEAR" to "سنوي", "MONTH" to "شهري", "WEEK" to "أسبوعي", "DAY" to "يومي")
+                            ) { (key, lbl) ->
                                 FilterChip(
                                     selected = activeViewMode == key,
                                     onClick = {
@@ -424,19 +426,28 @@ fun CalendarScreen(
                                             else it.copy(timeBlockCalendarView = key)
                                         }
                                     },
-                                    label = { Text(lbl, maxLines = 1) },
+                                    label = { Text(lbl, maxLines = 1, softWrap = false) },
                                     modifier = Modifier.heightIn(min = 48.dp).testTag("calendar_view_$key")
                                 )
                             }
-                            Spacer(Modifier.weight(1f))
-                            TextButton(
+                        }
+
+                        // Dedicated Today + Categories control row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilledTonalButton(
                                 onClick = {
                                     val today = startOfDay(System.currentTimeMillis(), tz)
                                     anchorMillis = today
                                     selectedDayMillis = today
                                 },
                                 modifier = Modifier.heightIn(min = 48.dp).testTag("calendar_today_btn")
-                            ) { Text("اليوم") }
+                            ) {
+                                Text("اليوم", maxLines = 1, softWrap = false)
+                            }
                             if (activeType == 1) {
                                 IconButton(
                                     onClick = { showCategoriesDialog = true },
@@ -468,8 +479,8 @@ fun CalendarScreen(
                                 monthHeaderText,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.weight(1f)
                             )
                             IconButton(
                                 onClick = {

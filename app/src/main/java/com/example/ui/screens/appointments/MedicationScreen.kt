@@ -28,10 +28,12 @@ import com.example.ui.components.CompactDatePickerField
 import com.example.ui.components.MawaqeetCard
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.NearestEventCard
+import com.example.ui.components.PdfExportPreviewDialog
 import com.example.ui.components.ResponsiveWeekdaySelector
 import com.example.ui.components.SoundPickerField
 import com.example.ui.components.mawaqeetBottomClearance
 import com.example.ui.components.mawaqeetFabBottomOffset
+import com.example.platform.PdfValidationSummary
 import com.example.ui.theme.LocalMawaqeetTokens
 import java.time.LocalDate
 import java.time.LocalTime
@@ -73,6 +75,7 @@ fun MedicationScreen(
     hijriOffsetDays: Int = 0,
     weekStartDay: Int = 6,
     use24Hour: Boolean = false,
+    fontKey: String = "THMANYAH",
     onUpsertPerson: (MedicationPersonEntity) -> Unit,
     onUpsertMed: (MedicationEntity) -> Unit,
     onDeleteMed: (MedicationEntity) -> Unit,
@@ -91,13 +94,40 @@ fun MedicationScreen(
     var showAddPerson by remember { mutableStateOf(false) }
     var detailMedId by remember { mutableStateOf<Long?>(null) }
     var editingReminderForMed by remember { mutableStateOf<Pair<MedicationEntity, MedicationReminderEntity?>?>(null) }
-    var pdfMessage by remember { mutableStateOf<String?>(null) }
+    var showPdfDialog by remember { mutableStateOf(false) }
 
     val detailMed = remember(medications, detailMedId) { medications.firstOrNull { it.id == detailMedId } }
     val overdueLogs = remember(doseLogs) {
         doseLogs.filter { it.status == "PENDING" && it.scheduledEpochMillis < System.currentTimeMillis() }
     }
     val peopleMap = remember(people) { people.associateBy { it.id } }
+
+    if (showPdfDialog) {
+        val estPages = kotlin.math.max(1, (medications.size + 9) / 10)
+        PdfExportPreviewDialog(
+            summary = PdfValidationSummary(
+                title = "مواقيت — سجل الأدوية المحلي (${medications.size} دواء)",
+                estimatedPages = estPages,
+                tableCount = 1,
+                imageCount = 0,
+                missingImageCount = 0,
+                checklistCount = 0,
+                drawingCount = 0,
+                warnings = if (medications.isEmpty()) listOf("لا توجد أدوية مسجلة حالياً؛ سيُنشأ ملف PDF فارغ بالملاحظة التوضيحية.") else emptyList()
+            ),
+            suggestedFileName = "mawaqeet_medications.pdf",
+            onGeneratePdf = { mode ->
+                PdfExporter.exportMedicationsPdfAsync(
+                    context = context,
+                    medications = medications,
+                    people = people,
+                    fontKey = fontKey,
+                    appearanceMode = mode
+                )
+            },
+            onDismiss = { showPdfDialog = false }
+        )
+    }
 
     if (showAddPerson) {
         var name by remember { mutableStateOf("") }
@@ -314,20 +344,13 @@ fun MedicationScreen(
                         Text("+ شخص")
                     }
                     OutlinedButton(
-                        onClick = {
-                            val file = PdfExporter.exportMedicationsPdf(context, medications, people)
-                            if (file != null) PdfExporter.sharePdf(context, file)
-                            else pdfMessage = "تعذّر إنشاء ملف PDF حالياً."
-                        },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        onClick = { showPdfDialog = true },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("med_export_pdf_btn")
                     ) {
                         Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("تصدير PDF")
                     }
-                }
-                if (pdfMessage != null) {
-                    Text(pdfMessage!!, style = MaterialTheme.typography.bodySmall, color = tokens.errorColor)
                 }
             }
 

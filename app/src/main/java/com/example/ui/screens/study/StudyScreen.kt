@@ -32,6 +32,8 @@ import com.example.data.local.*
 import com.example.domain.format.FormatUtils
 import com.example.domain.recurrence.RecurrenceRule
 import com.example.platform.PdfExporter
+import com.example.platform.PdfTableColumn
+import com.example.platform.PdfValidationSummary
 import com.example.ui.components.CircularTimePickerDialog
 import com.example.ui.components.CompactDatePickerField
 import com.example.ui.components.MawaqeetCard
@@ -39,6 +41,7 @@ import com.example.ui.components.mawaqeetBottomClearance
 import com.example.ui.components.MawaqeetEmptyState
 import com.example.ui.components.MawaqeetSearchField
 import com.example.ui.components.NearestEventCard
+import com.example.ui.components.PdfExportPreviewDialog
 import com.example.ui.components.RecurrenceConfigSection
 import com.example.ui.components.SoundPickerField
 import com.example.ui.theme.*
@@ -230,22 +233,58 @@ fun StudyScreen(
         )
     }
 
-    fun exportListPdf(titleAr: String, list: List<StudyItemEntity>) {
-        val lines = list.mapIndexed { idx, it ->
-            val subNames = linksByItem[it.id].orEmpty().mapNotNull { id -> subjectsById[id]?.name }.joinToString("، ")
-            val dt = "${FormatUtils.formatDateShortAr(it.startEpochMillis, tz.id)} ${FormatUtils.formatTime(it.startEpochMillis, tz.id, settings.use24Hour)}"
-            "${idx + 1}. ${it.title} ($dt)" + (if (subNames.isNotBlank()) " — [$subNames]" else "") + (if (it.scoreText.isNotBlank()) " — الدرجة: ${it.scoreText}" else "")
-        }
-        val file = PdfExporter.exportArabicTextPdf(context, titleAr, lines, "study_${System.currentTimeMillis()}.pdf") ?: return
-        runCatching {
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "application/pdf"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    var pendingPdfExport by remember { mutableStateOf<Pair<String, List<StudyItemEntity>>?>(null) }
+
+    pendingPdfExport?.let { (titleAr, list) ->
+        val columns = listOf(
+            PdfTableColumn("م", 0.45f),
+            PdfTableColumn("العنوان", 1.7f),
+            PdfTableColumn("التاريخ والوقت", 1.3f),
+            PdfTableColumn("المواد", 1.2f),
+            PdfTableColumn("الحالة", 0.9f),
+            PdfTableColumn("الدرجة", 0.85f)
+        )
+        val rows = list.mapIndexed { idx, it ->
+            val subNames = linksByItem[it.id].orEmpty().mapNotNull { id -> subjectsById[id]?.name }.joinToString("، ").ifBlank { "—" }
+            val dt = "${FormatUtils.formatDateShortAr(it.startEpochMillis, tz.id)}\n${FormatUtils.formatTime(it.startEpochMillis, tz.id, settings.use24Hour)}"
+            val statusAr = when (it.status.uppercase()) {
+                "COMPLETED", "DONE" -> "مكتمل"
+                "CANCELLED" -> "ملغي"
+                "IN_PROGRESS" -> "جارٍ"
+                else -> "قادم"
             }
-            context.startActivity(Intent.createChooser(intent, "مشاركة ملف PDF"))
+            listOf("${idx + 1}", it.title, dt, subNames, statusAr, it.scoreText.ifBlank { "—" })
         }
+        PdfExportPreviewDialog(
+            summary = PdfValidationSummary(
+                title = "مواقيت — $titleAr (${list.size} سجل)",
+                estimatedPages = kotlin.math.max(1, (list.size + 11) / 12),
+                tableCount = 1,
+                imageCount = 0,
+                missingImageCount = 0,
+                checklistCount = 0,
+                drawingCount = 0,
+                warnings = emptyList()
+            ),
+            suggestedFileName = "mawaqeet_study_${System.currentTimeMillis()}.pdf",
+            onGeneratePdf = { mode ->
+                PdfExporter.exportStructuredTablePdf(
+                    context = context,
+                    title = "مواقيت — $titleAr",
+                    subtitle = "تقرير دراسي منظم بجدول عربي متعدد الأعمدة (RTL)",
+                    columns = columns,
+                    rows = rows,
+                    fontKey = settings.fontKey,
+                    appearanceMode = mode,
+                    fileName = "study_${System.currentTimeMillis()}.pdf"
+                )
+            },
+            onDismiss = { pendingPdfExport = null }
+        )
+    }
+
+    fun exportListPdf(titleAr: String, list: List<StudyItemEntity>) {
+        pendingPdfExport = titleAr to list
     }
 
     val tabs = listOf("الملخص", "المواد", "الاختبارات", "الواجبات", "المذاكرة", "المشاريع", "الإحصائيات")

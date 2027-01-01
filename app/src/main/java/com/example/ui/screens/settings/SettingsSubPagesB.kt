@@ -24,9 +24,14 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.data.local.*
 import com.example.domain.format.FormatUtils
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.example.platform.AppLockHelper
 import com.example.platform.AutoBackupWorker
+import com.example.platform.BackupCategoryId
+import com.example.platform.BackupConflictItem
 import com.example.platform.BackupInspectionResult
+import com.example.platform.ConflictResolutionPolicy
 import com.example.platform.LocalBackupManager
 import com.example.platform.LocalCrypto
 import com.example.platform.PatternLockGrid
@@ -414,17 +419,44 @@ internal fun BackupSubPage(
     var password by remember { mutableStateOf("") }
     var useEncryption by remember { mutableStateOf(false) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
+    var isBusy by remember { mutableStateOf(false) }
     var inspected by remember { mutableStateOf<BackupInspectionResult?>(null) }
     var restoreUriPending by remember { mutableStateOf<Uri?>(null) }
+    var selectedCategories by remember(settings.backupLastSelectionJson) {
+        mutableStateOf(BackupCategoryId.parseSelection(settings.backupLastSelectionJson))
+    }
+    var categoryCounts by remember { mutableStateOf<Map<BackupCategoryId, Int>>(emptyMap()) }
+    var showCategorySelector by remember { mutableStateOf(false) }
+    var showConflictsDialog by remember { mutableStateOf(false) }
+    var conflictOverrides by remember { mutableStateOf<Map<String, ConflictResolutionPolicy>>(emptyMap()) }
+    var defaultConflictPolicy by remember { mutableStateOf(ConflictResolutionPolicy.KEEP_NEWEST) }
+    var restoreSelectedCats by remember { mutableStateOf<Set<BackupCategoryId>>(emptySet()) }
+
+    LaunchedEffect(db) {
+        categoryCounts = LocalBackupManager.countRecordsByCategory(db)
+    }
+
+    fun persistSelection(next: Set<BackupCategoryId>) {
+        selectedCategories = next
+        onUpdateSettings { it.copy(backupLastSelectionJson = BackupCategoryId.serializeSelection(next)) }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) {
             scope.launch {
-                val res = LocalBackupManager.exportToUri(context, db, uri, if (useEncryption) password else null)
+                isBusy = true
+                val res = LocalBackupManager.exportToUri(
+                    context = context,
+                    db = db,
+                    uri = uri,
+                    password = if (useEncryption) password else null,
+                    selectedCategories = selectedCategories
+                )
+                isBusy = false
                 res.onSuccess { meta ->
                     onRecordBackupMetadata(meta)
                     onUpdateSettings { it.copy(lastBackupEpochMillis = meta.createdAtMillis) }
-                    statusMsg = "تم إنشاء النسخة الاحتياطية بنجاح (${meta.sizeBytes / 1024} ك.ب)."
+                    statusMsg = "تم إنشاء النسخة الانتقائية بنجاح (${meta.sizeBytes / 1024} ك.ب • ${selectedCategories.size} قسم)."
                 }.onFailure { err ->
                     statusMsg = "فشل النسخ الاحتياطي: ${err.message}"
                 }
@@ -436,9 +468,15 @@ internal fun BackupSubPage(
         if (uri != null) {
             restoreUriPending = uri
             scope.launch {
-                val res = LocalBackupManager.inspectUri(context, uri, password.takeIf { it.isNotBlank() })
-                res.onSuccess { inspected = it; statusMsg = null }
-                    .onFailure { statusMsg = "تعذّر فحص النسخة: ${it.message}" }
+                isBusy = true
+                val res = LocalBackupManager.inspectUri(context, uri, password.takeIf { it.isNotBlank() }, db)
+                isBusy = false
+                res.onSuccess { result ->
+                    inspected = result
+                    restoreSelectedCats = result.categoryCounts.keys.ifEmpty { BackupCategoryId.defaultAllSelection() }
+                    conflictOverrides = emptyMap()
+                    statusMsg = null
+                }.onFailure { statusMsg = "تعذّر فحص النسخة: ${it.message}" }
             }
         }
     }
@@ -454,55 +492,251 @@ internal fun BackupSubPage(
         }
     }
 
+    if (showConflictsDialog && inspected != null && inspected!!.conflicts.isNotEmpty()) {
+        val conflictsList = inspected!!.conflicts
+        AlertDialog(
+            onDismissRequest = { showConflictsDialog = false },
+            title = { Text("مراجعة التعارضات (${conflictsList.size})") },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "اختر طريقة حل كل تعارض أو طبّق سياسة واحدة على الجميع:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.secondaryText
+                    )
+                    conflictsList.take(30).forEach { conflict ->
+                        val chosen = conflictOverrides[conflict.id] ?: defaultConflictPolicy
+                        MawaqeetCard(contentPadding = 10.dp) {
+                            Text(conflict.displayTitle, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                            Text("الحالي: ${conflict.existingSummary}", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+                            Text("المستورد: ${conflict.importedSummary}", style = MaterialTheme.typography.labelSmall, color = tokens.goldText)
+                            Spacer(Modifier.height(4.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                                ConflictResolutionPolicy.entries.forEach { policy ->
+                                    FilterChip(
+                                        selected = chosen == policy,
+                                        onClick = { conflictOverrides = conflictOverrides + (conflict.id to policy) },
+                                        label = { Text(policy.labelAr.substringAfter(" "), maxLines = 1) },
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { showConflictsDialog = false }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("اعتماد الخيارات")
+                }
+            }
+        )
+    }
+
     if (inspected != null && inspected!!.rawJson != null) {
         val currentInspection = inspected!!
         AlertDialog(
             onDismissRequest = { inspected = null },
             title = { Text("معاينة النسخة قبل الاستعادة") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(if (currentInspection.isZipArchive) "نوع الملف: أرشيف ZIP كامل شامل المرفقات" else "نوع الملف: نسخة JSON قديمة (متوافقة)")
-                    Text(currentInspection.countsSummary)
-                    Text("التحقق من السلامة (SHA-256): ${if (currentInspection.checksumValid) "سليم" else "غير متطابق"}", color = if (currentInspection.checksumValid) tokens.successColor else tokens.errorColor)
-                    Text("يُنصح بأخذ نسخة احتياطية إضافية قبل الاستبدال الكامل.", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+                Column(
+                    modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(if (currentInspection.isZipArchive) "نوع الملف: أرشيف ZIP شامل المرفقات (v${currentInspection.schemaVersion})" else "نوع الملف: نسخة JSON قديمة (متوافقة)")
+                    Text(currentInspection.countsSummary, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "التحقق من السلامة (SHA-256): ${if (currentInspection.checksumValid) "سليم" else "غير متطابق"}",
+                        color = if (currentInspection.checksumValid) tokens.successColor else tokens.errorColor,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+
+                    if (currentInspection.categoryCounts.isNotEmpty()) {
+                        HorizontalDivider()
+                        Text("الأقسام المتاحة للاستعادة الانتقائية:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        currentInspection.categoryCounts.forEach { (cat, cnt) ->
+                            val checked = cat in restoreSelectedCats
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { c ->
+                                        restoreSelectedCats = if (c) restoreSelectedCats + cat else restoreSelectedCats - cat
+                                    }
+                                )
+                                Text("${cat.titleAr} ($cnt)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+
+                    if (currentInspection.conflicts.isNotEmpty()) {
+                        HorizontalDivider()
+                        Text(
+                            "تم رصد ${currentInspection.conflicts.size} تعارض محتمل عند الدمج:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.warningColor,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                            ConflictResolutionPolicy.entries.forEach { p ->
+                                FilterChip(
+                                    selected = defaultConflictPolicy == p,
+                                    onClick = { defaultConflictPolicy = p },
+                                    label = { Text(p.labelAr.substringAfter(" "), maxLines = 1) },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = { showConflictsDialog = true },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("مراجعة ومقارنة التعارضات")
+                        }
+                    }
+
+                    currentInspection.dependenciesDisclosure.forEach { d ->
+                        Text("• $d", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+                    }
+                    Text("يُنشأ تلقائياً سجل استرجاع محلي قبل الاستبدال النطاقي.", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    inspected = null
-                    scope.launch {
-                        val r = LocalBackupManager.restoreFromInspection(context, db, currentInspection, replaceExisting = true)
-                        if (r.isSuccess) {
-                            com.example.platform.ReminderReconciler.reconcileAllAfterRestore(context)
+                Button(
+                    enabled = restoreSelectedCats.isNotEmpty(),
+                    onClick = {
+                        inspected = null
+                        scope.launch {
+                            isBusy = true
+                            val r = LocalBackupManager.restoreAdvanced(
+                                context = context,
+                                db = db,
+                                inspection = currentInspection,
+                                selectedCategories = restoreSelectedCats,
+                                replaceExisting = true
+                            )
+                            isBusy = false
+                            if (r.isSuccess) {
+                                com.example.platform.ReminderReconciler.reconcileAllAfterRestore(context)
+                                categoryCounts = LocalBackupManager.countRecordsByCategory(db)
+                            }
+                            statusMsg = r.fold({ it.toArabicSummary() }, { "فشل الاستبدال: ${it.message}" })
                         }
-                        statusMsg = r.fold({ "تم استبدال البيانات واستعادة $it سجل وإعادة جدولة جميع التنبيهات والودجات." }, { "فشلت الاستعادة: ${it.message}" })
-                    }
-                }) { Text("استبدال") }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("استبدال المحدد") }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    inspected = null
-                    scope.launch {
-                        val r = LocalBackupManager.restoreFromInspection(context, db, currentInspection, replaceExisting = false)
-                        if (r.isSuccess) {
-                            com.example.platform.ReminderReconciler.reconcileAllAfterRestore(context)
+                TextButton(
+                    enabled = restoreSelectedCats.isNotEmpty(),
+                    onClick = {
+                        inspected = null
+                        scope.launch {
+                            isBusy = true
+                            val r = LocalBackupManager.restoreAdvanced(
+                                context = context,
+                                db = db,
+                                inspection = currentInspection,
+                                selectedCategories = restoreSelectedCats,
+                                replaceExisting = false,
+                                defaultConflictPolicy = defaultConflictPolicy,
+                                perConflictOverrides = conflictOverrides
+                            )
+                            isBusy = false
+                            if (r.isSuccess) {
+                                com.example.platform.ReminderReconciler.reconcileAllAfterRestore(context)
+                                categoryCounts = LocalBackupManager.countRecordsByCategory(db)
+                            }
+                            statusMsg = r.fold({ it.toArabicSummary() }, { "فشل الدمج: ${it.message}" })
                         }
-                        statusMsg = r.fold({ "تم دمج $it سجل وإعادة جدولة جميع التنبيهات والودجات." }, { "فشل الدمج: ${it.message}" })
-                    }
-                }) { Text("دمج") }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("دمج ذكي") }
             }
         )
     }
 
+    val disclosures = remember(selectedCategories) {
+        BackupCategoryId.resolveDependencyDisclosures(selectedCategories)
+    }
+
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = tokens.spacing.screenPadding), contentPadding = PaddingValues(bottom = mawaqeetBottomClearance(extra = 12.dp)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { SubPageHeader("النسخ الاحتياطي والاستعادة (محلي SAF)", onBack) }
+        item { SubPageHeader("النسخ الاحتياطي والاستعادة المتقدمة", onBack) }
+        if (isBusy) {
+            item {
+                MawaqeetCard(tintColor = tokens.goldContainer) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text("جارٍ تنفيذ عملية النسخ/الاستعادة محلياً بأمان...", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
         if (statusMsg != null) {
             item { MawaqeetCard(tintColor = tokens.goldContainer) { Text(statusMsg!!, style = MaterialTheme.typography.bodySmall) } }
         }
         item {
             MawaqeetCard {
-                Text("إنشاء نسخة احتياطية شاملة (ZIP + مرفقات)", style = MaterialTheme.typography.titleSmall)
-                Text("لا توجد قيود على Wi-Fi أو الشحن. تشمل قاعدة البيانات وجميع صور ومرفقات الملاحظات والرحلات والمناسبات.", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+                Text("إنشاء نسخة احتياطية انتقائية (ZIP + مرفقات)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("لا توجد قيود على Wi-Fi أو الشحن. تشمل قاعدة البيانات والمرفقات دون تكرار عبر SHA-256.", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("الأقسام المحددة: ${selectedCategories.size} من ${BackupCategoryId.entries.size}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    TextButton(onClick = { showCategorySelector = !showCategorySelector }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(if (showCategorySelector) "إخفاء الأقسام" else "تخصيص الأقسام")
+                    }
+                }
+
+                if (showCategorySelector) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { persistSelection(BackupCategoryId.defaultAllSelection()) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        ) { Text("تحديد الكل") }
+                        OutlinedButton(
+                            onClick = { persistSelection(emptySet()) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        ) { Text("إلغاء الكل") }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    BackupCategoryId.entries.forEach { cat ->
+                        val count = categoryCounts[cat] ?: 0
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = cat in selectedCategories,
+                                onCheckedChange = { c ->
+                                    persistSelection(if (c) selectedCategories + cat else selectedCategories - cat)
+                                }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("${cat.titleAr} ($count)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                Text(cat.descriptionAr, style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+                            }
+                        }
+                    }
+                }
+
+                if (disclosures.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    disclosures.forEach { d ->
+                        Text("• $d", style = MaterialTheme.typography.labelSmall, color = tokens.secondaryText)
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text("تشفير النسخة بكلمة مرور (AES-256-GCM)", modifier = Modifier.weight(1f))
                     Switch(checked = useEncryption, onCheckedChange = { useEncryption = it })
@@ -510,15 +744,18 @@ internal fun BackupSubPage(
                 if (useEncryption) {
                     Text("تحذير: لا يمكن استعادة الملف المشفّر إذا نسيت كلمة المرور.", style = MaterialTheme.typography.labelSmall, color = tokens.errorColor)
                     OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("كلمة مرور التشفير") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                } else {
+                    Text("تنبيه خصوصية: النسخة غير المشفّرة تُحفظ بصيغة قابلة للقراءة محلياً؛ يُنصح بالتشفير عند حفظها خارج جهازك.", style = MaterialTheme.typography.labelSmall, color = tokens.warningColor)
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        enabled = !useEncryption || password.length >= 4,
+                        enabled = !isBusy && selectedCategories.isNotEmpty() && (!useEncryption || password.length >= 4),
                         onClick = { exportLauncher.launch("mawaqeet_backup.${if (useEncryption) "mwqb" else "mwqzip"}") },
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     ) { Text("تصدير أرشيف") }
                     OutlinedButton(
+                        enabled = !isBusy,
                         onClick = { importLauncher.launch(arrayOf("*/*")) },
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     ) { Text("فحص واستعادة") }

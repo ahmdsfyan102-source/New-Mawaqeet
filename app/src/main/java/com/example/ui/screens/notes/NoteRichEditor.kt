@@ -138,7 +138,7 @@ internal fun NoteRichEditorScreen(
     onRenameCustomSound: ((CustomSoundEntity, String) -> Unit)?,
     onCheckSoundUsages: (suspend (String) -> List<String>)?,
     onShareText: (String, String) -> Unit,
-    onExportPdf: (String, String) -> Unit
+    onExportPdf: (String, NoteDocument) -> Unit
 ) {
     val context = LocalContext.current
     val tokens = LocalMawaqeetTokens.current
@@ -497,6 +497,17 @@ internal fun NoteRichEditorScreen(
     val baseBg = editorTint ?: MaterialTheme.colorScheme.background
     val bodyTextColor = MaterialTheme.colorScheme.onSurface
     val activeFont = remember(settings.fontKey) { AppFontOption.fromKey(settings.fontKey) }
+    var utilityToolbarConfig by remember { mutableStateOf(NoteToolbarPreferences.loadUtility(context)) }
+    var formatToolbarConfig by remember { mutableStateOf(NoteToolbarPreferences.loadFormat(context)) }
+    var showToolbarCustomizeDialog by remember { mutableStateOf(false) }
+    var toolbarCustomizeTab by remember { mutableStateOf(NoteToolbarGroup.UTILITY) }
+
+    LaunchedEffect(settings.fontKey) {
+        if (document.fontKey != settings.fontKey) {
+            document = document.normalizeToGlobalFont(settings.fontKey)
+        }
+    }
+
     val noteBodyStyle = MaterialTheme.typography.bodyLarge.copy(
         fontFamily = activeFont.roles.body,
         fontSize = document.fontSizeSp.sp,
@@ -505,6 +516,22 @@ internal fun NoteRichEditorScreen(
         textDirection = TextDirection.ContentOrRtl,
         textAlign = TextAlign.Start
     )
+
+    if (showToolbarCustomizeDialog) {
+        NoteToolbarCustomizeDialog(
+            initialUtility = utilityToolbarConfig,
+            initialFormat = formatToolbarConfig,
+            initialTab = toolbarCustomizeTab,
+            onDismiss = { showToolbarCustomizeDialog = false },
+            onSave = { nextUtil, nextFmt ->
+                utilityToolbarConfig = nextUtil
+                formatToolbarConfig = nextFmt
+                NoteToolbarPreferences.saveUtility(context, nextUtil)
+                NoteToolbarPreferences.saveFormat(context, nextFmt)
+                showToolbarCustomizeDialog = false
+            }
+        )
+    }
 
     // Dialogs
     if (showDrawingDialog) {
@@ -960,7 +987,7 @@ internal fun NoteRichEditorScreen(
                             leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null) },
                             onClick = {
                                 showOverflowMenu = false
-                                onExportPdf(title, document.toPlainTextProjection())
+                                onExportPdf(title, document)
                             }
                         )
                         DropdownMenuItem(
@@ -1124,10 +1151,15 @@ internal fun NoteRichEditorScreen(
                             val isLastBlock = index == document.blocks.lastIndex
                             if (isEditing) {
                                 val tfv = textFieldStates[block.id] ?: TextFieldValue(block.text)
-                                val spanTransformation = remember(block.spans, bodyTextColor) {
+                                val spanTransformation = remember(block.spans, bodyTextColor, settings.fontKey) {
                                     VisualTransformation { text ->
                                         TransformedText(
-                                            InlineSpanEngine.toAnnotatedString(text.text, block.spans, bodyTextColor),
+                                            InlineSpanEngine.toAnnotatedString(
+                                                text.text,
+                                                block.spans,
+                                                bodyTextColor,
+                                                activeGlobalFontKey = settings.fontKey
+                                            ),
                                             OffsetMapping.Identity
                                         )
                                     }
@@ -1177,8 +1209,13 @@ internal fun NoteRichEditorScreen(
                                     }
                                 )
                             } else if (block.text.isNotEmpty()) {
-                                val annotated = remember(block.text, block.spans, bodyTextColor) {
-                                    InlineSpanEngine.toAnnotatedString(block.text, block.spans, bodyTextColor)
+                                val annotated = remember(block.text, block.spans, bodyTextColor, settings.fontKey) {
+                                    InlineSpanEngine.toAnnotatedString(
+                                        block.text,
+                                        block.spans,
+                                        bodyTextColor,
+                                        activeGlobalFontKey = settings.fontKey
+                                    )
                                 }
                                 Text(
                                     text = annotated,
@@ -1235,7 +1272,7 @@ internal fun NoteRichEditorScreen(
                                     .padding(vertical = 8.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .border(1.dp, tokens.cardBorderColor, RoundedCornerShape(12.dp))
-                                    .background(if (tokens.isDark) Color(0xFF281F1A) else Color(0xFFFFFDF9))
+                                    .background(if (tokens.isDark) MaterialTheme.colorScheme.surfaceContainerLow else Color(0xFFFFFDF9))
                                     .then(
                                         if (isEditing) Modifier.clickable {
                                             editingDrawingBlockId = block.id
@@ -1358,7 +1395,8 @@ internal fun NoteRichEditorScreen(
             ContextualFormattingToolbar(
                 visible = hasTextSelection,
                 activeStyles = activeStyles,
-                noteDefaultFontKey = document.fontKey,
+                noteDefaultFontKey = settings.fontKey,
+                formatToolbarConfig = formatToolbarConfig,
                 onToggleFormat = { toggle ->
                     val bId = activeTextBlockId ?: return@ContextualFormattingToolbar
                     val tfv = textFieldStates[bId] ?: return@ContextualFormattingToolbar
@@ -1399,14 +1437,6 @@ internal fun NoteRichEditorScreen(
                         textFieldStates[bId] = tfv
                     }
                 },
-                onSelectFontFamily = { fk ->
-                    val bId = activeTextBlockId ?: return@ContextualFormattingToolbar
-                    val tfv = textFieldStates[bId] ?: return@ContextualFormattingToolbar
-                    if (!tfv.selection.collapsed) {
-                        mutateDoc { it.applySpanFontFamily(bId, tfv.selection.min, tfv.selection.max, fk) }
-                        textFieldStates[bId] = tfv
-                    }
-                },
                 onSelectFontWeight = { weight ->
                     val bId = activeTextBlockId ?: return@ContextualFormattingToolbar
                     val tfv = textFieldStates[bId] ?: return@ContextualFormattingToolbar
@@ -1414,6 +1444,10 @@ internal fun NoteRichEditorScreen(
                         mutateDoc { it.applySpanFontWeight(bId, tfv.selection.min, tfv.selection.max, weight) }
                         textFieldStates[bId] = tfv
                     }
+                },
+                onOpenCustomize = {
+                    toolbarCustomizeTab = NoteToolbarGroup.FORMAT
+                    showToolbarCustomizeDialog = true
                 },
                 onClearSelectionDone = {
                     val bId = activeTextBlockId ?: return@ContextualFormattingToolbar
@@ -1423,8 +1457,11 @@ internal fun NoteRichEditorScreen(
                 }
             )
 
-            // Slim MAWAQEET Note Bottom Utility Bar (no permanent formatting controls)
+            // Customizable & Reorderable MAWAQEET Note Bottom Utility Bar
             if (isEditing && !hasTextSelection) {
+                val enabledUtilityItems = remember(utilityToolbarConfig) {
+                    utilityToolbarConfig.filter { it.enabled }.map { it.item }
+                }
                 Surface(
                     color = baseBg,
                     tonalElevation = 1.dp,
@@ -1433,39 +1470,55 @@ internal fun NoteRichEditorScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .border(width = 0.5.dp, color = EspressoBrown.copy(alpha = if (tokens.isDark) 0.18f else 0.08f))
+                            .border(width = 0.5.dp, color = tokens.cardBorderColor)
                             .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
-                            onClick = { showInsertSheet = true },
-                            modifier = Modifier
-                                .focusProperties { canFocus = false }
-                                .testTag("note_editor_insert_btn")
-                        ) {
-                            Icon(Icons.Rounded.AddBox, contentDescription = "إدراج", tint = MaterialTheme.colorScheme.onSurface)
-                        }
-                        IconButton(
-                            onClick = { showColorPanel = !showColorPanel },
-                            modifier = Modifier.focusProperties { canFocus = false }
-                        ) {
-                            Icon(Icons.Rounded.Palette, contentDescription = "لون الملاحظة", tint = MaterialTheme.colorScheme.onSurface)
+                        enabledUtilityItems.forEach { utilItem ->
+                            when (utilItem) {
+                                NoteToolbarItem.INSERT -> IconButton(
+                                    onClick = { showInsertSheet = true },
+                                    modifier = Modifier
+                                        .focusProperties { canFocus = false }
+                                        .testTag("note_editor_insert_btn")
+                                ) {
+                                    Icon(Icons.Rounded.AddBox, contentDescription = "إدراج", tint = MaterialTheme.colorScheme.onSurface)
+                                }
+                                NoteToolbarItem.COLOR -> IconButton(
+                                    onClick = { showColorPanel = !showColorPanel },
+                                    modifier = Modifier.focusProperties { canFocus = false }
+                                ) {
+                                    Icon(Icons.Rounded.Palette, contentDescription = "لون الملاحظة", tint = MaterialTheme.colorScheme.onSurface)
+                                }
+                                NoteToolbarItem.TABLE -> IconButton(
+                                    onClick = {
+                                        val targetId = activeTextBlockId ?: document.blocks.filterIsInstance<NoteBlock.TextBlock>().lastOrNull()?.id
+                                        val cursor = targetId?.let { textFieldStates[it]?.selection?.start } ?: Int.MAX_VALUE
+                                        val (nextDoc, table) = document.insertTableAtCursor(targetId, cursor, rows = 2, cols = 2)
+                                        pushUndo(document)
+                                        document = nextDoc
+                                        activeTableBlockId = table.id
+                                        dirtyRevision++
+                                    },
+                                    modifier = Modifier
+                                        .focusProperties { canFocus = false }
+                                        .testTag("note_quick_table_btn")
+                                ) {
+                                    Icon(Icons.Rounded.TableChart, contentDescription = "إدراج جدول عند المؤشر", tint = MaterialTheme.colorScheme.onSurface)
+                                }
+                                else -> Unit
+                            }
                         }
                         IconButton(
                             onClick = {
-                                val targetId = activeTextBlockId ?: document.blocks.filterIsInstance<NoteBlock.TextBlock>().lastOrNull()?.id
-                                val cursor = targetId?.let { textFieldStates[it]?.selection?.start } ?: Int.MAX_VALUE
-                                val (nextDoc, table) = document.insertTableAtCursor(targetId, cursor, rows = 2, cols = 2)
-                                pushUndo(document)
-                                document = nextDoc
-                                activeTableBlockId = table.id
-                                dirtyRevision++
+                                toolbarCustomizeTab = NoteToolbarGroup.UTILITY
+                                showToolbarCustomizeDialog = true
                             },
                             modifier = Modifier
                                 .focusProperties { canFocus = false }
-                                .testTag("note_quick_table_btn")
+                                .testTag("note_toolbar_customize_btn")
                         ) {
-                            Icon(Icons.Rounded.TableChart, contentDescription = "إدراج جدول عند المؤشر", tint = MaterialTheme.colorScheme.onSurface)
+                            Icon(Icons.Rounded.Tune, contentDescription = "تخصيص وترتيب شريط الأدوات", tint = tokens.goldText)
                         }
                         Spacer(Modifier.weight(1f))
                         if (autoSaveStatus != null) {

@@ -495,6 +495,11 @@ object ReminderReconciler {
         val activeRequestCodes = mutableSetOf<Int>()
 
         scheduler.ensureNotificationChannels()
+        if (!settings.globalNotifsEnabled) {
+            scheduler.pruneOrphanedAlarms(emptySet())
+            PrayerCountdownNotifier.cancel(context.applicationContext)
+            return
+        }
         activeRequestCodes += scheduler.schedulePrayerReminders(
             settings,
             repo.getAllPrayerConfigsOnce(),
@@ -615,6 +620,10 @@ object ReminderReconciler {
         runCatching { MawaqeetTasksWidget.requestRefresh(appContext) }
         runCatching { MawaqeetNotesWidget.requestRefresh(appContext) }
         runCatching { MawaqeetTasbihWidget.requestRefresh(appContext) }
+        if (settings != null) {
+            runCatching { com.example.floating.FloatingBallService.refreshIfRunning(appContext, settings) }
+                .onFailure { android.util.Log.w("ReminderReconciler", "Post-restore Floating Ball refresh skipped", it) }
+        }
     }
 
     // ==================== PURE TRIGGER CALCULATORS (UNIT-TESTABLE) ====================

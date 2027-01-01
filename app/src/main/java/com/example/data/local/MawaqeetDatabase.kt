@@ -75,9 +75,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WidgetNotePinEntity::class,
         // v12 Exact parent-task completion rollback snapshots & multi-period quiet hours
         TaskCompletionSnapshotEntity::class,
-        QuietHoursPeriodEntity::class
+        QuietHoursPeriodEntity::class,
+        // v15 Stable UUID identity mapping & recovery journal for Advanced Selective Backup
+        BackupSyncIdentityEntity::class,
+        BackupRecoveryJournalEntity::class
     ],
-    version = 14,
+    version = 15,
     exportSchema = false
 )
 abstract class MawaqeetDatabase : RoomDatabase() {
@@ -1155,6 +1158,77 @@ abstract class MawaqeetDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v14 -> v15: Non-destructive migration adding:
+         * - Sakinah automatic device lock toggle (biometric-safe via Accessibility on API 28+)
+         * - Mawaqeet Floating Ball ("كرة مواقيت") & Interactive Mini-Windows preferences
+         * - Selective backup remembered selection
+         * - backup_sync_identities table (stable UUID mapping for idempotent Merge & conflict detection)
+         * - backup_recovery_journal table (recovery checkpoint tracking)
+         * Preserves 100% of existing user data across all tables.
+         */
+        val MIGRATION_14_15: Migration = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val cols = listOf(
+                    "sakinahAutoLockDeviceOnStart INTEGER NOT NULL DEFAULT 1",
+                    "floatingBallEnabled INTEGER NOT NULL DEFAULT 0",
+                    "floatingBallMode TEXT NOT NULL DEFAULT 'SMART'",
+                    "floatingBallSingleModule TEXT NOT NULL DEFAULT 'TASBEEH'",
+                    "floatingBallSmartTapAction TEXT NOT NULL DEFAULT 'RADIAL'",
+                    "floatingBallSmartDoubleTapAction TEXT NOT NULL DEFAULT 'LAST_MODULE'",
+                    "floatingBallSmartLongPressAction TEXT NOT NULL DEFAULT 'HIDE_TEMP'",
+                    "floatingBallModulesCsv TEXT NOT NULL DEFAULT '${AppSettingsEntity.DEFAULT_FLOATING_BALL_MODULES_CSV}'",
+                    "floatingBallSizeDp REAL NOT NULL DEFAULT 56.0",
+                    "floatingBallNormalAlpha REAL NOT NULL DEFAULT 0.94",
+                    "floatingBallIdleAlpha REAL NOT NULL DEFAULT 0.58",
+                    "floatingBallActiveAlpha REAL NOT NULL DEFAULT 1.0",
+                    "floatingBallEdgeSnapEnabled INTEGER NOT NULL DEFAULT 1",
+                    "floatingBallPartialHideEnabled INTEGER NOT NULL DEFAULT 1",
+                    "floatingBallIdleDelaySeconds INTEGER NOT NULL DEFAULT 5",
+                    "floatingBallHapticEnabled INTEGER NOT NULL DEFAULT 1",
+                    "floatingBallAppearanceMode TEXT NOT NULL DEFAULT 'FOLLOW_APP'",
+                    "floatingBallPerModuleStyle INTEGER NOT NULL DEFAULT 0",
+                    "floatingBallMultiWindowEnabled INTEGER NOT NULL DEFAULT 0",
+                    "floatingBallMaxWindows INTEGER NOT NULL DEFAULT 2",
+                    "floatingBallMgmtNotifEnabled INTEGER NOT NULL DEFAULT 0",
+                    "floatingBallPosXFrac REAL NOT NULL DEFAULT 1.0",
+                    "floatingBallPosYFrac REAL NOT NULL DEFAULT 0.45",
+                    "floatingBallEdgeSide TEXT NOT NULL DEFAULT 'END'",
+                    "floatingBallWindowConfigsJson TEXT NOT NULL DEFAULT ''",
+                    "floatingBallHiddenUntilMillis INTEGER NOT NULL DEFAULT 0",
+                    "backupLastSelectionJson TEXT NOT NULL DEFAULT ''"
+                )
+                cols.forEach { col ->
+                    db.execSQL("ALTER TABLE app_settings ADD COLUMN $col")
+                }
+
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS backup_sync_identities (
+                        tableName TEXT NOT NULL,
+                        localId TEXT NOT NULL,
+                        stableUuid TEXT NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL,
+                        contentHash TEXT NOT NULL,
+                        PRIMARY KEY(tableName, localId)
+                    )"""
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_backup_sync_identities_tableName_stableUuid ON backup_sync_identities(tableName, stableUuid)"
+                )
+
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS backup_recovery_journal (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        operationType TEXT NOT NULL,
+                        checkpointPath TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        details TEXT NOT NULL,
+                        createdAtMillis INTEGER NOT NULL
+                    )"""
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: MawaqeetDatabase? = null
 
@@ -1178,7 +1252,8 @@ abstract class MawaqeetDatabase : RoomDatabase() {
                         MIGRATION_10_11,
                         MIGRATION_11_12,
                         MIGRATION_12_13,
-                        MIGRATION_13_14
+                        MIGRATION_13_14,
+                        MIGRATION_14_15
                     )
                     .build()
                     .also { INSTANCE = it }

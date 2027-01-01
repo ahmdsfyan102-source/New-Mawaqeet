@@ -1,5 +1,10 @@
 package com.example.ui.screens.appointments
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,8 +20,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.CalendarEventEntity
 import com.example.data.local.CustomSoundEntity
@@ -463,9 +470,16 @@ private fun AppointmentEditorDialog(
             )
         )
     }
+    val context = LocalContext.current
     var reminderEnabled by remember { mutableStateOf(existing?.reminderEnabled ?: true) }
+    var notifDeniedWarning by remember { mutableStateOf(false) }
     var soundKey by remember { mutableStateOf(existing?.alertSoundKey ?: "DEFAULT") }
     var soundUri by remember { mutableStateOf(existing?.alertSoundUri) }
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notifDeniedWarning = !granted
+    }
 
     if (pickTime) {
         CircularTimePickerDialog(
@@ -514,7 +528,33 @@ private fun AppointmentEditorDialog(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text("تفعيل التنبيه", style = MaterialTheme.typography.labelLarge)
-                    Switch(checked = reminderEnabled, onCheckedChange = { reminderEnabled = it })
+                    Switch(
+                        checked = reminderEnabled,
+                        onCheckedChange = { checked ->
+                            reminderEnabled = checked
+                            if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (!granted) {
+                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    notifDeniedWarning = false
+                                }
+                            } else {
+                                notifDeniedWarning = false
+                            }
+                        },
+                        modifier = Modifier.testTag("appointment_reminder_toggle")
+                    )
+                }
+                if (reminderEnabled && notifDeniedWarning) {
+                    Text(
+                        "⚠ إذن الإشعارات غير مفعّل في النظام — فعّله من إعدادات التطبيق لضمان وصول التنبيه.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
 
                 if (reminderEnabled) {
