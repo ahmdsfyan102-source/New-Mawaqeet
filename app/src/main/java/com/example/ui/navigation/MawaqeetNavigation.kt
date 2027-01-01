@@ -86,7 +86,8 @@ internal fun MawaqeetNavigation(
     val backEntry by navController.currentBackStackEntryAsState()
     val rawRoute = backEntry?.destination?.route ?: HOME_ROUTE
     val isSettingsRoute = rawRoute == "settings" || rawRoute.startsWith("settings?")
-    val route = if (isSettingsRoute) "settings" else rawRoute
+    // Normalize optional widget deep-link arguments for title, selected tab and chrome state.
+    val route = if (isSettingsRoute) "settings" else rawRoute.substringBefore("?")
     val contextualDest = remember(rawRoute) {
         if (isSettingsRoute) null else SettingsDestination.contextualDestinationForRoute(rawRoute)
     }
