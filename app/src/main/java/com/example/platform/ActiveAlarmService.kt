@@ -209,7 +209,16 @@ class ActiveAlarmService : Service() {
             looping = shouldLoop,
             ignoreTransientFocusLoss = true,
             onPlaybackCompleted = if (isAppointmentAlarm && repeatCount > 0) {
-                { completedCycles -> completedCycles <= repeatCount }
+                { completedCycles ->
+                    val shouldContinue = completedCycles <= repeatCount
+                    if (!shouldContinue) {
+                        serviceScope.launch {
+                            delay(50)
+                            if (activeReqCode == reqCode) stopAlarmSession(cancelNotification = true)
+                        }
+                    }
+                    shouldContinue
+                }
             } else null
         )
         if (result.status == PlaybackStatus.PLAYING_FALLBACK_MISSING_URI || result.status == PlaybackStatus.FAILED) {
