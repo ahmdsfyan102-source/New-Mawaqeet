@@ -20,9 +20,10 @@ import kotlin.math.abs
 
 data class AlarmPermissionStatus(
     val notificationsGranted: Boolean,
-    val exactAlarmsGranted: Boolean
+    val exactAlarmsGranted: Boolean,
+    val fullScreenIntentGranted: Boolean = true
 ) {
-    val fullyReady: Boolean get() = notificationsGranted && exactAlarmsGranted
+    val fullyReady: Boolean get() = notificationsGranted && exactAlarmsGranted && fullScreenIntentGranted
 }
 
 object NotificationChannels {
@@ -84,7 +85,15 @@ class ReminderScheduler(private val context: Context) {
         val exactOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             alarmManager.canScheduleExactAlarms()
         } else true
-        return AlarmPermissionStatus(notificationsGranted = notifOk, exactAlarmsGranted = exactOk)
+        val fullScreenOk = if (Build.VERSION.SDK_INT >= 34) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            runCatching { nm.canUseFullScreenIntent() }.getOrDefault(false)
+        } else true
+        return AlarmPermissionStatus(
+            notificationsGranted = notifOk,
+            exactAlarmsGranted = exactOk,
+            fullScreenIntentGranted = fullScreenOk
+        )
     }
 
     fun ensureNotificationChannels() {
@@ -575,10 +584,14 @@ class ReminderScheduler(private val context: Context) {
             alarmManager.canScheduleExactAlarms()
         } else true
 
+        val isAppointmentAlarm = section.equals("APPOINTMENT", ignoreCase = true)
         val isCriticalAlarm = section.equals("PRAYER", ignoreCase = true) ||
             section.equals("MEDICATION", ignoreCase = true) ||
-            section.equals("APPOINTMENT", ignoreCase = true)
-        val useAlarmClock = isCriticalAlarm && canExact && !alertMode.equals("STANDARD", ignoreCase = true)
+            isAppointmentAlarm
+        // Ordinary appointments always use AlarmClock, including STANDARD presentation.
+        // Prayer and medication preserve their existing presentation-dependent scheduling.
+        val useAlarmClock = canExact && (isAppointmentAlarm ||
+            (isCriticalAlarm && !alertMode.equals("STANDARD", ignoreCase = true)))
 
         try {
             if (useAlarmClock) {
