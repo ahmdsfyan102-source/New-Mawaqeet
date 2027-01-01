@@ -77,11 +77,22 @@ object BuiltInSounds {
     const val KEY_DEFAULT = "DEFAULT"
     const val KEY_DEFAULT_ADHAN = "DEFAULT_ADHAN"
     const val KEY_ADHAN_MOHAMMED_ALQASSAS = "ADHAN_MOHAMMED_ALQASSAS"
+    const val KEY_ADHAN_ALI_ALMULLA = "ADHAN_ALI_ALMULLA"
+    const val KEY_ADHAN_MOHAMMED_RAMADAN = "ADHAN_MOHAMMED_RAMADAN"
+    const val KEY_ADHAN_AL_AQSA = "ADHAN_AL_AQSA"
+    const val KEY_ADHAN_ABDELBASIT = "ADHAN_ABDELBASIT"
+    const val KEY_ADHAN_NASSER_ALQATAMI = "ADHAN_NASSER_ALQATAMI"
     const val KEY_CUSTOM = "CUSTOM"
     const val KEY_SILENT = "SILENT"
 
+    // Bundled Adhan library. All files are local raw resources and work fully offline.
     val adhanSounds: List<BuiltInSound> = listOf(
-        BuiltInSound(KEY_ADHAN_MOHAMMED_ALQASSAS, "أذان محمد القصاص", rawResId = R.raw.adhan_mohammed_alqassas, isAdhan = true),
+        BuiltInSound(KEY_ADHAN_MOHAMMED_ALQASSAS, "محمد القصاص", rawResId = R.raw.adhan_mohammed_alqassas, isAdhan = true),
+        BuiltInSound(KEY_ADHAN_ALI_ALMULLA, "علي الملا", rawResId = R.raw.adhan_ali_almulla, isAdhan = true),
+        BuiltInSound(KEY_ADHAN_MOHAMMED_RAMADAN, "محمد رمضان", rawResId = R.raw.adhan_mohammed_ramadan, isAdhan = true),
+        BuiltInSound(KEY_ADHAN_AL_AQSA, "المسجد الأقصى", rawResId = R.raw.adhan_al_aqsa_mosque, isAdhan = true),
+        BuiltInSound(KEY_ADHAN_ABDELBASIT, "عبدالباسط عبدالصمد", rawResId = R.raw.adhan_abdelbaset_abdelsamad, isAdhan = true),
+        BuiltInSound(KEY_ADHAN_NASSER_ALQATAMI, "ناصر القطامي", rawResId = R.raw.adhan_nasser_alqatami, isAdhan = true),
         BuiltInSound(KEY_DEFAULT_ADHAN, "الأذان الافتراضي (نغمة النظام)", isAdhan = true),
         BuiltInSound("SOFT_ADHAN", "تنبيه هادئ للصلاة", isAdhan = true),
         BuiltInSound("FAJR_TONE", "نغمة الفجر الهادئة", isAdhan = true),

@@ -156,10 +156,10 @@ fun SoundPickerDialog(
     DisposableEffect(Unit) { onDispose { player.stop() } }
 
     val defaultKey = if (isAdhan) BuiltInSounds.KEY_ADHAN_MOHAMMED_ALQASSAS else BuiltInSounds.KEY_DEFAULT
-    // Built-in pool always preserves أذان محمد القصاص first for Adhan and shows all built-in sounds cleanly
+    // Keep the Adhan library distinct: every bundled Adhan appears under the single heading "أذان".
     val builtInPool = remember(isAdhan) {
         if (isAdhan) {
-            BuiltInSounds.adhanSounds + BuiltInSounds.reminderSounds.filter { it.key != BuiltInSounds.KEY_SILENT && it.key != BuiltInSounds.KEY_DEFAULT }
+            BuiltInSounds.adhanSounds
         } else {
             BuiltInSounds.reminderSounds + BuiltInSounds.adhanSounds.filter { it.key == BuiltInSounds.KEY_ADHAN_MOHAMMED_ALQASSAS }
         }
@@ -360,7 +360,7 @@ fun SoundPickerDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     item {
-                        Text("الأصوات المدمجة", style = MaterialTheme.typography.labelMedium, color = tokens.secondaryText)
+                        Text(if (isAdhan) "أذان" else "الأصوات المدمجة", style = MaterialTheme.typography.labelMedium, color = tokens.secondaryText)
                     }
                     items(builtInPool, key = { it.key }) { snd ->
                         val isSelected = tempUri.isNullOrBlank() && tempKey == snd.key
