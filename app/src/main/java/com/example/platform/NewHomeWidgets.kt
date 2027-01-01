@@ -234,16 +234,26 @@ class MawaqeetCalendarWidget : AppWidgetProvider() {
             ids.forEach { appWidgetId ->
                 runCatching {
                     val offsetMonths = getMonthOffset(context, appWidgetId)
-                    val ym = YearMonth.from(today).plusMonths(offsetMonths.toLong())
-                    val firstDayMs = ym.atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+                    val isHijriPrimary = settings.primaryCalendarSystem == "HIJRI"
+                    val targetHijriMonth = if (isHijriPrimary) {
+                        val todayMs = today.atStartOfDay(zoneId).toInstant().toEpochMilli()
+                        val currentHijri = HijriCalendar.fromEpochMillis(todayMs, settings.timeZoneId, settings.hijriOffset)
+                        HijriCalendar.stepHijriMonth(currentHijri.year, currentHijri.month, offsetMonths)
+                    } else null
+                    val monthStartDate = targetHijriMonth?.let { (year, month) ->
+                        HijriCalendar.hijriToLocalDate(year, month, 1, settings.hijriOffset)
+                    } ?: YearMonth.from(today).plusMonths(offsetMonths.toLong()).atDay(1)
+                    val ym = YearMonth.from(monthStartDate)
+                    val firstDayMs = monthStartDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
                     val gMonth = HijriCalendar.gregorianMonthNamesAr[ym.monthValue - 1]
-                    val hijri = HijriCalendar.fromEpochMillis(firstDayMs, settings.timeZoneId, settings.hijriOffset)
-                    val title = if (settings.primaryCalendarSystem == "HIJRI") {
+                    val hijri = targetHijriMonth?.let { HijriCalendar.HijriDate(it.first, it.second, 1) }
+                        ?: HijriCalendar.fromEpochMillis(firstDayMs, settings.timeZoneId, settings.hijriOffset)
+                    val title = if (isHijriPrimary) {
                         "${hijri.monthNameAr} ${hijri.year} هـ"
                     } else {
                         "$gMonth ${ym.year}"
                     }
-                    val subtitle = if (settings.primaryCalendarSystem == "HIJRI") {
+                    val subtitle = if (isHijriPrimary) {
                         "$gMonth ${ym.year} م"
                     } else {
                         "${hijri.monthNameAr} ${hijri.year} هـ"
