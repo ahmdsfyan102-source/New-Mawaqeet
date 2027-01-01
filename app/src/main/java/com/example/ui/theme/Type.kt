@@ -5,7 +5,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -91,13 +90,6 @@ private val AlmaraiFamily = FontFamily(
     Font(R.font.almarai_extrabold, FontWeight.ExtraBold)
 )
 
-private val AmiriFamily = FontFamily(
-    Font(R.font.amiri_regular, FontWeight.Normal, FontStyle.Normal),
-    Font(R.font.amiri_italic, FontWeight.Normal, FontStyle.Italic),
-    Font(R.font.amiri_bold, FontWeight.Bold, FontStyle.Normal),
-    Font(R.font.amiri_bold_italic, FontWeight.Bold, FontStyle.Italic)
-)
-
 enum class AppFontOption(
     val key: String,
     val labelAr: String,
@@ -137,12 +129,6 @@ enum class AppFontOption(
         labelAr = "المراعي (Almarai)",
         family = AlmaraiFamily,
         roles = RoleFontFamilies(AlmaraiFamily, AlmaraiFamily, AlmaraiFamily, AlmaraiFamily)
-    ),
-    AMIRI(
-        key = "AMIRI",
-        labelAr = "أميري (Amiri)",
-        family = AmiriFamily,
-        roles = RoleFontFamilies(AmiriFamily, AmiriFamily, AmiriFamily, AmiriFamily)
     );
 
     companion object {
