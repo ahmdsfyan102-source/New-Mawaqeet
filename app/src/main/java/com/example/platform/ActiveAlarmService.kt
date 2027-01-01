@@ -425,7 +425,7 @@ class ActiveAlarmService : Service() {
                 dismissIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            builder.addAction(R.drawable.ic_notif_mawaqeet, "إيقاف", dismissPi)
+            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "إيقاف", dismissPi)
 
             if (state.canSnoozeMore) {
                 val snoozeIntent = Intent(this, ActiveAlarmService::class.java).apply {
@@ -439,7 +439,7 @@ class ActiveAlarmService : Service() {
                     snoozeIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
-                builder.addAction(R.drawable.ic_notif_mawaqeet, "غفوة ${state.snoozeMinutes} د", snoozePi)
+                builder.addAction(android.R.drawable.ic_lock_idle_alarm, "غفوة ${state.snoozeMinutes} د", snoozePi)
             }
         }
         return builder.build()
