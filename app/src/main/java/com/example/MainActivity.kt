@@ -32,6 +32,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.rememberNavController
 import com.example.platform.AppLockHelper
 import com.example.platform.LocalCrypto
+import com.example.platform.MawaqeetCalendarWidget
+import com.example.platform.MawaqeetAllNotesWidget
 import com.example.platform.MawaqeetWidgetRenderer
 import com.example.platform.PatternLockGrid
 import com.example.platform.PrayerCountdownNotifier
@@ -48,9 +50,23 @@ import com.example.ui.theme.*
 class MainActivity : FragmentActivity() {
     private val pendingRouteState = mutableStateOf<String?>(null)
 
+    private fun routeForWidgetIntent(source: Intent?): String? {
+        source ?: return null
+        val selectedDateMillis = source.getLongExtra(
+            MawaqeetCalendarWidget.EXTRA_SELECTED_DATE_MILLIS,
+            Long.MIN_VALUE
+        )
+        if (selectedDateMillis > 0L) return "calendar?dateMillis=$selectedDateMillis"
+
+        val noteId = source.getLongExtra(MawaqeetAllNotesWidget.EXTRA_NOTE_ID, -1L)
+        if (noteId > 0L) return "notes?noteId=$noteId"
+
+        return source.getStringExtra(PrayerCountdownNotifier.EXTRA_OPEN_ROUTE)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        pendingRouteState.value = intent?.getStringExtra(PrayerCountdownNotifier.EXTRA_OPEN_ROUTE)
+        pendingRouteState.value = routeForWidgetIntent(intent)
         enableEdgeToEdge()
         setContent {
             val pendingRoute by pendingRouteState
@@ -64,7 +80,7 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.getStringExtra(PrayerCountdownNotifier.EXTRA_OPEN_ROUTE)?.let {
+        routeForWidgetIntent(intent)?.let {
             pendingRouteState.value = it
         }
     }
