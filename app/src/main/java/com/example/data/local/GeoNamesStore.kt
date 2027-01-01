@@ -53,6 +53,18 @@ class GeoNamesStore(context: Context) {
         val revision: String = "$sourceRevision:$datasetSchema"
     }
 
+    /**
+     * Releases the long-lived read-only handle when the application process is explicitly
+     * terminated by test/emulator runtimes. Normal Android process death closes it at OS level.
+     */
+    fun close() {
+        val opened = database
+        database = null
+        openedRevision = null
+        _isReady.value = false
+        runCatching { opened?.close() }
+    }
+
     suspend fun ensureReady() = withContext(Dispatchers.IO) {
         initializationMutex.withLock {
             val manifest = readManifest()
